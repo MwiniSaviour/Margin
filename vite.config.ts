@@ -9,6 +9,7 @@ const CSP = csp({
   connect: "'self' https: http: data: blob:",
   script: ["https://js.paystack.co"],
   frame: ["https://checkout.paystack.com", "https://js.paystack.co"],
+  style: ["https://paystack.com"],
 });
 
 // Build only: the dev server needs its HMR websocket and inline preamble, which a CSP would block.

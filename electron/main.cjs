@@ -37,9 +37,10 @@ const isAppUrl = (url) => {
 // Sent as a response header on app:// (see csp.cjs). The page never needs the network here: PDFs are
 // read from disk, and "Open a link" downloads happen in this process.
 const CSP = csp({
-  connect: "'self' data: blob: https://api.paystack.co https://checkout.paystack.com",
+  connect: "'self' data: blob: https://api.paystack.co https://checkout.paystack.com https://www.scalmint.com https://scalmint.com",
   script: ["https://js.paystack.co"],
   frame: ["https://checkout.paystack.com", "https://js.paystack.co"],
+  style: ["https://paystack.com"],
 });
 
 function isTrustedSender(event) {

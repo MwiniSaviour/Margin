@@ -22,6 +22,7 @@
     "dist:linux": "npm run build && electron-builder --linux --publish never",
     "smoke": "node scripts/smoke-test.mjs && node scripts/test-print.mjs && node scripts/smoke-print.mjs && node scripts/smoke-print-resolution.mjs",
     "smoke:local-exam": "node scripts/smoke-local-exam.mjs",
+    "smoke:paystack": "node scripts/check-paystack-inline.mjs",
     "test": "vitest run",
     "test:reader-security": "node scripts/test-reader-security.mjs && node scripts/test-url-client-certificates.mjs",
     "test:chat-math": "node scripts/test-chat-math.mjs",

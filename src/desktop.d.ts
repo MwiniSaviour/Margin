@@ -45,6 +45,7 @@ interface StudyGuideDesktop {
   checkForUpdates(): void;
   getAutoUpdateEnabled(): Promise<boolean>;
   setAutoUpdateEnabled(enabled: boolean): Promise<boolean>;
+  payments?: { openCheckout(url: string): Promise<{ ok: boolean }> };
   ai: StudyGuideAi;
 }
 

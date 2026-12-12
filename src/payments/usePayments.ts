@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { readPaymentConfig } from "./config";
 import { pollVerification } from "./checkout";
+import { createCheckoutFlow } from "./checkoutFlow";
 import { openPaystackInline } from "./inlineCheckout";
 import { createPaymentController } from "./controller";
 import { loadState, type EntitlementStorage } from "./entitlement";
@@ -28,6 +29,12 @@ export function usePayments() {
 
   const controller = useMemo(() => {
     if (!api || !config.licenseKeyJwk) return null;
+    const openCheckout = createCheckoutFlow({
+      openCheckout: window.studyGuideDesktop?.payments?.openCheckout,
+      inline: (key, email, intent) => openPaystackInline(window, key, email, intent),
+      verify: reference => pollVerification(reference => api.verify(reference), reference),
+      onCheckoutClosed: () => setMessage("Checking payment"),
+    });
     return createPaymentController({
       api,
       store: browserStore,
@@ -37,9 +44,7 @@ export function usePayments() {
       openCheckout: async (intent, email) => {
         const key = await api.publicKey();
         if (!key) return null;
-        const paid = await openPaystackInline(window, key, email, intent);
-        if (!paid) return null;
-        return pollVerification(reference => api.verify(reference), intent.reference);
+        return openCheckout(key, email, intent);
       },
     });
   }, [api, config]);

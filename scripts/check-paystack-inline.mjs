@@ -18,17 +18,19 @@ try {
   await page.getByRole("button", { name: "Subscription" }).waitFor({ timeout: 60_000 });
   await page.getByRole("button", { name: "Subscription" }).click();
   await page.locator('input[type="email"]').fill("paystack-check@example.com");
+  const checkoutPromise = app.waitForEvent("window", { timeout: 60_000 });
   await page.locator(".pay-now").first().click();
-  await page.waitForTimeout(8000);
-  const state = await page.evaluate(() => ({
-    message: document.querySelector(".pay-message")?.textContent ?? "",
-    hasPop: typeof window.PaystackPop !== "undefined",
-    frames: [...document.querySelectorAll("iframe")].map(frame => ({ src: frame.src, title: frame.title })),
-    resources: performance.getEntriesByType("resource").map(entry => entry.name).filter(name => /paystack|scalmint/i.test(name)),
-    body: document.body.textContent?.slice(0, 400) ?? "",
+  const checkout = await checkoutPromise;
+  await checkout.waitForURL(/checkout\.paystack\.com/, { timeout: 60_000 });
+  await checkout.waitForTimeout(8000);
+  const state = await checkout.evaluate(() => ({
+    title: document.title,
+    text: document.body.innerText.slice(0, 300),
+    scripts: [...document.querySelectorAll("script[src]")].map(script => script.src).filter(src => /paystack/i.test(src)),
   }));
+  if (!/paystack checkout/i.test(state.title)) throw new Error(`Paystack did not load: ${JSON.stringify(state)}`);
+  if (errors.some(error => error.startsWith("error:"))) throw new Error(`Console errors: ${errors.join(" | ")}`);
   console.log(JSON.stringify({ state, errors }, null, 2));
-  await page.window.screenshot({ path: "C:/Users/pc/AppData/Local/Temp/opencode/paystack-inline.png" });
 } finally {
   await app.close();
 }

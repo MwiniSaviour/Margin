@@ -50,48 +50,80 @@ export function PayPanel({
         <span className="library-eyebrow">YOUR ACCESS</span>
         <h1>{status}</h1>
       </div>
-      <div className="pay-card">
-        <label className="pay-field gold-field">Email
-          <input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" />
-        </label>
-        <label className="pay-field gold-field">Reference
-          <input value={reference} onChange={event => setReference(event.target.value)} placeholder="SG-..." />
-        </label>
-        <div className="pay-card-options">
-          <div className="pay-card-option silver">
-            <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">studyGuide</span></span>
-            <span className="pay-card-chip" aria-hidden="true" />
-            <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
-            <span className="pay-card-valid">
-              <small>VALID THRU</small>
-              <span className="pay-card-number">{validityRange(6)}</span>
-            </span>
-            <span className="pay-card-foot">
-              <span>6 MONTHS · GH30</span>
-              <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("six-months", 6)}>Pay Now</button>
-            </span>
-            <span className="pay-card-globe" aria-hidden="true" />
-          </div>
-          <div className="pay-card-option gold">
-            <span className="pay-card-top"><span className="pay-card-tier">GOLD</span><span className="pay-card-brand">studyGuide</span></span>
-            <span className="pay-card-chip" aria-hidden="true" />
-            <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
-            <span className="pay-card-valid">
-              <small>VALID THRU</small>
-              <span className="pay-card-number">{validityRange(12)}</span>
-            </span>
-            <span className="pay-card-foot">
-              <span>1 YEAR · GH50</span>
-              <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("annual", 12)}>Pay Now</button>
-            </span>
-            <span className="pay-card-globe" aria-hidden="true" />
+      <div className="pay-layout">
+        <div className="pay-paper">
+          <div className="pay-card">
+            <label className="pay-field gold-field">Email
+              <input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" />
+            </label>
+            <label className="pay-field gold-field">Reference
+              <input value={reference} onChange={event => setReference(event.target.value)} placeholder="SG-..." />
+            </label>
+            <div className="pay-card-options">
+              <div className="pay-card-option silver">
+                <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">studyGuide</span></span>
+                <span className="pay-card-chip" aria-hidden="true" />
+                <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
+                <span className="pay-card-valid">
+                  <small>VALID THRU</small>
+                  <span className="pay-card-number">{validityRange(6)}</span>
+                </span>
+                <span className="pay-card-foot">
+                  <span>6 MONTHS · GH30</span>
+                  <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("six-months", 6)}>Pay Now</button>
+                </span>
+                <span className="pay-card-globe" aria-hidden="true" />
+              </div>
+              <div className="pay-card-option gold">
+                <span className="pay-card-top"><span className="pay-card-tier">GOLD</span><span className="pay-card-brand">studyGuide</span></span>
+                <span className="pay-card-chip" aria-hidden="true" />
+                <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
+                <span className="pay-card-valid">
+                  <small>VALID THRU</small>
+                  <span className="pay-card-number">{validityRange(12)}</span>
+                </span>
+                <span className="pay-card-foot">
+                  <span>1 YEAR · GH50</span>
+                  <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("annual", 12)}>Pay Now</button>
+                </span>
+                <span className="pay-card-globe" aria-hidden="true" />
+              </div>
+            </div>
+            <div className="pay-row">
+              <button className="pay-secondary" disabled={!online || busy || !email || !reference}
+                onClick={() => onRestore?.(email, reference)}>Restore</button>
+              <span className="pay-message" role="status">{message}</span>
+            </div>
           </div>
         </div>
-        <div className="pay-row">
-          <button className="pay-secondary" disabled={!online || busy || !email || !reference}
-            onClick={() => onRestore?.(email, reference)}>Restore</button>
-          <span className="pay-message" role="status">{message}</span>
-        </div>
+        <aside className="pay-brief" aria-label="Subscription guide">
+          <div className="pay-brief-head">
+            <h2>Choose your access</h2>
+            <p>One payment. No renewal. Keep your reference to restore access anywhere.</p>
+          </div>
+          <div className="pay-brief-plans">
+            <div className="pay-brief-plan">
+              <span className="pay-brief-tier">Silver</span>
+              <span className="pay-brief-price">GH30</span>
+              <span className="pay-brief-detail">6 months · GH5 per month</span>
+            </div>
+            <div className="pay-brief-plan">
+              <span className="pay-brief-tier">Gold</span>
+              <span className="pay-brief-price">GH50</span>
+              <span className="pay-brief-detail">12 months · GH4.17 per month · saves GH10</span>
+            </div>
+          </div>
+          <div className="pay-brief-steps">
+            <h3>How to subscribe</h3>
+            <ol>
+              <li><span>Enter your email</span><small>Use the address you want tied to your access.</small></li>
+              <li><span>Pick a card and pay</span><small>Card or mobile money, in the secure window.</small></li>
+              <li><span>Save your reference</span><small>It appears below the cards after payment.</small></li>
+              <li><span>Restore when needed</span><small>Enter email and reference to unlock again.</small></li>
+            </ol>
+          </div>
+          <p className="pay-brief-foot">Your 7-day trial stays free if you do nothing.</p>
+        </aside>
       </div>
     </section>
   );

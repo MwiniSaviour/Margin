@@ -181,11 +181,6 @@ describe("local context budgets", () => {
     expect(compact).toContain("without the answer");
   });
 
-  it("warns before sending a local request that cannot fit free memory", () => {
-    expect(ai.localCapacityError({ bytes: 0, contextTokens: 8192 })).toBe("");
-    expect(ai.localCapacityError({ bytes: 10 * 1024 ** 3, contextTokens: 8192 })).toMatch(/Not enough free memory/);
-  });
-
   it("turns an exceed-context response into actionable guidance", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, type: "exceed_context_size_error", message: "request exceeds the available context size" } }), { status: 400 }));
     const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });

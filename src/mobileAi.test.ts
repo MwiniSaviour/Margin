@@ -36,6 +36,54 @@ describe("mobile AI adapter", () => {
     expect(result[0].models[0].id).toBe("qwen3:0.6b");
   });
 
+  it("normalizes the phone plugin's status object into runtime entries", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => ({
+        models: [{ path: "models/qwen.gguf", name: "qwen", kind: "chat", bytes: 500_000_000, source: "phone" }],
+        active: "", budget: { ok: true },
+      })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const result = await createMobileAi(plugin).localStatus([]);
+    expect(result).toEqual([{
+      kind: "llama-server", baseUrl: "phone", ok: true,
+      models: [{ id: "models/qwen.gguf", name: "qwen", bytes: 500_000_000, source: "phone" }],
+    }]);
+  });
+
+  it("reports the phone's real model in offline status instead of guessing low memory", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/qwen.gguf", name: "qwen", bytes: 500_000_000 }], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.installed).toBe(true);
+    expect(status.model?.id).toBe("models/qwen.gguf");
+    expect(status.modelUnavailableReason).toBe("");
+  });
+
+  it("gives an honest reason when the phone has no model", async () => {
+    const { plugin } = pluginStub();
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.installed).toBe(false);
+    expect(status.modelUnavailableReason).toContain("No offline model");
+    expect(status.modelUnavailableReason).not.toContain("enough memory");
+  });
+
+  it("ensures the phone runtime only when a model is present", async () => {
+    const { plugin } = pluginStub();
+    const ai = createMobileAi(plugin);
+    expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "No offline model is installed on this phone." });
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);
@@ -98,5 +146,69 @@ describe("mobile AI adapter", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("does not throw when a listener handle cannot be removed on panel close", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => { throw new Error("bridge closed"); } })),
+    } as unknown as MobilePlugin;
+    const stop = createMobileAi(plugin).onEvent(() => {});
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(() => stop()).not.toThrow();
+  });
+
+  it("downloads a verified phone model and streams progress", async () => {
+    const bridge: { progress?: (event: { percent: number }) => void } = {};
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      download: vi.fn(async () => ({ models: [{ path: "models/qwen.litertlm", name: "Qwen3 0.6B", bytes: 614_236_160 }], active: "", budget: { ok: true } })),
+      remove: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async (name: string, callback: (event: unknown) => void) => {
+        if (name === "downloadProgress") bridge.progress = callback as (event: { percent: number }) => void;
+        return { remove: () => {} };
+      }),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    const catalog = await ai.offlineCatalog();
+    expect(catalog[0]).toMatchObject({ name: "Qwen3 0.6B", installed: false });
+    const updates: { at: number; total: number }[] = [];
+    const stop = ai.onOfflineProgress(update => updates.push({ at: update.at, total: update.total }));
+    await Promise.resolve();
+    expect(await ai.offlineDownload(catalog[0].id)).toEqual({ ok: true });
+    expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ name: "Qwen3 0.6B" }));
+    bridge.progress?.({ percent: 50 });
+    expect(updates[0]).toEqual({ at: 307_118_080, total: 614_236_160 });
+    stop();
+  });
+
+  it("surfaces an existing local runtime and forwards questions to it", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => ({ models: [], active: "", budget: { ok: true }, remote: [{
+        kind: "ollama", baseUrl: "http://127.0.0.1:11434", ok: true,
+        models: [{ id: "qwen3:0.6b", name: "qwen3", bytes: 0, source: "ollama" }],
+      }] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    const statuses = await ai.localStatus([]);
+    expect(statuses.find(entry => entry.baseUrl === "http://127.0.0.1:11434")).toBeDefined();
+    await ai.ask({ id: "x1", provider: "local", model: "qwen3:0.6b", baseUrl: "http://127.0.0.1:11434",
+      document: { name: "d.pdf", text: "[Page 1]\nhi", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "Hello" }] });
+    expect(plugin.ask).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: "http://127.0.0.1:11434" }));
   });
 });

@@ -77,6 +77,35 @@ export function suggestModels(ramGb: number): { id: string; paramsB: number; kin
   ];
 }
 
+export interface PhoneDownloadModel {
+  id: string;
+  name: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+  paramsB: number;
+  quant: string;
+  kind: PhoneModelKind;
+}
+
+/** Verified against the Hugging Face LFS metadata for each file. */
+export const PHONE_DOWNLOAD_MODELS: PhoneDownloadModel[] = [
+  {
+    id: "qwen3-0.6b-litert",
+    name: "Qwen3 0.6B",
+    url: "https://huggingface.co/emmkei/Qwen3-0.6B.litertlm/resolve/main/Qwen3-0.6B.litertlm",
+    sha256: "555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4",
+    bytes: 614_236_160,
+    paramsB: 0.6,
+    quant: "Q8",
+    kind: "chat",
+  },
+];
+
+export function phoneDownloadModel(id?: string): PhoneDownloadModel {
+  return PHONE_DOWNLOAD_MODELS.find(model => model.id === id) ?? PHONE_DOWNLOAD_MODELS[0];
+}
+
 export function isAllowedDownloadUrl(input: string): boolean {
   try {
     const url = new URL(input);

@@ -614,11 +614,12 @@ function validVisionRequest(req) {
 
 const MAX_ACTIVE = 2;
 
-function publicOfflineStatus({ totalRamBytes, model, status, runtime, phase = "", error = "", selectedModel = "" }) {
+function publicOfflineStatus({ totalRamBytes, model, status, runtime, phase = "", error = "", selectedModel = "", modelUnavailableReason = "" }) {
   const current = runtime && typeof runtime === "object" ? runtime : { state: "stopped" };
   return {
     totalRamBytes,
     selectedModel,
+    modelUnavailableReason: model ? "" : modelUnavailableReason,
     model: model ? { id: model.id, name: model.name, sizeBytes: model.sizeBytes,
       contextTokens: model.contextTokens, license: model.license } : null,
     installed: status?.state === "ready",
@@ -655,17 +656,6 @@ function createSelectionStore({ read, write, catalog = modelCatalog }) {
 
 function needsOfflineRuntimeRestart({ runtime, runtimeModel, runtimeBinary, runtimeContext, modelPath, binaryPath, contextTokens }) {
   return !runtime || runtimeModel !== modelPath || runtimeBinary !== binaryPath || runtimeContext !== contextTokens;
-}
-
-function localCapacityError({ bytes = 0, contextTokens = 4096 }) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  const kvBytes = 2 * 32 * 8 * 128 * contextTokens;
-  const needed = bytes + 500_000_000 + kvBytes;
-  const available = os.freemem();
-  if (available >= needed) return "";
-  const needMb = Math.ceil(needed / 1024 / 1024);
-  const haveMb = Math.floor(available / 1024 / 1024);
-  return `Not enough free memory for this local model: about ${needMb} MB is needed and ${haveMb} MB is available. Close other apps, narrow the request, or use a smaller model.`;
 }
 
 function offlineProgress(id, progress) {
@@ -756,24 +746,18 @@ function register(handle, send, { confirmLocal } = {}) {
   };
   const ensureOfflineRuntime = async (id) => {
     const model = offlineModel(id);
-    if (!model) throw new Error("This device does not have enough memory for built-in offline AI.");
+    if (!model) throw new Error("No built-in model fits this device. Use an existing Ollama model instead.");
     const status = await modelStore.modelStatus(offlineDir, model);
     if (status.state !== "ready") throw new Error("The offline model is not installed yet.");
     try {
       const binary = await resolveOfflineBinary({ resourcesPath: offlineResources, userData: offlineUserData, fetch: localFetch });
-      const availableBytes = os.freemem();
-      const budget = localBudget({
+      // Pick a smaller context when RAM is tight, but never refuse before the runtime has actually tried to load.
+      const contextTokens = localBudget({
         model: model.id,
         bytes: model.sizeBytes,
         contextTokens: model.contextTokens,
-        availableBytes,
-      });
-      if (!budget.ok) {
-        const needMb = Math.ceil(budget.totalBytes / 1024 / 1024);
-        const haveMb = Math.floor(availableBytes / 1024 / 1024);
-        throw new Error(`Not enough free memory for ${model.name}: about ${needMb} MB is needed and ${haveMb} MB is available. Close other apps or choose a smaller model.`);
-      }
-      const contextTokens = budget.contextTokens;
+        availableBytes: os.freemem(),
+      }).contextTokens;
       if (needsOfflineRuntimeRestart({ runtime: !!offlineRuntime, runtimeModel: offlineRuntimeModel,
         runtimeBinary: offlineRuntimeBinary, runtimeContext: offlineRuntimeContext, modelPath: status.path,
         binaryPath: binary.path, contextTokens })) {
@@ -807,6 +791,25 @@ function register(handle, send, { confirmLocal } = {}) {
       throw precise;
     }
   };
+  let offlineEnsure = null;
+  const ensureOfflineOnce = (id) => {
+    if (!offlineEnsure) {
+      offlineEnsure = ensureOfflineRuntime(id).finally(() => { offlineEnsure = null; });
+    }
+    return offlineEnsure;
+  };
+  handle("studyguide:offline-ensure", async () => {
+    const model = offlineModel();
+    if (!model) return { ok: false, error: "No built-in model is available on this device." };
+    const state = await modelStore.modelStatus(offlineDir, model);
+    if (state.state !== "ready") return { ok: false, error: "The offline model is not installed yet." };
+    try {
+      await ensureOfflineOnce(model.id);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error?.message || "The offline runtime could not start." };
+    }
+  });
   handle("studyguide:offline-catalog", async () => {
     const selected = selection.get();
     const installed = [];
@@ -841,12 +844,13 @@ function register(handle, send, { confirmLocal } = {}) {
   handle("studyguide:offline-status", async () => {
     const model = offlineModel();
     const status = model ? await modelStore.modelStatus(offlineDir, model) : null;
-    return publicOfflineStatus({ totalRamBytes: os.totalmem(), model, status,
+    const reason = model ? "" : `Built-in offline AI needs at least ${Math.round(modelCatalog.minimumRamBytes() / 1024 ** 3)} GB of memory.`;
+    return publicOfflineStatus({ totalRamBytes: os.totalmem(), model, status, modelUnavailableReason: reason,
       runtime: offlineRuntime?.status(), phase: offlinePhase, error: offlineError, selectedModel: selection.get() });
   });
   handle("studyguide:offline-download", async (_event, id) => {
     const model = offlineModel(id);
-    if (!model) return { ok: false, error: "This device does not have enough memory for built-in offline AI." };
+    if (!model) return { ok: false, error: "No built-in model fits this device. Use an existing Ollama model instead." };
     offlinePhase = "";
     offlineError = "";
     return offlineDownloads.run(async signal => {
@@ -1030,8 +1034,6 @@ function register(handle, send, { confirmLocal } = {}) {
     const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
       local: (input, emit, signal) => {
-        const capacity = localCapacityError({ bytes: req.bytes, contextTokens: input.contextTokens });
-        if (capacity) throw new Error(capacity);
         return local.ask({ baseUrl: req.baseUrl, model: input.model,
 bytes: req.bytes, document: input.document,
         messages: input.messages, contextTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal);
@@ -1089,4 +1091,4 @@ bytes: req.bytes, document: input.document,
 module.exports = { register, validRequest, validVisionRequest, canAskWithImage, IMAGE_UNSUPPORTED,
   publicOfflineStatus, offlineProgress, runtimeTokenFor, createOfflineDownloadQueue,
     resolveOfflineBinary, selectFallbackOllama, resolveOfflineModel, createSelectionStore, 
-needsOfflineRuntimeRestart, localCapacityError  };
+needsOfflineRuntimeRestart };

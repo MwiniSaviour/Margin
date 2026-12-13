@@ -1,6 +1,7 @@
 package app.studyguide.reader.phone
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -32,8 +33,10 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -110,6 +113,14 @@ class ModelStore(private val context: Context) {
                     PhoneModelInfo(file.absolutePath, file.nameWithoutExtension, "chat", params, "unknown", file.length(), null, false)
                 }
             }?.filter { it.paramsB > 0 }?.sortedBy { it.kind } ?: emptyList()
+    }
+
+    @Synchronized
+    fun remove(path: String): Boolean {
+        val model = File(path)
+        if (!model.exists() || model.parentFile != directory) return false
+        File(directory, model.name + ".json").delete()
+        return model.delete()
     }
 
     @Synchronized
@@ -229,6 +240,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
     }
 
     fun models() = store.list()
+
+    fun active(): String = synchronized(engineLock) { activePath ?: "" }
 }
 
 private fun promptFrom(document: JSONObject, messages: JSArray): String {
@@ -306,15 +319,87 @@ class StudyGuideAiPlugin : Plugin() {
 
     private fun statusObject(): JSObject {
         val models = JSArray()
-        sessions.models().forEach { models.put(it.toJson()) }
-        return JSObject().put("models", models).put("active", "").put("budget", JSObject().put("ok", true))
+        val installed = sessions.models()
+        installed.forEach { models.put(it.toJson()) }
+        val info = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(info)
+        val available = info.availMem
+        val fits = installed.isEmpty() || installed.any { it.bytes + 400L * 1024 * 1024 <= available }
+        return JSObject()
+            .put("models", models)
+            .put("active", sessions.active())
+            .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
+    }
+
+    private fun loopbackBaseUrl(value: String?): String? {
+        val url = value ?: return null
+        return if (url == "phone" || url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:")) url else null
+    }
+
+    private fun probeRemote(endpoints: JSArray?): JSArray {
+        val result = JSArray()
+        if (endpoints == null) return result
+        for (i in 0 until endpoints.length()) {
+            val entry = endpoints.optJSONObject(i) ?: continue
+            val baseUrl = loopbackBaseUrl(entry.optString("baseUrl")) ?: continue
+            if (baseUrl == "phone") continue
+            val status = JSObject().put("kind", "ollama").put("baseUrl", baseUrl)
+            try {
+                val connection = URL("$baseUrl/api/tags").openConnection() as HttpURLConnection
+                connection.connectTimeout = 1500
+                connection.readTimeout = 1500
+                val names = JSArray()
+                connection.inputStream.use { stream ->
+                    val tags = JSONObject(stream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: JSONArray()
+                    for (j in 0 until tags.length()) {
+                        val name = tags.optJSONObject(j)?.optString("name") ?: continue
+                        if (name.isNotEmpty()) names.put(JSObject().put("id", name).put("name", name)
+                            .put("bytes", 0).put("source", "ollama"))
+                    }
+                }
+                status.put("ok", true).put("models", names)
+            } catch (error: Exception) {
+                status.put("ok", false).put("models", JSArray())
+                    .put("error", error.message ?: "Local runtime is not reachable.")
+            }
+            result.put(status)
+        }
+        return result
+    }
+
+    private fun askRemote(id: String, baseUrl: String, model: String, prompt: String) {
+        val body = JSONObject()
+            .put("model", model)
+            .put("stream", true)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        val connection = URL("$baseUrl/api/chat").openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 5000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isBlank()) continue
+                val chunk = JSONObject(line)
+                val text = chunk.optJSONObject("message")?.optString("content") ?: ""
+                if (text.isNotEmpty()) emit(id, "delta", text)
+                if (chunk.optBoolean("done")) {
+                    emit(id, "done")
+                    return
+                }
+            }
+        }
+        emit(id, "done")
     }
 
     @PluginMethod
     fun status(call: PluginCall) = post(call) { statusObject() }
 
     @PluginMethod
-    fun localStatus(call: PluginCall) = post(call) { statusObject() }
+    fun localStatus(call: PluginCall) = post(call) { statusObject().put("remote", probeRemote(call.getArray("endpoints"))) }
 
     @PluginMethod
     fun models(call: PluginCall) = post(call) { statusObject() }
@@ -325,7 +410,10 @@ class StudyGuideAiPlugin : Plugin() {
             call.getString("url") ?: throw IllegalArgumentException("A model URL is required."),
             call.getString("name") ?: throw IllegalArgumentException("A model name is required."),
             call.getString("kind") ?: "chat",
-            call.getDouble("paramsB") ?: 0.0,
+            (call.getDouble("paramsB")
+                ?: Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
+                    .find(call.getString("name") ?: "")?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: throw IllegalArgumentException("A model size is required.")),
             call.getString("quant") ?: "unknown",
             call.getString("sha256") ?: throw IllegalArgumentException("A checksum is required."),
         ) { percent -> activity?.runOnUiThread { notifyListeners("downloadProgress", JSObject().put("percent", percent), true) } }
@@ -333,9 +421,27 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun remove(call: PluginCall) = post(call) {
+        val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
+        JSObject().put("ok", store.remove(path))
+    }
+
+    @PluginMethod
     fun ask(call: PluginCall) {
         val id = call.getString("id") ?: run { call.reject("An id is required."); return }
         val model = call.getString("model") ?: run { call.reject("Choose a model first."); return }
+        val remote = loopbackBaseUrl(call.getString("baseUrl"))
+        if (remote != null && remote != "phone") {
+            val document = call.getObject("document") ?: JSObject()
+            val messages = call.getArray("messages") ?: JSArray()
+            val prompt = promptFrom(document, messages)
+            call.resolve(JSObject().put("ok", true))
+            executor.execute {
+                try { askRemote(id, remote, model, prompt) }
+                catch (error: Exception) { emit(id, "error", message = error.message ?: "Local runtime failed.") }
+            }
+            return
+        }
         val found = sessions.models().find { it.path == model || it.name == model }
             ?: run { call.reject("That model is not on this device."); return }
         val document = call.getObject("document") ?: JSObject()

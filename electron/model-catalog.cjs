@@ -2,6 +2,18 @@ const GIB = 1024 ** 3;
 
 const MODELS = [
   {
+    id: "qwen3-0.6b-q6",
+    name: "Qwen3 0.6B",
+    minRamBytes: 2 * GIB,
+    sizeBytes: 495_107_776,
+    sha256: "1c15a88244c9e852516e5ba0e394fc97f2182f1f2757413fb99fe6a9214c033b",
+    url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q6_K.gguf",
+    contextTokens: 4096,
+    license: "Apache-2.0",
+    description: "The smallest and lightest; runs on devices with 2 GB of memory.",
+    source: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF",
+  },
+  {
     id: "qwen3-1.7b-q4",
     name: "Qwen3 1.7B",
     minRamBytes: 4 * GIB,
@@ -63,4 +75,8 @@ function validModel(model) {
     Number.isInteger(model.contextTokens) && model.contextTokens >= 2048;
 }
 
-module.exports = { catalog, chooseModel, modelById, validModel };
+function minimumRamBytes() {
+  return MODELS.reduce((smallest, model) => Math.min(smallest, model.minRamBytes), Infinity);
+}
+
+module.exports = { catalog, chooseModel, modelById, validModel, minimumRamBytes };

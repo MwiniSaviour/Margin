@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { detectModels, isAllowedDownloadUrl, parseSidecar, suggestModels, verifyChecksum } from "./phoneModels";
+import { detectModels, isAllowedDownloadUrl, parseSidecar, phoneDownloadModel, PHONE_DOWNLOAD_MODELS, suggestModels, verifyChecksum } from "./phoneModels";
 
 const SHA = "a".repeat(64);
+
+describe("phone download catalog", () => {
+  it("pins every downloadable model to a verified Hugging Face file", () => {
+    expect(PHONE_DOWNLOAD_MODELS.length).toBeGreaterThan(0);
+    for (const model of PHONE_DOWNLOAD_MODELS) {
+      expect(isAllowedDownloadUrl(model.url)).toBe(true);
+      expect(model.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(model.bytes).toBeGreaterThan(0);
+      expect(model.paramsB).toBeGreaterThan(0);
+    }
+  });
+
+  it("falls back to the smallest model for an unknown id", () => {
+    expect(phoneDownloadModel("missing").id).toBe(PHONE_DOWNLOAD_MODELS[0].id);
+  });
+});
 
 describe("phone model detection", () => {
   it("reads a verified sidecar", () => {

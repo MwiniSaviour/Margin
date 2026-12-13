@@ -67,7 +67,7 @@ interface AiStatus {
 }
 
 interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
-interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" }
+interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" | "phone" }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
 interface SpeechModelStatus {
   kind: "asr" | "tts";
@@ -93,6 +93,7 @@ interface OfflineCatalogModel {
 interface OfflineRuntimeStatus {
   totalRamBytes: number;
   selectedModel?: string;
+  modelUnavailableReason?: string;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";
@@ -158,6 +159,7 @@ interface StudyGuideAi {
   offlineCatalog(): Promise<OfflineCatalogModel[]>;
   offlineSelect(id: string): Promise<ReadingActionResult>;
   offlineStatus(): Promise<OfflineRuntimeStatus>;
+  offlineEnsure?(): Promise<{ ok: boolean; error?: string }>;
   offlineDownload(id?: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   offlineCancel(): Promise<{ ok: boolean }>;
   offlineRemove(): Promise<{ ok: boolean }>;

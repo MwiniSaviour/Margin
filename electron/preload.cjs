@@ -109,6 +109,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     offlineCatalog: () => ipcRenderer.invoke("studyguide:offline-catalog"),
     offlineSelect: (id) => ipcRenderer.invoke("studyguide:offline-select", id),
     offlineStatus: () => ipcRenderer.invoke("studyguide:offline-status"),
+    offlineEnsure: () => ipcRenderer.invoke("studyguide:offline-ensure"),
     offlineDownload: (id) => ipcRenderer.invoke("studyguide:offline-download", id),
     offlineCancel: () => ipcRenderer.invoke("studyguide:offline-cancel"),
     offlineRemove: () => ipcRenderer.invoke("studyguide:offline-remove"),

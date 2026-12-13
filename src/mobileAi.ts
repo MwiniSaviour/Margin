@@ -1,7 +1,27 @@
+import { phoneDownloadModel, PHONE_DOWNLOAD_MODELS } from "./phoneModels";
+
+export interface PhoneRuntimeModel {
+  path?: string;
+  id?: string;
+  name: string;
+  bytes: number;
+  source?: string;
+}
+
 export interface MobilePluginStatus {
-  models: LocalModel[];
+  models: PhoneRuntimeModel[];
   active: string;
   budget: { ok: boolean };
+  remote?: LocalRuntimeStatus[];
+}
+
+export interface PhoneDownloadRequest {
+  url: string;
+  name: string;
+  kind: string;
+  paramsB: number;
+  quant: string;
+  sha256: string;
 }
 
 /** Keep a phone-sized prompt: the bridge otherwise forwards the whole document. */
@@ -50,14 +70,64 @@ export function capMobileAsk(request: AskRequest): AskRequest {
   };
 }
 
+function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
+  if (Array.isArray(value)) return value as LocalRuntimeStatus[];
+  const status = value as MobilePluginStatus | null | undefined;
+  const models = status?.models;
+  const result: LocalRuntimeStatus[] = [];
+  if (Array.isArray(models) && models.length) {
+    result.push({
+      kind: "llama-server",
+      baseUrl: "phone",
+      ok: true,
+      models: models.map(model => ({
+        id: model.id || model.path || model.name,
+        name: model.name || model.path || model.id || "Phone model",
+        bytes: Number(model.bytes) || 0,
+        source: "phone" as const,
+      })),
+    });
+  }
+  if (Array.isArray(status?.remote)) result.push(...status!.remote!);
+  return result;
+}
+
+async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntimeStatus> {
+  let models: PhoneRuntimeModel[] = [];
+  let active = "";
+  let budgetOk = false;
+  try {
+    const status = await plugin.status();
+    models = Array.isArray(status?.models) ? status.models : [];
+    active = status?.active ?? "";
+    budgetOk = status?.budget?.ok === true;
+  } catch { /* The phone bridge may not be ready yet; report no model, not a memory guess. */ }
+  const chosen = models.find(model => (model.id || model.path || model.name) === active) ?? models[0] ?? null;
+  const id = chosen ? (chosen.id || chosen.path || chosen.name) : "";
+  return {
+    totalRamBytes: 0,
+    selectedModel: id,
+    modelUnavailableReason: chosen
+      ? (budgetOk ? "" : "This phone is low on memory; close other apps and try again.")
+      : "No offline model is installed on this phone.",
+    model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
+      contextTokens: 4096, license: "" } : null,
+    installed: !!chosen,
+    modelState: chosen ? (budgetOk ? "ready" : "error") : "missing",
+    runtime: { state: chosen && budgetOk ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id, error: "" },
+  };
+}
+
 export interface MobilePlugin {
   status(): Promise<MobilePluginStatus>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   ask(request: Parameters<StudyGuideAi["ask"]>[0]): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
+  download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
+  remove?(path: string): Promise<boolean>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
-  addListener(name: "aiEvent", callback: (event: AiEvent) => void): Promise<{ remove(): void }>;
+  addListener(name: "aiEvent" | "downloadProgress", callback: (event: AiEvent | { percent: number }) => void): Promise<{ remove(): void }>;
   speech?(request: { text: string; model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
   speak?(request: { text: string; model: string; rate?: number }): Promise<{ ok: boolean; error?: string }>;
   stopSpeech?(): Promise<boolean>;
@@ -82,8 +152,17 @@ const offlineStatus = (): AiStatus => ({
   custom: { configured: false, baseUrl: "", hasKey: false },
 });
 
+function safeRemoveListener(listener: { remove(): void } | null) {
+  if (!listener) return;
+  try {
+    const result = listener.remove() as unknown;
+    if (result && typeof (result as Promise<void>).catch === "function") void (result as Promise<void>).catch(() => {});
+  } catch { /* The bridge may already be gone when the panel closes. */ }
+}
+
 export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let downloadId = "";
   const cancelIdleUnload = () => {
     if (idleTimer !== null) clearTimeout(idleTimer);
     idleTimer = null;
@@ -110,23 +189,86 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     geminiModels: async () => ({ ok: false, error: "Offline app." }),
     customEndpoint: unavailable,
     customModels: async () => ({ ok: false, error: "Offline app." }),
-    localStatus: endpoints => plugin.localStatus(endpoints),
-    offlineCatalog: async () => [],
-    offlineSelect: async () => ({ ok: false, error: "Built-in offline AI is available in the desktop app." }),
-    offlineStatus: async () => ({
-      totalRamBytes: 0,
-      selectedModel: "",
-      model: null,
-      installed: false,
-      modelState: "missing" as const,
-      runtime: { state: "stopped", baseUrl: "", token: "", modelPath: "", error: "" },
-    }),
+    localStatus: async endpoints => runtimeStatuses(await plugin.localStatus(endpoints)),
+    offlineCatalog: async () => {
+      let installed: PhoneRuntimeModel[] = [];
+      try { installed = (await plugin.status())?.models ?? []; }
+      catch { /* A bridge that is not ready yet simply has no installed models. */ }
+      return PHONE_DOWNLOAD_MODELS.map(model => ({
+        id: model.id,
+        name: model.name,
+        sizeBytes: model.bytes,
+        contextTokens: 4096,
+        description: "Downloads once, then runs fully offline on this phone.",
+        installed: installed.some(entry => entry.name === model.name),
+        selected: false,
+      }));
+    },
+    offlineSelect: async () => ({ ok: true }),
+    offlineStatus: () => mobileOfflineStatus(plugin),
+    offlineEnsure: async () => {
+      try {
+        const status = await plugin.status();
+        if (!Array.isArray(status?.models) || !status.models.length) {
+          return { ok: false, error: "No offline model is installed on this phone." };
+        }
+        if (status.budget?.ok === false) {
+          return { ok: false, error: "This phone is low on memory; close other apps and try again." };
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "The phone AI runtime is not ready yet." };
+      }
+    },
     speechWarm: async () => ({ ok: false, error: "Offline voices are available in the desktop app." }),
-    offlineDownload: async () => ({ ok: false, error: "Built-in offline AI is available in the desktop app." }),
+    offlineDownload: async (id) => {
+      if (!plugin.download) return { ok: false, error: "Model downloads are unavailable in this build." };
+      const model = phoneDownloadModel(id);
+      downloadId = model.id;
+      try {
+        await plugin.download({ url: model.url, name: model.name, kind: model.kind,
+          paramsB: model.paramsB, quant: model.quant, sha256: model.sha256 });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "The model could not be downloaded." };
+      } finally {
+        downloadId = "";
+      }
+    },
     offlineCancel: async () => ({ ok: true }),
-    offlineRemove: async () => ({ ok: false }),
+    offlineRemove: async () => {
+      if (!plugin.remove) return { ok: false, error: "Model removal is unavailable in this build." };
+      try {
+        const status = await plugin.status();
+        const chosen = status?.models?.[0];
+        if (!chosen) return { ok: true };
+        return { ok: await plugin.remove(chosen.path ?? chosen.name ?? "") };
+      } catch {
+        return { ok: false, error: "The model could not be removed." };
+      }
+    },
     offlineStop: async () => ({ ok: true }),
-    onOfflineProgress: () => () => {},
+    onOfflineProgress(callback) {
+      if (!plugin.download) return () => {};
+      let live = true;
+      let handle: { remove(): void } | null = null;
+      void plugin.addListener("downloadProgress", event => {
+        if (!live) return;
+        const percent = Math.min(100, Math.max(0, Number((event as { percent?: number }).percent) || 0));
+        const total = phoneDownloadModel(downloadId).bytes;
+        callback({ id: downloadId || phoneDownloadModel().id,
+          at: Math.round(total * percent / 100), total,
+          phase: percent >= 100 ? "verify" : "download" });
+      }).then(listener => {
+        if (live) handle = listener;
+        else safeRemoveListener(listener);
+      }).catch(() => { /* Progress is best effort; the download result is authoritative. */ });
+      return () => {
+        live = false;
+        safeRemoveListener(handle);
+        handle = null;
+      };
+    },
     localRoute: async () => ({ ok: true, names: [] }),
     hfScan: async () => ({ ok: false, error: "Model browsing is unavailable here." }),
     hfPull: async () => ({ ok: false, error: "Model downloads are unavailable here." }),
@@ -150,20 +292,21 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     onEvent(callback) {
       let live = true;
       let handle: { remove(): void } | null = null;
-      void plugin.addListener("aiEvent", event => {
+      void plugin.addListener("aiEvent", value => {
+        const event = value as AiEvent;
         cancelIdleUnload();
         if (event.type === "done" || event.type === "error") scheduleIdleUnload();
         callback(event);
       }).then(listener => {
         if (live) handle = listener;
-        else void listener.remove();
+        else safeRemoveListener(listener);
       });
       return () => {
         live = false;
         cancelIdleUnload();
         const current = handle;
         handle = null;
-        current?.remove();
+        safeRemoveListener(current);
       };
     },
   };

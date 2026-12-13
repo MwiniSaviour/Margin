@@ -7,7 +7,9 @@ const catalog = require("../electron/model-catalog.cjs");
 describe("offline model catalog", () => {
   it("selects the largest model that fits total system RAM", () => {
     const gb = 1024 ** 3;
-    expect(catalog.chooseModel(3 * gb)).toBeNull();
+    expect(catalog.chooseModel(1 * gb)).toBeNull();
+    expect(catalog.chooseModel(2 * gb).id).toBe("qwen3-0.6b-q6");
+    expect(catalog.chooseModel(3 * gb).id).toBe("qwen3-0.6b-q6");
     expect(catalog.chooseModel(4 * gb).id).toBe("qwen3-1.7b-q4");
     expect(catalog.chooseModel(8 * gb).id).toBe("qwen3-4b-q4");
     expect(catalog.chooseModel(16 * gb).id).toBe("qwen3-8b-q4");
@@ -26,9 +28,14 @@ describe("offline model catalog", () => {
   });
 
   it("looks up models by id and rejects malformed entries", () => {
+    expect(catalog.modelById("qwen3-0.6b-q6")?.name).toBe("Qwen3 0.6B");
     expect(catalog.modelById("qwen3-1.7b-q4")?.name).toBe("Qwen3 1.7B");
     expect(catalog.modelById("missing")).toBeNull();
     expect(catalog.validModel({ id: "bad", name: "Bad", sizeBytes: 0, sha256: "nope", url: "http://x" })).toBe(false);
+  });
+
+  it("publishes the minimum memory needed for any built-in model", () => {
+    expect(catalog.minimumRamBytes()).toBe(2 * 1024 ** 3);
   });
 
   it("reports installed and selected flags for the model drawer", () => {

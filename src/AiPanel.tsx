@@ -757,14 +757,15 @@ function friendlyLocalError(error?: string) {
   return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
 }
 
-export function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
+export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
+  catalog: OfflineCatalogModel[];
   runtimeChoice: "bundled" | "ollama";
   busy: boolean;
   progress: { at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null;
   error: string;
-  onDownload: () => void;
+  onDownload: (id?: string) => void;
   onCancel: () => void;
   onRemove: () => void;
   onChooseOllama: () => void;
@@ -798,7 +799,14 @@ export function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, e
         {!offline?.installed && runtimeChoice === "ollama" && models.length > 0 && <small>Ollama selected</small>}
       </div>
       {!model ? (
-        <p className="fine">This device does not have enough memory for built-in offline AI. Reading and OCR still work.</p>
+        <>
+          <p className="fine">{offline?.modelUnavailableReason || "No built-in model is available. Reading and OCR still work."}</p>
+          {catalog.length > 0 && (
+            <div className="ai-card-actions">
+              <button className="btn primary" onClick={() => onDownload(catalog[0].id)}>Download {catalog[0].name}</button>
+            </div>
+          )}
+        </>
       ) : inProgress ? (
         <div className="local-progress" role="status">
           <div><span style={{ width: `${percent}%` }} /></div>
@@ -817,14 +825,14 @@ export function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, e
         <>
           <p className="fine">Resume the download from {percent}% of {(total / 1_000_000_000).toFixed(1)} GB, then everything runs offline.</p>
           <div className="ai-card-actions">
-            <button className="btn primary" onClick={onDownload}>Resume download</button>
+            <button className="btn primary" onClick={() => onDownload()}>Resume download</button>
           </div>
         </>
       ) : (
         <>
           <p className="fine">Download {model.name} once ({(model.sizeBytes / 1_000_000_000).toFixed(1)} GB), then everything runs offline. No Ollama install needed.</p>
           <div className="ai-card-actions">
-            <button className="btn primary" onClick={onDownload}>Set up offline AI</button>
+            <button className="btn primary" onClick={() => onDownload()}>Set up offline AI</button>
           </div>
         </>
       )}
@@ -840,21 +848,21 @@ export function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, e
         {failures.map(status => (
           <p className="form-error" key={status.baseUrl} role="alert">{status.kind} at {status.baseUrl}: {friendlyLocalError(status.error)}</p>
         ))}
-        <p className="fine">Start Ollama to use an existing local runtime.</p>
+        <p className="fine">Built-in AI starts by itself. If you use Ollama, start it first or switch to built-in.</p>
       </div>
     )}
     {models.length > 0 && (
       <div className="local-engine">
         <div className="local-engine-head">
-          <strong>Existing Ollama</strong>
-          {runtimeChoice === "ollama" && <small>Selected</small>}
+              <strong>Available local models</strong>
+              {runtimeChoice === "ollama" && <small>Selected</small>}
         </div>
         <ul className="local-models">
           {models.map(item => <li key={`${item.baseUrl}:${item.id}`}><code>{item.id}</code> � {item.source}{item.bytes ? ` � ${(item.bytes / 1_000_000_000).toFixed(1)} GB` : ""}</li>)}
         </ul>
         {runtimeChoice !== "ollama"
-          ? <div className="ai-card-actions"><button className="btn ghost" onClick={onChooseOllama}>Use existing Ollama</button></div>
-          : <p className="fine">studyGuide is using your existing Ollama. You can switch to the built-in runtime at any time.</p>}
+            ? <div className="ai-card-actions"><button className="btn ghost" onClick={onChooseOllama}>Use this model</button></div>
+            : <p className="fine">studyGuide is using this on-device model. You can switch runtimes at any time.</p>}
       </div>
     )}
     <div className="ai-card-actions">
@@ -883,6 +891,14 @@ interface Props {
   onOpenHistoryDocument: (id: string) => void;
 }
 
+
+function browserSpeechAvailable(): boolean {
+  return typeof globalThis.speechSynthesis !== "undefined" && typeof globalThis.SpeechSynthesisUtterance === "function";
+}
+
+function cancelBrowserSpeech() {
+  try { if (typeof globalThis.speechSynthesis !== "undefined") globalThis.speechSynthesis.cancel(); } catch { /* Some devices have no speech engine. */ }
+}
 
 export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, imageAttachment, onClearImageAttachment, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage }: Props) {
 
@@ -1065,7 +1081,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     if (!ai || mode !== "offline") { setLocalStatuses([]); return; }
     let current = true;
     const refresh = () => {
-      void ai.localStatus(endpoints).then(value => { if (current) setLocalStatuses(value); })
+      void ai.localStatus(endpoints).then(value => { if (current) setLocalStatuses(Array.isArray(value) ? value : []); })
         .catch(() => { if (current) setLocalStatuses([]); });
     };
     refresh();
@@ -1103,6 +1119,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     });
     return () => { current = false; window.clearInterval(timer); stop?.(); };
   }, [ai, mode]);
+  useEffect(() => {
+    if (!ai?.offlineEnsure || mode !== "offline" || runtimeChoice !== "bundled" || !offline?.installed) return;
+    let current = true;
+    void ai.offlineEnsure().then(result => {
+      if (current && !result.ok && result.error) setSetupError(result.error);
+    }).catch(() => { /* The ask path reports its own runtime error. */ });
+    return () => { current = false; };
+  }, [ai, mode, runtimeChoice, offline?.installed]);
   useEffect(() => {
     if (!persist) { setNotes([]); setNotesGeneration(0); return; }
     let current = true;
@@ -1188,7 +1212,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     openrouter: cloudProviderConnected(status, "openrouter", "openrouter", geminiMode),
     custom: cloudProviderConnected(status, "custom", "custom", geminiMode),
   };
-  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!offline?.installed;
+  const phoneRuntime = availableLocal.some(entry => entry.baseUrl === "phone");
+  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!(offline?.installed || (phoneRuntime && localModel));
   const ready = loaded && (mode === "offline" ? offlineReady : cloudProviderConnected(status, provider, askProvider, geminiMode));
   useEffect(() => {
     setSetupError(null);
@@ -1505,7 +1530,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const id = busyRef.current;
     if (!id) return;
     busyRef.current = null;
-    void ai?.cancel(id);
+    void ai?.cancel(id).catch(() => {});
     const list = messagesRef.current;
     const last = list[list.length - 1];
     const kept = last?.role === "assistant" && !last.content && !last.error ? list.slice(0, -1) : list;
@@ -1586,7 +1611,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, [visionReady, persist, currentPage, pdf, notes, input, busy, describePage]);
 
   const send = useCallback(async (question: string, options?: { prior?: Message[]; turn?: Message }) => {
-    if (!ai || !question.trim() || busyRef.current || !ready) return;
+    if (!ai || !question.trim() || busyRef.current) return;
+    if (mode === "offline" && !offlineReady) {
+      setSetupError("Offline AI is not set up yet. Download a model in the setup card below, or switch to an existing local runtime.");
+      return;
+    }
+    if (mode === "online" && !ready) {
+      setSetupError("Connect a provider in Settings first, or switch to local mode.");
+      return;
+    }
     // Streaming owns the main thread and the live page canvases; idle vision work must not race it.
     abortVision();
     const prior = options?.prior ?? messagesRef.current;
@@ -1724,7 +1757,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, dispatchAsk, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, effectiveWebModeValue, abortVision]);
+  }, [ai, dispatchAsk, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, offlineReady, effectiveWebModeValue, abortVision]);
 
   const retryQuestion = (index: number) => {
     const original = messagesRef.current[index];
@@ -1743,13 +1776,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     try { setOffline(await ai.offlineStatus()); } catch { setOffline(null); }
   };
 
-  const downloadOffline = async () => {
+  const downloadOffline = async (id?: string) => {
     if (!ai?.offlineDownload) return;
     setOfflineBusy(true);
     setOfflineProgress(null);
     setOfflineError("");
     try {
-      const result = await ai.offlineDownload(offline?.model?.id);
+      const result = await ai.offlineDownload(id ?? offline?.model?.id);
       if (!result.ok) setOfflineError(result.error || "The offline model could not be downloaded.");
       else {
         setRuntimeChoice("bundled");
@@ -1933,7 +1966,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           void audio.play().catch(() => finish());
         });
         if (voiceAudio.current === audio) voiceAudio.current = null;
-      } else {
+      } else if (browserSpeechAvailable()) {
         setSpeechLevel(0.5);
         await new Promise<void>(resolve => {
           const finish = () => {
@@ -1946,6 +1979,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           utterance.onerror = finish;
           speechSynthesis.speak(utterance);
         });
+      } else {
+        setVoiceStatus("Speech is unavailable on this device.");
       }
     } finally {
       stopSpeechFrame();
@@ -2002,7 +2037,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     voiceStreamStarted.current = false;
     voiceHandled.current = true;
     releaseVoice();
-    speechSynthesis.cancel();
+    cancelBrowserSpeech();
     try { await ai?.speechStop?.(); } catch { /* The provider may already be stopped. */ }
   };
 
@@ -2252,7 +2287,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     voiceRecognition.current?.stop();
     microphoneStream.current?.getTracks().forEach(track => track.stop());
     voiceAudio.current?.pause();
-    speechSynthesis.cancel();
+    cancelBrowserSpeech();
     void ai?.speechStop?.().catch(() => {});
   }, [ai]);
 
@@ -2325,10 +2360,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const placeholder = imageData ? "Ask about the attached image…" : context ? "Ask about this passage…" : "Chat with studyGuide";
 
 
-  if (payments.enabled && payments.locked) {
+  if (payments.enabled && payments.status === "Access expired") {
     return (
       <aside className="ai-panel study-panel" aria-label="Course AI Study Assistant">
-        <div className="ai-card"><h3>Subscription expired</h3><p>Open Subscription to renew or restore access.</p></div>
+        <div className="ai-card"><h3>Access expired</h3><p>Open Pay to restore or renew.</p></div>
       </aside>
     );
   }
@@ -2389,7 +2424,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
               onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
-            <LocalSetup statuses={localStatuses} offline={offline} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
+            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
             <p className="ai-checking">Checking offline AI.</p>
           )
@@ -2534,7 +2569,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
             value={input}
             rows={2}
-            disabled={!ready}
+            disabled={!!busy}
             placeholder={placeholder}
             onChange={(e) => {
               const value = e.target.value;
@@ -2645,7 +2680,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
                 <Icon name="stop" size={15} />
               </button>
             ) : (
-              <button type="submit" className="composer-chip send" disabled={!ready || !input.trim()} title="Send (Enter)" aria-label="Send">
+              <button type="submit" className="composer-chip send" disabled={!!busy || !input.trim()} title="Send (Enter)" aria-label="Send">
                 <Icon name="send" size={16} />
               </button>
             )}

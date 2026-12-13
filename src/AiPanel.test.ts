@@ -461,7 +461,7 @@ describe("offline runtime setup messaging", () => {
   type Props = Parameters<typeof LocalSetup>[0];
   const noop = () => {};
   const defaults: Props = {
-    statuses: [], offline: null, runtimeChoice: "bundled", busy: false, progress: null, error: "",
+    statuses: [], offline: null, catalog: [], runtimeChoice: "bundled", busy: false, progress: null, error: "",
     onDownload: noop, onCancel: noop, onRemove: noop, onChooseOllama: noop, onChooseBundled: noop, onSettings: noop,
   };
   const offlineStatus = (patch: Partial<NonNullable<Props["offline"]>> = {}): NonNullable<Props["offline"]> => ({
@@ -573,6 +573,30 @@ describe("offline runtime setup messaging", () => {
     await renderSetup({ offline: offlineStatus({ modelState: "error", runtimeError: "The offline server stopped unexpectedly." }) });
     expect(text()).toContain("The offline server stopped unexpectedly.");
     expect(alerts()).toContain("The offline server stopped unexpectedly.");
+  });
+
+  it("reports the real reason when no built-in model is available", async () => {
+    await renderSetup({ offline: offlineStatus({ model: null,
+      modelUnavailableReason: "No offline model is installed on this phone." }) });
+    expect(text()).toContain("No offline model is installed on this phone.");
+    expect(text()).not.toContain("does not have enough memory");
+  });
+
+  it("uses an honest fallback when no reason is supplied", async () => {
+    await renderSetup({ offline: offlineStatus({ model: null }) });
+    expect(text()).toContain("No built-in model is available");
+    expect(text()).not.toContain("does not have enough memory");
+  });
+
+  it("offers a one-click download when no model is installed", async () => {
+    const onDownload = vi.fn();
+    await renderSetup({ offline: offlineStatus({ model: null }), onDownload, catalog: [{
+      id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+      installed: false, selected: false,
+    }] });
+    expect(text()).toContain("Download Small model");
+    await act(async () => { container.querySelector<HTMLButtonElement>(".btn.primary")?.click(); });
+    expect(onDownload).toHaveBeenCalledWith("small");
   });
 });
 

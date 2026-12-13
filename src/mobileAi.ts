@@ -78,6 +78,15 @@ export function capMobileAsk(request: AskRequest): AskRequest {
   };
 }
 
+function isLoopbackEndpoint(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+      && (url.pathname === "" || url.pathname === "/") && !url.search && !url.hash
+      && !url.username && !url.password;
+  } catch { return false; }
+}
+
 function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
   if (Array.isArray(value)) return value as LocalRuntimeStatus[];
   const status = value as MobilePluginStatus | null | undefined;
@@ -96,7 +105,9 @@ function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
       })),
     });
   }
-  if (Array.isArray(status?.remote)) result.push(...status!.remote!);
+  if (Array.isArray(status?.remote)) {
+    result.push(...status!.remote!.filter(entry => isLoopbackEndpoint(entry.baseUrl)));
+  }
   return result;
 }
 

@@ -178,6 +178,24 @@ describe("mobile AI adapter", () => {
     expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ sha256: "a".repeat(64), name: "model" }));
   });
 
+  it("rejects non-loopback or path-bearing local runtime endpoints", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => ({ models: [], active: "", budget: { ok: true }, remote: [
+        { kind: "ollama", baseUrl: "http://evil.example:11434", ok: true, models: [{ id: "a", name: "a", bytes: 0, source: "ollama" }] },
+        { kind: "ollama", baseUrl: "http://127.0.0.1:11434/api", ok: true, models: [{ id: "b", name: "b", bytes: 0, source: "ollama" }] },
+        { kind: "ollama", baseUrl: "http://127.0.0.1:11434", ok: true, models: [{ id: "c", name: "c", bytes: 0, source: "ollama" }] },
+      ] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const statuses = await createMobileAi(plugin).localStatus([]);
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0].baseUrl).toBe("http://127.0.0.1:11434");
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);

@@ -40,6 +40,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -405,9 +406,23 @@ class StudyGuideAiPlugin : Plugin() {
             .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
     }
 
+    private val remoteConnection = AtomicReference<HttpURLConnection?>(null)
+
     private fun loopbackBaseUrl(value: String?): String? {
         val url = value ?: return null
-        return if (url == "phone" || url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:")) url else null
+        if (url == "phone") return url
+        return try {
+            val uri = URI(url)
+            val host = uri.host
+            if (uri.scheme != "http" || (host != "127.0.0.1" && host != "localhost")) return null
+            val path = uri.path ?: ""
+            if (!(path.isEmpty() || path == "/") || !uri.query.isNullOrEmpty()
+                || !uri.fragment.isNullOrEmpty() || !uri.userInfo.isNullOrEmpty()) return null
+            val port = if (uri.port > 0) uri.port else 80
+            "http://$host:$port"
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun probeRemote(endpoints: JSArray?): JSArray {
@@ -422,6 +437,12 @@ class StudyGuideAiPlugin : Plugin() {
                 val connection = URL("$baseUrl/api/tags").openConnection() as HttpURLConnection
                 connection.connectTimeout = 1500
                 connection.readTimeout = 1500
+                if (connection.responseCode != 200) {
+                    status.put("ok", false).put("models", JSArray())
+                        .put("error", "Local runtime returned HTTP ${connection.responseCode}.")
+                    result.put(status)
+                    continue
+                }
                 val names = JSArray()
                 connection.inputStream.use { stream ->
                     val tags = JSONObject(stream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: JSONArray()
@@ -452,21 +473,27 @@ class StudyGuideAiPlugin : Plugin() {
         connection.connectTimeout = 5000
         connection.readTimeout = 60_000
         connection.setRequestProperty("Content-Type", "application/json")
-        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isBlank()) continue
-                val chunk = JSONObject(line)
-                val text = chunk.optJSONObject("message")?.optString("content") ?: ""
-                if (text.isNotEmpty()) emit(id, "delta", text)
-                if (chunk.optBoolean("done")) {
-                    emit(id, "done")
-                    return
+        remoteConnection.set(connection)
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val chunk = JSONObject(line)
+                    val text = chunk.optJSONObject("message")?.optString("content") ?: ""
+                    if (text.isNotEmpty()) emit(id, "delta", text)
+                    if (chunk.optBoolean("done")) {
+                        emit(id, "done")
+                        return
+                    }
                 }
             }
+            emit(id, "done")
+        } finally {
+            remoteConnection.compareAndSet(connection, null)
+            try { connection.disconnect() } catch (_: Exception) { }
         }
-        emit(id, "done")
     }
 
     @PluginMethod
@@ -645,7 +672,11 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun cancel(call: PluginCall) = post(call) { sessions.cancel(); JSObject().put("ok", true) }
+    fun cancel(call: PluginCall) = post(call) {
+        sessions.cancel()
+        try { remoteConnection.getAndSet(null)?.disconnect() } catch (_: Exception) { }
+        JSObject().put("ok", true)
+    }
 
     @PluginMethod
     fun unload(call: PluginCall) = post(call) { sessions.unload(); JSObject().put("ok", true) }

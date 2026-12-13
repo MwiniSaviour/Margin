@@ -38,6 +38,7 @@ import {
   handoffDocumentText,
   hfPullBlockReason,
   shouldUseOllamaForPull,
+  canUseNativeVoice,
   imageScoringSupportedFor,
   LocalSetup,
   localAskRoute,
@@ -397,6 +398,8 @@ describe("model selection helpers", () => {
     expect(hfPullBlockReason({ id: "user/model", downloads: 1, size: 1, ollamaCompatible: false }, true)).toBe("");
     expect(shouldUseOllamaForPull("", "android")).toBe(false);
     expect(shouldUseOllamaForPull("", "darwin")).toBe(true);
+    expect(canUseNativeVoice(true, true)).toBe(true);
+    expect(canUseNativeVoice(true, false)).toBe(false);
   });
 });
 
@@ -600,6 +603,13 @@ describe("offline runtime setup messaging", () => {
       [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Add a model from this phone"))?.click();
     });
     expect(onImport).toHaveBeenCalledOnce();
+  });
+
+  it("shows a busy state while importing a phone model", async () => {
+    await renderSetup({ offline: offlineStatus({ model: null }), onImport: vi.fn(), importBusy: true });
+    expect(text()).toContain("Preparing model");
+    const button = [...container.querySelectorAll("button")].find(item => item.textContent?.includes("Preparing model"));
+    expect(button?.disabled).toBe(true);
   });
 
   it("offers a one-click download when no model is installed", async () => {

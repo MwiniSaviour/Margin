@@ -252,7 +252,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
             } finally {
                 try { current?.close() } catch (_: Exception) { }
             }
-            if (answered || candidate == "cpu") {
+            if (answered) {
                 synchronized(engineLock) {
                     turn.get()?.close()
                     turn.set(null)

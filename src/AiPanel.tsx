@@ -111,6 +111,10 @@ export function nextConversationGeneration(current: number | null, now = Date.no
   return (current ?? now) + 1;
 }
 
+export function canUseNativeVoice(hasListen: boolean, hasSpeak: boolean): boolean {
+  return hasListen && hasSpeak;
+}
+
 export function shouldUseOllamaForPull(blockReason: string, platform?: string): boolean {
   return !blockReason && platform !== "android";
 }
@@ -762,7 +766,7 @@ function friendlyLocalError(error?: string) {
   return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
 }
 
-export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onImport, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
+export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onImport, importBusy, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
   catalog: OfflineCatalogModel[];
@@ -772,6 +776,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   error: string;
   onDownload: (id?: string) => void;
   onImport?: () => void;
+  importBusy?: boolean;
   onCancel: () => void;
   onRemove: () => void;
   onChooseOllama: () => void;
@@ -814,7 +819,9 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
           )}
           {onImport && (
             <div className="ai-card-actions">
-              <button className="btn ghost" onClick={onImport}>Add a model from this phone</button>
+              <button className="btn ghost" disabled={importBusy} onClick={onImport}>
+                {importBusy ? "Preparing model…" : "Add a model from this phone"}
+              </button>
             </div>
           )}
         </>
@@ -925,6 +932,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [bundledModels, setBundledModels] = useState<BundledCatalogEntry[]>([]);
   const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
@@ -1811,13 +1819,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const importModel = async () => {
-    if (!ai?.importLocalModel) return;
-    const result = await ai.importLocalModel();
-    if (!result.ok) setOfflineError(result.error || "The model could not be imported.");
-    else {
-      await refreshOffline();
-      try { setLocalStatuses(await ai.localStatus(endpoints)); }
-      catch { setLocalStatuses([]); }
+    if (!ai?.importLocalModel || importing) return;
+    setImporting(true);
+    setOfflineError("");
+    try {
+      const result = await ai.importLocalModel();
+      if (!result.ok) setOfflineError(result.error || "The model could not be imported.");
+      else {
+        await refreshOffline();
+        try { setLocalStatuses(await ai.localStatus(endpoints)); }
+        catch { setLocalStatuses([]); }
+      }
+    } catch (error) {
+      setOfflineError(error instanceof Error ? error.message : "The model could not be imported.");
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -1990,6 +2006,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           void audio.play().catch(() => finish());
         });
         if (voiceAudio.current === audio) voiceAudio.current = null;
+      } else if (ai?.speak) {
+        const spoken = await ai.speak({ text: clean, model: "phone" });
+        if (!spoken.ok) setVoiceNotice(spoken.error || "Speech is unavailable on this device.");
       } else if (browserSpeechAvailable()) {
         setSpeechLevel(0.5);
         await new Promise<void>(resolve => {
@@ -2270,11 +2289,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       void stopVoice();
       return;
     }
-    const status = await ai?.speechStatus?.();
-    if (!status?.asr?.installed || !status?.tts?.installed) {
-      setVoiceSetup(true);
-      setVoiceNotice("Download the offline voice models for voice conversation.");
-      return;
+    if (!canUseNativeVoice(!!ai?.listen, !!ai?.speak)) {
+      const status = await ai?.speechStatus?.();
+      if (!status?.asr?.installed || !status?.tts?.installed) {
+        setVoiceSetup(true);
+        setVoiceNotice("Download the offline voice models for voice conversation.");
+        return;
+      }
     }
     await warmSpeech("both");
     setVoiceChat(true);
@@ -2402,7 +2423,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>}
         <div className="ai-head-actions">
-          {!ai?.listen && (
+          {ai && (
             <button className={`pill-btn${voiceChat ? " on" : ""}`} title="Voice conversation" aria-label="Voice conversation"
               aria-pressed={voiceChat} onClick={() => void toggleVoiceChat()}>
               <Icon name="voice" size={15} />
@@ -2449,7 +2470,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
               onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
-            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onImport={ai?.importLocalModel ? () => void importModel() : undefined} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
+            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onImport={ai?.importLocalModel ? () => void importModel() : undefined} importBusy={importing} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
             <p className="ai-checking">Checking offline AI.</p>
           )
@@ -2624,7 +2645,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               }
             }}
           />
-          {(listening || voiceStatus || voiceSetup || (voiceNotice && microphones.length > 0)) && (
+          {(listening || voiceStatus || voiceSetup || voiceNotice) && (
             <div className="voice-bar">
               {listening && (
                 <div className="voice-wave" aria-hidden="true">
@@ -2681,6 +2702,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               {attachmentMenu && <div className="attachment-menu">
                 <button type="button" onClick={() => document.querySelector<HTMLInputElement>("#attach-image")?.click()}>Image</button>
                 <button type="button" onClick={() => document.querySelector<HTMLInputElement>("#attach-file")?.click()}>File</button>
+                <button type="button" onClick={() => saveWebSearchMode(nextWebSearchMode(webMode))}>Web search: {webMode}</button>
                 <input id="attach-image" hidden type="file" accept="image/*" onChange={event => pickAttachment(event.target.files, true)} />
                 <input id="attach-file" hidden type="file" onChange={event => pickAttachment(event.target.files, false)} />
                 {attachments.length > 0 && <small>{attachments.length} reference{attachments.length === 1 ? "" : "s"}</small>}
@@ -2691,12 +2713,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             </button>
             <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>
               {mode === "offline" ? "local" : "cloud"}
-            </button>
-            <button type="button" className={`composer-chip chip-web${webMode !== "off" ? " on" : ""}`}
-              aria-label={`Web search: ${webMode}`}
-              title={`Web search: ${webMode}. Click to change.${webMode === "native" ? " Native Web uses Google Search grounding with a separate daily project quota." : ""}`}
-              onClick={() => saveWebSearchMode(nextWebSearchMode(webMode))}>
-              Web {webMode}
             </button>
             <MicChip listening={listening} onToggle={() => void startVoice()}
               onPressStart={() => void startVoice()} onPressEnd={() => void finishVoice()} />
@@ -2774,8 +2790,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             ))}
             <button className="model-tile add" onClick={() => setBrowseOpen(value => !value)}><Icon name="plus" size={18} /><strong>Add a model</strong></button>
             {ai?.importLocalModel && (
-              <button className="model-tile add" onClick={() => { setModelDrawer(false); void importModel(); }}>
-                <Icon name="plus" size={18} /><strong>Add from phone</strong>
+              <button className="model-tile add" disabled={importing} onClick={() => { setModelDrawer(false); void importModel(); }}>
+                <Icon name="plus" size={18} /><strong>{importing ? "Preparing model…" : "Add from phone"}</strong>
               </button>
             )}
           </div>

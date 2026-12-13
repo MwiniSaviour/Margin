@@ -198,6 +198,34 @@ describe("mobile AI adapter", () => {
     expect(statuses[0].baseUrl).toBe("http://127.0.0.1:11434");
   });
 
+  it("reports the resolved HF file size during download progress", async () => {
+    const bridge: { progress?: (event: { percent: number }) => void } = {};
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfModel: vi.fn(async () => ({ ok: true, url: "https://huggingface.co/org/model/resolve/main/m.litertlm",
+        sha256: "a".repeat(64), bytes: 123_456_789, paramsB: 0.6, quant: "Q8", name: "m" })),
+      download: vi.fn(async () => {
+        bridge.progress?.({ percent: 50 });
+        return { models: [], active: "", budget: { ok: true } };
+      }),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async (name: string, callback: (event: unknown) => void) => {
+        if (name === "downloadProgress") bridge.progress = callback as (event: { percent: number }) => void;
+        return { remove: () => {} };
+      }),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    const updates: { total: number }[] = [];
+    const stop = ai.onOfflineProgress(update => updates.push({ total: update.total }));
+    await Promise.resolve();
+    await ai.hfPull("org/model");
+    expect(updates[0].total).toBe(123_456_789);
+    stop();
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);

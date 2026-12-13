@@ -191,6 +191,7 @@ function safeRemoveListener(listener: { remove(): void } | null) {
 export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let downloadId = "";
+  let downloadBytes = 0;
   const cancelIdleUnload = () => {
     if (idleTimer !== null) clearTimeout(idleTimer);
     idleTimer = null;
@@ -256,6 +257,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
       if (!plugin.download) return { ok: false, error: "Model downloads are unavailable in this build." };
       const model = phoneDownloadModel(id);
       downloadId = model.id;
+      downloadBytes = model.bytes;
       try {
         await plugin.download({ url: model.url, name: model.name, kind: model.kind,
           paramsB: model.paramsB, quant: model.quant, sha256: model.sha256 });
@@ -264,6 +266,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         return { ok: false, error: error instanceof Error ? error.message : "The model could not be downloaded." };
       } finally {
         downloadId = "";
+        downloadBytes = 0;
       }
     },
     importLocalModel: async () => {
@@ -295,7 +298,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
       void plugin.addListener("downloadProgress", event => {
         if (!live) return;
         const percent = Math.min(100, Math.max(0, Number((event as { percent?: number }).percent) || 0));
-        const total = phoneDownloadModel(downloadId).bytes;
+        const total = downloadBytes || phoneDownloadModel(downloadId).bytes;
         callback({ id: downloadId || phoneDownloadModel().id,
           at: Math.round(total * percent / 100), total,
           phase: percent >= 100 ? "verify" : "download" });
@@ -329,6 +332,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         const file = await plugin.hfModel(id);
         if (!file.ok) return { ok: false, error: file.error || "That model could not be resolved." };
         downloadId = id;
+        downloadBytes = file.bytes;
         await plugin.download({ url: file.url, name: file.name, kind: "chat",
           paramsB: file.paramsB, quant: file.quant, sha256: file.sha256 });
         return { ok: true };
@@ -336,6 +340,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         return { ok: false, error: error instanceof Error ? error.message : "The model could not be downloaded." };
       } finally {
         downloadId = "";
+        downloadBytes = 0;
       }
     },
     visionDescribe: request => plugin.visionDescribe(request),

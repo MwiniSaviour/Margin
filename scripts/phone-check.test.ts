@@ -15,6 +15,13 @@ describe("native phone runtime guards", () => {
     expect(pluginSource()).not.toContain("temp.readBytes()");
   });
 
+  it("does not report a model prepared when the CPU probe produced no text", () => {
+    const source = pluginSource();
+    const prepare = source.slice(source.indexOf("fun prepare("), source.indexOf("private fun askRemote("));
+    expect(prepare).not.toContain("candidate == \"cpu\"");
+    expect(prepare).toContain("return JSObject().put(\"ok\", false)");
+  });
+
   it("honors the size cap when browsing Hugging Face models", () => {
     const source = pluginSource();
     expect(source.slice(source.indexOf("fun hfSearch("), source.indexOf("fun hfModel("))).toContain("getDouble(\"maxBytes\")");

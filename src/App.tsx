@@ -26,6 +26,8 @@ import type { DocumentTabs, OpenSource } from "./documentTabs";
 import { SearchResults } from "./SearchResults";
 import { Icon, type IconName } from "./icons";
 import { Welcome } from "./Welcome";
+import { PayPanel } from "./components/PayPanel";
+import { usePayments } from "./payments/usePayments";
 import { Sidebar, type SidebarTab } from "./Sidebar";
 import { MarkupController, type Mark, type MarkupState } from "./markup";
 import { HighlightMenu, NoteBox, SelectionPopover, useTextSelection, type SelectionInfo } from "./Selection";
@@ -294,6 +296,7 @@ function saveBlob(blob: Blob, name: string) {
 
 export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs; tabKey: number; upgradeNotes: Release[] }) {
   const headerRef = useRef<HTMLElement>(null);
+  const payments = usePayments();
   const active = useSyncExternalStore(tabs.subscribe, () => tabs.active === tabKey);
   const activeDocumentTab = useSyncExternalStore(tabs.subscribe, () => tabs.all.some(tab => tab.key === tabs.active && !!tab.name));
   const multipleTabs = useSyncExternalStore(tabs.subscribe, () => {
@@ -2682,6 +2685,19 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       {(toast || error) && (
         <div className={`toast ${error ? "error" : ""}`} onClick={() => setError(null)}>
           {error ?? toast}
+        </div>
+      )}
+      {payments.enabled && payments.ready && payments.locked && (
+        <div className="subscription-lock-overlay">
+          <PayPanel
+            status={payments.status}
+            detail={payments.detail}
+            reference={payments.reference}
+            message={payments.message}
+            busy={payments.busy}
+            onPay={(plan, email) => void payments.pay(plan, email)}
+            onRestore={(email, reference) => void payments.restore(email, reference)}
+          />
         </div>
       )}
     </div>

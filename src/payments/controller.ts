@@ -35,14 +35,14 @@ export function createPaymentController(options: PaymentControllerOptions) {
       if (!result || result.status !== "success") return "Payment not verified";
       if (result.amountPesewas !== null && result.amountPesewas !== intent.amountPesewas) return "Amount mismatch";
       if (!result.license) return "Payment not verified";
-      const next = await applyLicense(options.store, result.license, now(), options.verify);
+      const next = await applyLicense(options.store, result.license, email, now(), options.verify);
       saveState(options.store, { ...next, email });
       return "Payment verified";
     },
     async restore(email: string, reference: string): Promise<string> {
       const license = await options.api.license(email, reference);
       if (!license) return "Restore failed";
-      const next = await applyLicense(options.store, license, now(), options.verify);
+      const next = await applyLicense(options.store, license, email, now(), options.verify);
       saveState(options.store, { ...next, email });
       return "License restored";
     },

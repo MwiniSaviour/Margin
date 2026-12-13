@@ -14,7 +14,7 @@ export interface LicenseClaims {
 export interface LicenseVerificationOptions {
   nowMs: number;
   emailHash?: string;
-  highWaterMs?: number;
+  allowExpired?: boolean;
 }
 
 function decodeBase64Url(value: string): Uint8Array {
@@ -49,16 +49,15 @@ export async function verifyLicense(
     if (header.alg !== "ES256") return null;
     const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1]))) as unknown;
     if (!isClaims(claims)) return null;
-    if (options.emailHash && claims.sub !== options.emailHash) return null;
+    if (!options.emailHash || claims.sub !== options.emailHash) return null;
     const key = await crypto.subtle.importKey("jwk", publicKeyJwk,
       { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
     const valid = await crypto.subtle.verify(
       { name: "ECDSA", hash: "SHA-256" }, key,
       decodeBase64Url(parts[2]) as BufferSource, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
     if (!valid) return null;
-    const expiresAt = Math.max(claims.expiresAt, options.highWaterMs ?? 0);
-    if (options.nowMs > expiresAt) return null;
-    return { ...claims, expiresAt };
+    if (!options.allowExpired && options.nowMs > claims.expiresAt) return null;
+    return { ...claims };
   } catch {
     return null;
   }

@@ -42,7 +42,7 @@ describe("payment controller", () => {
     const target = store();
     const result: VerifyResult = { status: "success", reference: "SG-1", amountPesewas: 3000, license: "jws" };
     const controller = createPaymentController({
-      api: api(), store: target, verify: async () => claims,
+      api: api(), store: target, verify: async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }),
       openCheckout: async () => result, now: () => 1,
     });
     expect(await controller.pay(plan, "a@b.com")).toBe("Payment verified");
@@ -56,7 +56,7 @@ describe("payment controller", () => {
     }));
     const controller = createPaymentController({
       api: { initialize } as unknown as ReturnType<typeof createSharedPaymentsApi>,
-      store: store(), verify: async () => claims,
+      store: store(), verify: async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }),
       openCheckout: async () => ({ status: "success", reference: "SG-1", amountPesewas: 3000, license: "jws" }), now: () => 1,
     });
     await controller.pay(plan, "a@b.com");
@@ -66,7 +66,7 @@ describe("payment controller", () => {
   it("refuses an amount mismatch", async () => {
     const target = store();
     const controller = createPaymentController({
-      api: api(), store: target, verify: async () => claims,
+      api: api(), store: target, verify: async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }),
       openCheckout: async () => ({ status: "success", reference: "SG-1", amountPesewas: 600, license: "jws" }),
       now: () => 1,
     });
@@ -77,7 +77,7 @@ describe("payment controller", () => {
   it("restores a license by email and reference", async () => {
     const target = store();
     const controller = createPaymentController({
-      api: api(), store: target, verify: async () => claims,
+      api: api(), store: target, verify: async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }),
       openCheckout: async () => null, now: () => 1,
     });
     expect(await controller.restore("a@b.com", "SG-1")).toBe("License restored");

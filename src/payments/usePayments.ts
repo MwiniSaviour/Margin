@@ -23,8 +23,8 @@ function days(count: number): string {
   return `${count} day${count === 1 ? "" : "s"}`;
 }
 
-function statusText(access: AccessStatusResult | null): string {
-  if (!access) return "Payments are not available yet";
+function statusText(access: AccessStatusResult | null, enabled: boolean): string {
+  if (!access) return enabled ? "Checking access" : "Payments are not available yet";
   if (access.status === "active") return "Plan Active";
   if (access.status === "trial") return "Trialing";
   return "Expired";
@@ -60,8 +60,8 @@ export function usePayments() {
     return createPaymentController({
       api,
       store: browserStore,
-      verify: token => verifyLicense(token, config.licenseKeyJwk!, {
-        nowMs: Date.now(), highWaterMs: loadState(browserStore, Date.now()).licenseHighWaterMs,
+      verify: (token, hash, options) => verifyLicense(token, config.licenseKeyJwk!, {
+        nowMs: Date.now(), emailHash: hash, allowExpired: options?.allowExpired,
       }),
       openCheckout: async (intent, email) => {
         const key = await api.publicKey();
@@ -100,8 +100,9 @@ export function usePayments() {
   const current = controller ? access ?? initialAccess : null;
   return {
     enabled: !!controller,
-    status: statusText(current),
+    status: statusText(current, !!controller),
     detail: statusDetail(current),
+    ready: !!controller && access !== null,
     locked: current?.locked ?? false,
     trialDaysLeft: current?.trialDaysLeft ?? 7,
     reference: loadState(browserStore, Date.now()).reference,

@@ -1,4 +1,5 @@
-import { GRACE_MS, TRIAL_MS, daysUntil, trialDay } from "./pricing";
+import { GRACE_MS, TRIAL_MS, DAY_MS, daysUntil, trialDay } from "./pricing";
+import { emailHash, isEmailHash } from "./identity";
 import type { LicenseClaims } from "./license";
 
 export interface EntitlementStorage {
@@ -11,31 +12,56 @@ export interface EntitlementState {
   licenseToken: string;
   licenseHighWaterMs: number;
   email: string;
+  emailHash?: string;
   reference: string;
   lastOnlineCheckAt: number;
+  lastSeenAt?: number;
 }
 
 export type AccessStatus = "trial" | "active" | "expired";
-export type LicenseVerifier = (token: string) => Promise<LicenseClaims | null>;
+export type LicenseVerifier = (
+  token: string,
+  emailHash?: string,
+  options?: { allowExpired?: boolean },
+) => Promise<LicenseClaims | null>;
 
 const KEY = "studyguide:entitlement";
 
 export function emptyState(): EntitlementState {
   return {
     trialStartedAt: 0, licenseToken: "", licenseHighWaterMs: 0,
-    email: "", reference: "", lastOnlineCheckAt: 0,
+    email: "", emailHash: "", reference: "", lastOnlineCheckAt: 0, lastSeenAt: 0,
   };
 }
 
-export function loadState(store: EntitlementStorage, nowMs: number): EntitlementState {
+function finite(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+export function loadState(
+  store: EntitlementStorage,
+  nowMs: number,
+  rawOverride?: string | null,
+): EntitlementState {
+  let parsed: Partial<EntitlementState> | null = null;
   try {
-    const parsed = JSON.parse(store.getItem(KEY) ?? "null") as Partial<EntitlementState> | null;
-    if (parsed && Number.isFinite(parsed.trialStartedAt)) {
-      return { ...emptyState(), ...parsed, trialStartedAt: parsed.trialStartedAt ?? nowMs };
-    }
+    parsed = JSON.parse(rawOverride !== undefined ? rawOverride ?? "null" : store.getItem(KEY) ?? "null") as Partial<EntitlementState> | null;
   } catch {}
-  const state = { ...emptyState(), trialStartedAt: nowMs };
-  saveState(store, state);
+  const storedLastSeen = finite(parsed?.lastSeenAt, nowMs);
+  const state: EntitlementState = {
+    trialStartedAt: Math.min(finite(parsed?.trialStartedAt, nowMs), nowMs),
+    licenseToken: typeof parsed?.licenseToken === "string" ? parsed.licenseToken : "",
+    licenseHighWaterMs: finite(parsed?.licenseHighWaterMs, 0),
+    email: typeof parsed?.email === "string" ? parsed.email : "",
+    emailHash: isEmailHash(parsed?.emailHash) ? parsed.emailHash : "",
+    reference: typeof parsed?.reference === "string" ? parsed.reference : "",
+    lastOnlineCheckAt: finite(parsed?.lastOnlineCheckAt, 0),
+    lastSeenAt: storedLastSeen,
+  };
+  if (rawOverride === undefined && storedLastSeen <= nowMs) {
+    saveState(store, { ...state, lastSeenAt: nowMs });
+    return { ...state, lastSeenAt: nowMs };
+  }
   return state;
 }
 
@@ -47,18 +73,23 @@ export function saveState(store: EntitlementStorage, state: EntitlementState): E
 export async function applyLicense(
   store: EntitlementStorage,
   token: string,
+  email: string,
   nowMs: number,
   verify: LicenseVerifier,
 ): Promise<EntitlementState> {
   const current = loadState(store, nowMs);
-  const claims = await verify(token);
-  if (!claims) return current;
+  const hash = await emailHash(email);
+  const claims = await verify(token, hash);
+  if (!claims || !hash || claims.sub !== hash) return current;
   return saveState(store, {
     ...current,
     licenseToken: token,
-    licenseHighWaterMs: Math.max(current.licenseHighWaterMs, claims.expiresAt),
+    licenseHighWaterMs: claims.expiresAt,
+    emailHash: hash,
+    email,
     reference: claims.ref,
     lastOnlineCheckAt: nowMs,
+    lastSeenAt: nowMs,
   });
 }
 
@@ -71,28 +102,43 @@ export interface AccessStatusResult {
   locked: boolean;
 }
 
+function expired(trialDayValue: number, locked: boolean): AccessStatusResult {
+  return { status: "expired", expiresAt: 0, trialDay: trialDayValue, trialDaysLeft: 0, graceDaysLeft: 0, locked };
+}
+
 export async function entitlementStatus(
   state: EntitlementState,
   nowMs: number,
   verify: LicenseVerifier,
 ): Promise<AccessStatusResult> {
-  let expiresAt = state.licenseHighWaterMs;
-  if (state.licenseToken) {
-    const claims = await verify(state.licenseToken);
-    if (claims) expiresAt = Math.max(expiresAt, claims.expiresAt);
-  }
   const day = trialDay(state.trialStartedAt, nowMs);
-  const trialDaysLeft = daysUntil(state.trialStartedAt + TRIAL_MS, nowMs);
-  if (nowMs <= expiresAt) {
-    return { status: "active", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft: 7, locked: false };
+  if (typeof state.lastSeenAt === "number" && state.lastSeenAt > nowMs + DAY_MS) {
+    return expired(day, true);
   }
-  if (state.licenseToken || expiresAt > 0) {
-    const graceUntil = expiresAt + GRACE_MS;
-    const graceDaysLeft = daysUntil(graceUntil, nowMs);
-    return { status: "expired", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft, locked: nowMs > graceUntil };
+  const hash = isEmailHash(state.emailHash) ? state.emailHash : "";
+  const claims = state.licenseToken && hash ? await verify(state.licenseToken, hash) : null;
+  if (claims && nowMs <= claims.expiresAt) {
+    return {
+      status: "active", expiresAt: claims.expiresAt, trialDay: day,
+      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, nowMs), graceDaysLeft: 7, locked: false,
+    };
+  }
+  const expiredClaims = state.licenseToken && hash
+    ? await verify(state.licenseToken, hash, { allowExpired: true })
+    : null;
+  if (expiredClaims) {
+    const graceUntil = expiredClaims.expiresAt + GRACE_MS;
+    return {
+      status: "expired", expiresAt: expiredClaims.expiresAt, trialDay: day,
+      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, nowMs),
+      graceDaysLeft: daysUntil(graceUntil, nowMs), locked: nowMs > graceUntil,
+    };
   }
   if (nowMs <= state.trialStartedAt + TRIAL_MS) {
-    return { status: "trial", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft: 0, locked: false };
+    return {
+      status: "trial", expiresAt: 0, trialDay: day,
+      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, nowMs), graceDaysLeft: 0, locked: false,
+    };
   }
-  return { status: "expired", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft: 0, locked: true };
+  return expired(day, true);
 }

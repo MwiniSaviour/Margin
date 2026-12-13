@@ -49,11 +49,13 @@ describe("license verification", () => {
       { nowMs: 1, emailHash: "email-hash" })).toBeNull();
   });
 
-  it("keeps the higher stored expiry when the device clock moves back", async () => {
+  it("rejects a license without an email binding", async () => {
     const { publicKey, privateKey } = await keyPair();
-    const later = { ...claims, expiresAt: 360 * 86_400_000 };
-    expect(await verifyLicense(await sign(later, privateKey), publicKey, {
-      nowMs: 5, emailHash: "email-hash", highWaterMs: 360 * 86_400_000,
-    })).toMatchObject({ expiresAt: 360 * 86_400_000 });
+    expect(await verifyLicense(await sign(claims, privateKey), publicKey, { nowMs: 1 })).toBeNull();
+  });
+
+  it("rejects a license for another email", async () => {
+    const { publicKey, privateKey } = await keyPair();
+    expect(await verifyLicense(await sign(claims, privateKey), publicKey, { nowMs: 1, emailHash: "other" })).toBeNull();
   });
 });

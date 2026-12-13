@@ -40,6 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   act(() => root.unmount());
   container.remove();
   document.body.innerHTML = "";
@@ -132,8 +133,8 @@ describe("library home page", () => {
   });
 
   it("shows a trial reminder from day five", async () => {
-    localStorage.setItem("studyguide:payments-enabled", "1");
-    localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
+    vi.stubEnv("VITE_PAYMENTS_ENABLED", "1");
+    vi.stubEnv("VITE_PAYMENTS_LICENSE_PUBLIC_KEY", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
     localStorage.setItem("studyguide:entitlement", JSON.stringify({
       trialStartedAt: Date.now() - 5 * 86_400_000, licenseToken: "", licenseHighWaterMs: 0,
       email: "", reference: "", lastOnlineCheckAt: 0,
@@ -145,8 +146,8 @@ describe("library home page", () => {
   });
 
   it("shows an expired subscription with a renewal instruction", async () => {
-    localStorage.setItem("studyguide:payments-enabled", "1");
-    localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
+    vi.stubEnv("VITE_PAYMENTS_ENABLED", "1");
+    vi.stubEnv("VITE_PAYMENTS_LICENSE_PUBLIC_KEY", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
     const now = Date.now();
     localStorage.setItem("studyguide:entitlement", JSON.stringify({
       trialStartedAt: now - 60 * 86_400_000, licenseToken: "", licenseHighWaterMs: now - 5 * 86_400_000,
@@ -158,13 +159,13 @@ describe("library home page", () => {
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.textContent).toContain("SUBSCRIPTION STATUS");
     expect(container.textContent).toContain("Expired");
-    expect(container.textContent).toContain("Renew within 2 days");
+    expect(container.textContent).toContain("Pay to restore access");
     localStorage.clear();
   });
 
   it("shows the live payment status when payments are configured", async () => {
-    localStorage.setItem("studyguide:payments-enabled", "1");
-    localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
+    vi.stubEnv("VITE_PAYMENTS_ENABLED", "1");
+    vi.stubEnv("VITE_PAYMENTS_LICENSE_PUBLIC_KEY", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
     await mount();
     const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });

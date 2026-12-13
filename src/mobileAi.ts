@@ -6,6 +6,7 @@ export interface PhoneRuntimeModel {
   name: string;
   bytes: number;
   source?: string;
+  verified?: boolean;
 }
 
 export interface MobilePluginStatus {
@@ -117,6 +118,7 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
     model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
       contextTokens: Number(status?.maxNumTokens) || 2048, license: "" } : null,
     prepared: status?.prepared === true,
+    verified: chosen?.verified === true,
     backend: status?.backend || "cpu",
     installed: !!chosen,
     modelState: chosen ? (budgetOk ? "ready" : "error") : "missing",
@@ -131,6 +133,7 @@ export interface MobilePlugin {
   ask(request: Parameters<StudyGuideAi["ask"]>[0]): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
+  pickModel?(): Promise<MobilePluginStatus>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
   remove?(path: string): Promise<boolean>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
@@ -240,6 +243,15 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         return { ok: false, error: error instanceof Error ? error.message : "The model could not be downloaded." };
       } finally {
         downloadId = "";
+      }
+    },
+    importLocalModel: async () => {
+      if (!plugin.pickModel) return { ok: false, error: "Model import is unavailable in this build." };
+      try {
+        await plugin.pickModel();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "The model could not be imported." };
       }
     },
     offlineCancel: async () => ({ ok: true }),

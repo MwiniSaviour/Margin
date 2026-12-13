@@ -588,6 +588,16 @@ describe("offline runtime setup messaging", () => {
     expect(text()).not.toContain("does not have enough memory");
   });
 
+  it("offers a phone file picker when no model is installed", async () => {
+    const onImport = vi.fn();
+    await renderSetup({ offline: offlineStatus({ model: null }), onImport });
+    expect(text()).toContain("Add a model from this phone");
+    await act(async () => {
+      [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Add a model from this phone"))?.click();
+    });
+    expect(onImport).toHaveBeenCalledOnce();
+  });
+
   it("offers a one-click download when no model is installed", async () => {
     const onDownload = vi.fn();
     await renderSetup({ offline: offlineStatus({ model: null }), onDownload, catalog: [{

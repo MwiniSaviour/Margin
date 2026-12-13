@@ -95,6 +95,7 @@ interface OfflineRuntimeStatus {
   selectedModel?: string;
   modelUnavailableReason?: string;
   prepared?: boolean;
+  verified?: boolean;
   backend?: string;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
@@ -162,6 +163,7 @@ interface StudyGuideAi {
   offlineSelect(id: string): Promise<ReadingActionResult>;
   offlineStatus(): Promise<OfflineRuntimeStatus>;
   offlineEnsure?(): Promise<{ ok: boolean; error?: string }>;
+  importLocalModel?(): Promise<{ ok: boolean; error?: string }>;
   offlineDownload(id?: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   offlineCancel(): Promise<{ ok: boolean }>;
   offlineRemove(): Promise<{ ok: boolean }>;

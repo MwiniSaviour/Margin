@@ -757,7 +757,7 @@ function friendlyLocalError(error?: string) {
   return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
 }
 
-export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
+export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onImport, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
   catalog: OfflineCatalogModel[];
@@ -766,6 +766,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   progress: { at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null;
   error: string;
   onDownload: (id?: string) => void;
+  onImport?: () => void;
   onCancel: () => void;
   onRemove: () => void;
   onChooseOllama: () => void;
@@ -804,6 +805,11 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
           {catalog.length > 0 && (
             <div className="ai-card-actions">
               <button className="btn primary" onClick={() => onDownload(catalog[0].id)}>Download {catalog[0].name}</button>
+            </div>
+          )}
+          {onImport && (
+            <div className="ai-card-actions">
+              <button className="btn ghost" onClick={onImport}>Add a model from this phone</button>
             </div>
           )}
         </>
@@ -1797,6 +1803,17 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
   };
 
+  const importModel = async () => {
+    if (!ai?.importLocalModel) return;
+    const result = await ai.importLocalModel();
+    if (!result.ok) setOfflineError(result.error || "The model could not be imported.");
+    else {
+      await refreshOffline();
+      try { setLocalStatuses(await ai.localStatus(endpoints)); }
+      catch { setLocalStatuses([]); }
+    }
+  };
+
   const cancelOffline = async () => {
     await ai?.offlineCancel?.();
     setOfflineBusy(false);
@@ -2424,7 +2441,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
               onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
-            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
+            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onImport={ai?.importLocalModel ? () => void importModel() : undefined} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
             <p className="ai-checking">Checking offline AI.</p>
           )
@@ -2747,6 +2764,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               </button>
             ))}
             <button className="model-tile add" onClick={() => setBrowseOpen(value => !value)}><Icon name="plus" size={18} /><strong>Add a model</strong></button>
+            {ai?.importLocalModel && (
+              <button className="model-tile add" onClick={() => { setModelDrawer(false); void importModel(); }}>
+                <Icon name="plus" size={18} /><strong>Add from phone</strong>
+              </button>
+            )}
           </div>
           {browseOpen && <>
             <div className="model-search">

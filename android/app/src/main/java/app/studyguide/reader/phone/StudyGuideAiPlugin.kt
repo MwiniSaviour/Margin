@@ -1,6 +1,7 @@
 package app.studyguide.reader.phone
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -19,6 +20,7 @@ import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
@@ -67,6 +69,7 @@ data class PhoneModelInfo(
         json.put("bytes", bytes)
         json.put("source", "phone")
         if (sha256 != null) json.put("sha256", sha256)
+        json.put("verified", verified)
         return json
     }
 }
@@ -115,7 +118,8 @@ class ModelStore(private val context: Context) {
                     val params = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE).find(file.name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
                     PhoneModelInfo(file.absolutePath, file.nameWithoutExtension, "chat", params, "unknown", file.length(), null, false)
                 }
-            }?.filter { it.paramsB > 0 }?.sortedBy { it.kind } ?: emptyList()
+            }?.map { if (it.paramsB <= 0) it.copy(paramsB = 0.6) else it }
+                ?.sortedBy { it.kind } ?: emptyList()
     }
 
     @Synchronized
@@ -494,6 +498,55 @@ class StudyGuideAiPlugin : Plugin() {
     fun prepare(call: PluginCall) = post(call) {
         val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
         sessions.prepare(path, call.getString("backend") ?: "auto")
+    }
+
+    @PluginMethod
+    fun pickModel(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(call, intent, "onPickModelResult")
+    }
+
+    @ActivityCallback
+    fun onPickModelResult(call: PluginCall, result: androidx.activity.result.ActivityResult) {
+        if (result.resultCode != Activity.RESULT_OK) {
+            activity?.runOnUiThread { call.reject("No model was selected.") }
+            return
+        }
+        val uri = result.data?.data
+        if (uri == null) {
+            activity?.runOnUiThread { call.reject("No model was selected.") }
+            return
+        }
+        executor.execute {
+            try {
+                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                catch (_: SecurityException) { }
+                val name = "imported-${System.currentTimeMillis()}.gguf"
+                val target = File(File(context.filesDir, "models"), name)
+                val temp = File(target.absolutePath + ".part")
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("The selected file could not be opened.")
+                input.use { source -> FileOutputStream(temp).use { source.copyTo(it) } }
+                val sha = MessageDigest.getInstance("SHA-256").digest(temp.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                if (!temp.renameTo(target)) { temp.delete(); throw IllegalStateException("Could not save the model.") }
+                val sidecar = JSONObject().put("name", name.removeSuffix(".gguf")).put("kind", "chat")
+                    .put("paramsB", 0.6).put("quant", "unknown").put("sha256", sha)
+                File(target.absolutePath + ".json").writeText(sidecar.toString())
+                val prepared = sessions.prepare(target.absolutePath)
+                val imported = sessions.models().firstOrNull { it.path == target.absolutePath }
+                activity?.runOnUiThread {
+                    call.resolve(statusObject().put("imported", imported?.toJson() ?: JSObject())
+                        .put("prepared", prepared))
+                }
+            } catch (error: Exception) {
+                activity?.runOnUiThread { call.reject(error.message ?: "The model could not be imported.") }
+            }
+        }
     }
 
     @PluginMethod

@@ -99,6 +99,34 @@ describe("mobile AI adapter", () => {
     expect(status.prepared).toBe(true);
   });
 
+  it("imports a local model through the native file picker", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      pickModel: vi.fn(async () => ({ models: [{ path: "models/picked.gguf", name: "picked", bytes: 400 }], active: "", budget: { ok: true } })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    expect(await createMobileAi(plugin).importLocalModel!()).toEqual({ ok: true });
+    expect(plugin.pickModel).toHaveBeenCalledOnce();
+  });
+
+  it("reports verification state of a detected phone model", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/raw.gguf", name: "raw", bytes: 300, verified: false }], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.installed).toBe(true);
+    expect(status.verified).toBe(false);
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);

@@ -93,7 +93,7 @@ export const PHONE_DOWNLOAD_MODELS: PhoneDownloadModel[] = [
   {
     id: "qwen3-0.6b-litert",
     name: "Qwen3 0.6B",
-    url: "https://huggingface.co/emmkei/Qwen3-0.6B.litertlm/resolve/main/Qwen3-0.6B.litertlm",
+    url: "https://huggingface.co/emmkei/Qwen3-0.6B.litertlm/resolve/acbd6c0bb3a3f2acccfed2ebda9a04de68418fe0/Qwen3-0.6B.litertlm",
     sha256: "555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4",
     bytes: 614_236_160,
     paramsB: 0.6,

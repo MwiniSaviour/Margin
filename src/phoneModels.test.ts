@@ -8,6 +8,7 @@ describe("phone download catalog", () => {
     expect(PHONE_DOWNLOAD_MODELS.length).toBeGreaterThan(0);
     for (const model of PHONE_DOWNLOAD_MODELS) {
       expect(isAllowedDownloadUrl(model.url)).toBe(true);
+      expect(model.url).toMatch(/\/resolve\/[a-f0-9]{40}\//);
       expect(model.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(model.bytes).toBeGreaterThan(0);
       expect(model.paramsB).toBeGreaterThan(0);

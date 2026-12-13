@@ -110,9 +110,9 @@ export function nextConversationGeneration(current: number | null, now = Date.no
   return (current ?? now) + 1;
 }
 
-export function hfPullBlockReason(entry: HfSearchEntry): string {
-  if (entry.ollamaCompatible === false) return "Bundled catalog model — choose it under Built-in models instead.";
-  if (entry.id.includes("/")) return "Hugging Face repository ID — Ollama needs a library model name. Use the bundled catalog instead.";
+export function hfPullBlockReason(entry: HfSearchEntry, allowRepoId = false): string {
+  if (entry.ollamaCompatible === false && !allowRepoId) return "Bundled catalog model — choose it under Built-in models instead.";
+  if (entry.id.includes("/") && !allowRepoId) return "Hugging Face repository ID — Ollama needs a library model name. Use the bundled catalog instead.";
   return "";
 }
 
@@ -2778,7 +2778,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             {hfScannedAt && <p className="fine">live · {new Date(hfScannedAt).toLocaleTimeString()}</p>}
             <div className="model-results">
               {hfResults.map(entry => {
-                const reason = hfPullBlockReason(entry);
+                const reason = hfPullBlockReason(entry, window.studyGuideDesktop?.platform === "android");
                 return <div key={entry.id} className="model-result">
                   <span>{entry.id}</span>
                   {reason && <small className="model-reason">{reason}</small>}

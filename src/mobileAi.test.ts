@@ -127,6 +127,39 @@ describe("mobile AI adapter", () => {
     expect(status.verified).toBe(false);
   });
 
+  it("browses Hugging Face models through the native plugin", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, models: [{ id: "org/qwen.litertlm", downloads: 42, size: 500_000_000, ollamaCompatible: false }] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    const result = await ai.hfScan("qwen", 1_000_000_000);
+    expect(result.ok).toBe(true);
+    expect(result.models?.[0].id).toBe("org/qwen.litertlm");
+    expect(plugin.hfSearch).toHaveBeenCalledWith("qwen", 1_000_000_000);
+  });
+
+  it("pulls a pinned Hugging Face file into phone storage", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfModel: vi.fn(async () => ({ ok: true, url: "https://huggingface.co/org/model/resolve/main/model.litertlm",
+        sha256: "a".repeat(64), bytes: 500, paramsB: 0.6, quant: "Q8", name: "model" })),
+      download: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    expect(await createMobileAi(plugin).hfPull("org/model")).toEqual({ ok: true });
+    expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ sha256: "a".repeat(64), name: "model" }));
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);

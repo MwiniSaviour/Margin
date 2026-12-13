@@ -41,6 +41,7 @@ import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -476,6 +477,62 @@ class StudyGuideAiPlugin : Plugin() {
 
     @PluginMethod
     fun models(call: PluginCall) = post(call) { statusObject() }
+
+    private fun hfGet(path: String): String {
+        val connection = URL("https://huggingface.co$path").openConnection() as HttpURLConnection
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000
+        val code = connection.responseCode
+        if (code != 200) throw IllegalStateException("Hugging Face returned HTTP $code.")
+        return connection.inputStream.use { it.bufferedReader().use { reader -> reader.readText() } }
+    }
+
+    @PluginMethod
+    fun hfSearch(call: PluginCall) = post(call) {
+        val query = call.getString("query")?.trim()?.take(100)
+            ?: throw IllegalArgumentException("A search term is required.")
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val results = JSONArray(hfGet("/api/models?search=$encoded&filter=litertlm&limit=12&sort=downloads"))
+        val models = JSArray()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val id = item.optString("id", "")
+            if (id.isBlank()) continue
+            models.put(JSObject().put("id", id).put("downloads", item.optInt("downloads", 0))
+                .put("size", 0).put("ollamaCompatible", false))
+        }
+        JSObject().put("ok", true).put("models", models)
+    }
+
+    @PluginMethod
+    fun hfModel(call: PluginCall) = post(call) {
+        val id = call.getString("id")?.trim()
+            ?: throw IllegalArgumentException("A model id is required.")
+        if (!Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(id)) {
+            throw IllegalArgumentException("Invalid model id.")
+        }
+        val siblings = JSONObject(hfGet("/api/models/$id?blobs=true")).optJSONArray("siblings") ?: JSONArray()
+        var file: JSONObject? = null
+        var fileName = ""
+        for (i in 0 until siblings.length()) {
+            val entry = siblings.optJSONObject(i) ?: continue
+            val name = entry.optString("rfilename", "")
+            if (!(name.endsWith(".litertlm") || name.endsWith(".gguf"))) continue
+            val sha = entry.optJSONObject("lfs")?.optString("sha256", "") ?: ""
+            if (!Regex("^[a-f0-9]{64}$").matches(sha)) continue
+            file = entry
+            fileName = name
+            break
+        }
+        if (file == null) throw IllegalStateException("No LiteRT model file was found in this repository.")
+        val lfs = file.getJSONObject("lfs")
+        val params = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
+            .find(fileName)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.6
+        val quant = Regex("-(Q[0-9A-Za-z_]+|int[0-9]+)", RegexOption.IGNORE_CASE).find(fileName)?.value ?: "unknown"
+        JSObject().put("ok", true).put("url", "https://huggingface.co/$id/resolve/main/$fileName")
+            .put("sha256", lfs.getString("sha256")).put("bytes", lfs.optLong("size", 0))
+            .put("paramsB", params).put("quant", quant).put("name", fileName.substringBeforeLast('.'))
+    }
 
     @PluginMethod
     fun download(call: PluginCall) = post(call) {

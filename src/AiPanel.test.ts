@@ -393,6 +393,7 @@ describe("model selection helpers", () => {
     expect(hfPullBlockReason({ id: "model", downloads: 1, size: 1, ollamaCompatible: false }))
       .toMatch(/Built-in models/);
     expect(hfPullBlockReason({ id: "llama3", downloads: 1, size: 1, ollamaCompatible: true })).toBe("");
+    expect(hfPullBlockReason({ id: "user/model", downloads: 1, size: 1, ollamaCompatible: false }, true)).toBe("");
   });
 });
 

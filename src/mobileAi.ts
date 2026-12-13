@@ -19,6 +19,9 @@ export interface MobilePluginStatus {
   remote?: LocalRuntimeStatus[];
 }
 
+export interface HfPhoneModel { id: string; downloads?: number; size?: number; ollamaCompatible?: boolean }
+export interface HfPhoneFile { ok: boolean; url: string; sha256: string; bytes: number; paramsB: number; quant: string; name: string; error?: string }
+
 export interface PhoneDownloadRequest {
   url: string;
   name: string;
@@ -134,6 +137,8 @@ export interface MobilePlugin {
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
+  hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string }>;
+  hfModel?(id: string): Promise<HfPhoneFile>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
   remove?(path: string): Promise<boolean>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
@@ -289,8 +294,34 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
       };
     },
     localRoute: async () => ({ ok: true, names: [] }),
-    hfScan: async () => ({ ok: false, error: "Model browsing is unavailable here." }),
-    hfPull: async () => ({ ok: false, error: "Model downloads are unavailable here." }),
+    hfScan: async (query, maxBytes) => {
+      if (!plugin.hfSearch) return { ok: false, error: "Model browsing is unavailable here." };
+      try {
+        const result = await plugin.hfSearch(query, Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000);
+        if (!result.ok) return { ok: false, error: result.error || "Model browsing failed." };
+        return { ok: true, models: (result.models ?? []).map(model => ({
+          id: model.id, downloads: Number(model.downloads) || 0,
+          size: Number(model.size) || 0, ollamaCompatible: false,
+        })) };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "Model browsing failed." };
+      }
+    },
+    hfPull: async (id) => {
+      if (!plugin.hfModel || !plugin.download) return { ok: false, error: "Model downloads are unavailable here." };
+      try {
+        const file = await plugin.hfModel(id);
+        if (!file.ok) return { ok: false, error: file.error || "That model could not be resolved." };
+        downloadId = id;
+        await plugin.download({ url: file.url, name: file.name, kind: "chat",
+          paramsB: file.paramsB, quant: file.quant, sha256: file.sha256 });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "The model could not be downloaded." };
+      } finally {
+        downloadId = "";
+      }
+    },
     visionDescribe: request => plugin.visionDescribe(request),
     speak: plugin.speak ? request => plugin.speak!(request) : undefined,
     stopSpeech: plugin.stopSpeech ? () => plugin.stopSpeech!() : undefined,

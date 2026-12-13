@@ -70,11 +70,11 @@ Storage lives in Electron `userData` and Capacitor Preferences/secure storage. N
 ## Pricing and time
 
 - One month = 30 days.
-- One-time access: `months × GH5`.
-- Annual one-time plan: `12 months × GH5 = GH50`.
-- Optional subscription: `GH5 / month`, auto-renewing through Paystack subscription API when available; if the shared endpoint does not support subscriptions, the app still supports one-time 1-month purchases and labels subscription as unavailable rather than inventing it.
+- Prepaid subscription: `months × GH5`, paid up front with no automatic charge.
+- Annual plan: `12 months × GH5 = GH60`, sold for `GH50`.
+- Renewal is manual. A paid subscription that ends gets a separate 7-day grace window with an expired status and renewal instruction, then full lockout.
 - Purchases extend the current entitlement: `newExpiry = max(now, currentExpiry) + months × 30 days`.
-- Trial does not extend paid expiry; it is a separate 7-day grace period from first launch.
+- Trial does not extend paid expiry; it is a separate 7-day period from first launch.
 
 ## UI
 

@@ -114,10 +114,10 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
   onEdit: () => void;
 }) {
   const clampPosition = (x: number, y: number) => {
-    const minX = Math.min(148, window.innerWidth / 2);
-    const maxX = Math.max(minX, window.innerWidth - 148);
-    const minY = 64;
-    const maxY = Math.max(minY, window.innerHeight - 64);
+    const minX = 0;
+    const maxX = Math.max(minX, window.innerWidth - 52);
+    const minY = 0;
+    const maxY = Math.max(minY, window.innerHeight - 52);
     return { x: Math.min(Math.max(minX, x), maxX), y: Math.min(Math.max(minY, y), maxY) };
   };
   const positionRef = useRef({ x: 0, y: 0 });
@@ -130,7 +130,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
         return initial;
       }
     } catch {}
-    const initial = clampPosition(window.innerWidth / 2, window.innerHeight - 64);
+    const initial = clampPosition(window.innerWidth - 52, window.innerHeight / 2 - 26);
     positionRef.current = initial;
     return initial;
   });
@@ -198,7 +198,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
     window.addEventListener("pointerup", onEnd);
     window.addEventListener("pointercancel", onEnd);
   };
-  const panelBelow = position.y < Math.min(380, window.innerHeight * 0.5) + 24;
+  const panelSide = position.x > window.innerWidth / 2 ? "side-left" : "side-right";
   return (
     <div className={`phone-tools-dock${open ? " open" : ""}`} style={{ left: position.x, top: position.y }}>
       <button
@@ -217,36 +217,19 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
         <Icon name={open ? "close" : "palette"} size={18} />
       </button>
       {open && (
-        <div className={`phone-tools-panel${panelBelow ? " below" : ""}`} role="toolbar" aria-label="Editing tools">
-          <div className="phone-tools-rail" aria-label="Tool shortcuts">
-            {items.map((item) => (
-              <button
-                key={`rail-${item.label}`}
-                type="button"
-                className={item.active ? "on" : ""}
-                aria-label={item.label}
-                aria-pressed={item.active}
-                title={item.label}
-                onClick={() => { item.select(); onOpenChange(false); }}
-              >
-                <Icon name={item.icon} size={18} />
-              </button>
-            ))}
-          </div>
-          <div className="phone-tools-list">
-            {items.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                className={`phone-tools-row${item.active ? " on" : ""}`}
-                aria-pressed={item.active}
-                onClick={() => { item.select(); onOpenChange(false); }}
-              >
-                <span className="phone-tools-row-icon"><Icon name={item.icon} size={20} /></span>
-                <span className="phone-tools-row-label">{item.label}</span>
-              </button>
-            ))}
-          </div>
+        <div className={`phone-tools-panel ${panelSide}`} role="toolbar" aria-label="Editing tools">
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className={`phone-tools-row${item.active ? " on" : ""}`}
+              aria-pressed={item.active}
+              onClick={() => { item.select(); onOpenChange(false); }}
+            >
+              <span className="phone-tools-row-icon"><Icon name={item.icon} size={20} /></span>
+              <span className="phone-tools-row-label">{item.label}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -444,6 +427,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [nativePhone] = useState(() => document.documentElement.classList.contains("phone"));
   const phone = nativePhone || (!/Electron/.test(navigator.userAgent) && windowWidth <= 760);
   const [phoneToolsOpen, setPhoneToolsOpen] = useState(false);
+  const [pinchZoom, setPinchZoom] = useState<number | null>(null);
+  const pinchZoomTimer = useRef(0);
   useEffect(() => {
     document.documentElement.classList.toggle("phone", phone);
   }, [phone]);
@@ -768,7 +753,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       if (wheelPagingRef.current) viewer.scrollMode = ScrollMode.PAGE;
       viewer.spreadMode = (saved?.spread ?? spreadRef.current) ? SpreadMode.ODD : SpreadMode.NONE;
       viewer.pagesRotation = saved?.rotation ?? 0;
-      viewer.currentScaleValue = saved?.scale ?? (window.innerWidth < 900 ? "page-width" : "auto");
+      const savedScale = saved?.scale;
+      viewer.currentScaleValue = savedScale && savedScale !== "auto" ? savedScale : window.innerWidth < 900 ? "page-width" : "auto";
       const restoredPage = Math.min(lastPageRef.current, viewer.pagesCount);
       viewer.currentPageNumber = restoredPage;
       if (saved && Number.isFinite(saved.top) && Number.isFinite(saved.left)) {
@@ -821,7 +807,45 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       });
     };
     container.addEventListener("wheel", onWheel, { passive: false });
-    return () => { stopSignatureEditing(); stopTextClickAway(); stopDrawingPointer(); container.removeEventListener("wheel", onWheel); };
+    const pinch = { distance: 0, scale: 1 };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !viewer.pdfDocument) return;
+      e.preventDefault();
+      const [a, b] = [e.touches[0], e.touches[1]];
+      pinch.distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      pinch.scale = viewer.currentScale;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !pinch.distance || !viewer.pdfDocument) return;
+      e.preventDefault();
+      const [a, b] = [e.touches[0], e.touches[1]];
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const factor = distance / pinch.distance;
+      pinch.distance = distance;
+      pinch.scale *= factor;
+      viewer.updateScale({
+        drawingDelay: 60,
+        scaleFactor: factor,
+        origin: [(a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2],
+      });
+      setPinchZoom(Math.round(pinch.scale * 100));
+      window.clearTimeout(pinchZoomTimer.current);
+      pinchZoomTimer.current = window.setTimeout(() => setPinchZoom(null), 700);
+    };
+    const onTouchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch.distance = 0; };
+    container.addEventListener("touchstart", onTouchStart, { passive: false });
+    container.addEventListener("touchmove", onTouchMove, { passive: false });
+    container.addEventListener("touchend", onTouchEnd);
+    container.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      stopSignatureEditing(); stopTextClickAway(); stopDrawingPointer();
+      container.removeEventListener("wheel", onWheel);
+      container.removeEventListener("touchstart", onTouchStart);
+      container.removeEventListener("touchmove", onTouchMove);
+      container.removeEventListener("touchend", onTouchEnd);
+      container.removeEventListener("touchcancel", onTouchEnd);
+      window.clearTimeout(pinchZoomTimer.current);
+    };
   }, [tabs, tabKey]);
 
   useEffect(() => {
@@ -2451,6 +2475,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             </div>
           )}
 
+          {pinchZoom !== null && <div className="zoom-toast" aria-live="polite">{pinchZoom}%</div>}
           {doc && (
             <div className="pill" role="toolbar" aria-label="Navigation">
               <button className="pill-btn" onClick={() => goTo(page - 1)} disabled={page <= 1} title="Previous page">

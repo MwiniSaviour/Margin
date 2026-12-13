@@ -113,18 +113,36 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
   onSign: () => void;
   onEdit: () => void;
 }) {
+  const clampPosition = (x: number, y: number) => {
+    const minX = Math.min(148, window.innerWidth / 2);
+    const maxX = Math.max(minX, window.innerWidth - 148);
+    const minY = 64;
+    const maxY = Math.max(minY, window.innerHeight - 64);
+    return { x: Math.min(Math.max(minX, x), maxX), y: Math.min(Math.max(minY, y), maxY) };
+  };
+  const positionRef = useRef({ x: 0, y: 0 });
   const [position, setPosition] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("studyguide:phone-tools-position") ?? "null");
-      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) return { x: saved.x, y: saved.y };
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        const initial = clampPosition(saved.x, saved.y);
+        positionRef.current = initial;
+        return initial;
+      }
     } catch {}
-    return {
-      x: Math.max(118, Math.min(window.innerWidth - 118, Math.round(window.innerWidth / 2))),
-      y: Math.max(150, window.innerHeight - 150),
-    };
+    const initial = clampPosition(window.innerWidth / 2, window.innerHeight - 64);
+    positionRef.current = initial;
+    return initial;
   });
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const movePosition = (x: number, y: number) => {
+    const next = clampPosition(x, y);
+    positionRef.current = next;
+    setPosition(next);
+  };
+  const drag = useRef<{ pointerId: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const cleanupDrag = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
+  useEffect(() => () => cleanupDrag.current?.(), []);
   const items = [
     ...tools.map(entry => ({
       icon: entry.icon,
@@ -135,33 +153,52 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
     { icon: "signature" as IconName, label: "Sign", active: false, select: onSign },
     { icon: "edit" as IconName, label: contentEditing ? "Exit edit mode" : "Edit mode", active: contentEditing, select: onEdit },
   ];
-  const activeIndex = Math.max(0, items.findIndex(item => item.active));
-  const activeCenter = (285 + activeIndex * 30) % 360;
-  const activeStart = activeCenter - 15;
-  const activeEnd = activeCenter + 15;
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    drag.current = { x: event.clientX, y: event.clientY, left: position.x, top: position.y, moved: false };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: positionRef.current.x,
+      top: positionRef.current.y,
+      moved: false,
+    };
+    drag.current = current;
+    suppressClick.current = false;
+    if (event.cancelable) event.preventDefault();
+    const onMove = (moveEvent: PointerEvent) => {
+      if (!drag.current || moveEvent.pointerId !== current.pointerId) return;
+      const dx = moveEvent.clientX - current.x;
+      const dy = moveEvent.clientY - current.y;
+      if (!current.moved && Math.hypot(dx, dy) < 5) return;
+      current.moved = true;
+      if (moveEvent.cancelable) moveEvent.preventDefault();
+      movePosition(current.left + dx, current.top + dy);
+    };
+    const onEnd = (endEvent: PointerEvent) => {
+      if (!drag.current || endEvent.pointerId !== current.pointerId) return;
+      cleanupDrag.current?.();
+      cleanupDrag.current = null;
+      const moved = current.moved;
+      drag.current = null;
+      suppressClick.current = true;
+      if (moved) {
+        localStorage.setItem("studyguide:phone-tools-position", JSON.stringify(positionRef.current));
+      } else {
+        onOpenChange(!open);
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    };
+    cleanupDrag.current = cleanup;
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
   };
-  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const current = drag.current;
-    if (!current) return;
-    const dx = event.clientX - current.x;
-    const dy = event.clientY - current.y;
-    if (!current.moved && Math.hypot(dx, dy) < 5) return;
-    current.moved = true;
-    const minX = Math.min(140, window.innerWidth / 2);
-    const maxX = Math.max(minX, window.innerWidth - 140);
-    const x = Math.min(Math.max(minX, current.left + dx), maxX);
-    const y = Math.min(Math.max(150, current.top + dy), window.innerHeight - 96);
-    setPosition({ x, y });
-  };
-  const onPointerUp = () => {
-    const current = drag.current;
-    suppressClick.current = !!current?.moved;
-    drag.current = null;
-    localStorage.setItem("studyguide:phone-tools-position", JSON.stringify(position));
-  };
+  const panelBelow = position.y < Math.min(380, window.innerHeight * 0.5) + 24;
   return (
     <div className={`phone-tools-dock${open ? " open" : ""}`} style={{ left: position.x, top: position.y }}>
       <button
@@ -180,35 +217,36 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
         <Icon name={open ? "close" : "palette"} size={18} />
       </button>
       {open && (
-        <div
-          className="phone-tools-fan"
-          role="toolbar"
-          aria-label="Editing tools"
-          style={{ "--active-start": `${activeStart}deg`, "--active-end": `${activeEnd}deg` } as CSSProperties}
-        >
-          {items.map((item, index) => {
-            const angle = Math.PI + (index + 0.5) * Math.PI / items.length;
-            return (
+        <div className={`phone-tools-panel${panelBelow ? " below" : ""}`} role="toolbar" aria-label="Editing tools">
+          <div className="phone-tools-rail" aria-label="Tool shortcuts">
+            {items.map((item) => (
               <button
-                key={item.label}
+                key={`rail-${item.label}`}
                 type="button"
                 className={item.active ? "on" : ""}
                 aria-label={item.label}
                 aria-pressed={item.active}
                 title={item.label}
-                style={{
-                  left: Math.round(Math.cos(angle) * 132),
-                  top: Math.round(Math.sin(angle) * 132),
-                }}
                 onClick={() => { item.select(); onOpenChange(false); }}
               >
-                <span className="phone-tools-fan-content">
-                  <Icon name={item.icon} size={24} />
-                  <span>{item.label}</span>
-                </span>
+                <Icon name={item.icon} size={18} />
               </button>
-            );
-          })}
+            ))}
+          </div>
+          <div className="phone-tools-list">
+            {items.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className={`phone-tools-row${item.active ? " on" : ""}`}
+                aria-pressed={item.active}
+                onClick={() => { item.select(); onOpenChange(false); }}
+              >
+                <span className="phone-tools-row-icon"><Icon name={item.icon} size={20} /></span>
+                <span className="phone-tools-row-label">{item.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

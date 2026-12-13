@@ -3784,87 +3784,121 @@ html.phone .topbar-left .brand { display: none; }
   place-items: center;
   border: 1px solid var(--line-strong);
   border-radius: 50%;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 90%, var(--text) 10%);
   color: var(--text);
   box-shadow: var(--shadow-md);
-  opacity: 0.94;
+  opacity: 0.96;
   cursor: grab;
   touch-action: none;
 }
 .phone-tools-dock.open .phone-tools-handle {
-  width: 48px;
-  height: 48px;
-  margin: 2px;
-  background: #efe9df;
-  color: #1c1b19;
-  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 82%, var(--text) 18%);
+  color: var(--text);
   opacity: 1;
   cursor: grabbing;
 }
 .phone-tools-dock.open .phone-tools-handle svg {
   stroke-width: 2.2;
 }
-.app[data-night] .phone-tools-dock.open .phone-tools-handle {
-  background: var(--surface);
-  color: var(--text);
-}
-.phone-tools-fan {
+.phone-tools-panel {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
-.phone-tools-fan::before {
-  content: "";
-  position: absolute;
-  left: -132px;
-  top: -132px;
-  width: 264px;
-  height: 264px;
-  border-radius: 50%;
-  background:
-    conic-gradient(from 0deg,
-      transparent 0deg var(--active-start),
-      #efe9df var(--active-start) var(--active-end),
-      transparent var(--active-end) 360deg),
-    repeating-conic-gradient(from 0deg,
-      color-mix(in srgb, var(--surface) 88%, var(--text)) 0deg 28.5deg,
-      transparent 28.5deg 30deg);
-  clip-path: inset(0 0 50% 0);
-  -webkit-mask-image: radial-gradient(circle, transparent 0 40px, #000 41px);
-  mask-image: radial-gradient(circle, transparent 0 40px, #000 41px);
-  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.28));
-}
-.phone-tools-fan button {
-  position: absolute;
-  width: 68px;
-  height: 68px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  color: var(--text-2);
+  left: 50%;
+  bottom: calc(100% + 12px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  width: min(272px, calc(100vw - 24px));
+  max-height: min(50vh, 380px);
+  padding: 8px;
+  box-sizing: border-box;
   pointer-events: auto;
-  transform: translate(-50%, -50%);
 }
-.phone-tools-fan button.on {
-  background: transparent;
-  color: #1c1b19;
+.phone-tools-panel.below {
+  top: calc(100% + 12px);
+  bottom: auto;
 }
-.phone-tools-fan-content {
+.phone-tools-rail,
+.phone-tools-list {
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 94%, var(--text) 6%);
+  box-shadow: var(--shadow-md);
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) transparent;
+}
+.phone-tools-rail {
+  flex: 0 0 50px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
+  padding: 10px 5px;
 }
-.phone-tools-fan-content span {
-  white-space: nowrap;
-  font-size: 0.58rem;
+.phone-tools-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+}
+.phone-tools-rail::-webkit-scrollbar,
+.phone-tools-list::-webkit-scrollbar { width: 6px; }
+.phone-tools-rail::-webkit-scrollbar-thumb,
+.phone-tools-list::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 6px; }
+.phone-tools-rail button {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text-2);
+}
+.phone-tools-rail button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.phone-tools-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.phone-tools-row.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.phone-tools-row-icon {
+  flex: 0 0 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--text) 12%);
+  color: var(--text);
+}
+.phone-tools-row.on .phone-tools-row-icon {
+  background: var(--accent);
+  color: #fff;
+}
+.phone-tools-row-label {
+  font-size: 0.82rem;
   font-weight: 650;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
 }
 html.phone .pomodoro {
   gap: 1px;

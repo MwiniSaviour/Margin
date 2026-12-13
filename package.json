@@ -24,6 +24,7 @@
     "smoke:local-exam": "node scripts/smoke-local-exam.mjs",
     "smoke:paystack": "node scripts/check-paystack-inline.mjs",
     "test": "vitest run",
+    "phone:check": "tsc --noEmit && vitest run src/mobileAi.test.ts src/phoneModels.test.ts scripts/model-catalog.test.ts src/AiPanel.test.ts scripts/phone-check.test.ts && cd android && ./gradlew :app:compileDebugKotlin --no-daemon",
     "test:reader-security": "node scripts/test-reader-security.mjs && node scripts/test-url-client-certificates.mjs",
     "test:chat-math": "node scripts/test-chat-math.mjs",
     "test:thumbnails": "node scripts/test-thumbnails.mjs"

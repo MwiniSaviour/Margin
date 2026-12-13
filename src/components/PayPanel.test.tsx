@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PayPanel } from "./PayPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,5 +61,28 @@ describe("payment screen", () => {
     expect(container.querySelector(".pay-status-detail")?.textContent).toContain("Renew within 2 days");
     expect(container.querySelector(".pay-reference")?.textContent).toContain("SG-TEST-1");
     expect((container.querySelector('input[placeholder="SG-..."]') as HTMLInputElement).value).toBe("SG-TEST-1");
+  });
+
+  it("remembers the email and reference as they are entered", async () => {
+    const remember = vi.fn();
+    await act(async () => {
+      root.render(createElement(PayPanel, {
+        status: "Trialing",
+        email: "old@example.com",
+        reference: "SG-OLD",
+        onRemember: remember,
+      }));
+    });
+    const emailInput = container.querySelector('input[type="email"]') as HTMLInputElement;
+    const referenceInput = container.querySelector('input[placeholder="SG-..."]') as HTMLInputElement;
+    const setValue = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    expect(emailInput.value).toBe("old@example.com");
+    await act(async () => { setValue(emailInput, "new@example.com"); });
+    await act(async () => { setValue(referenceInput, "SG-NEW"); });
+    expect(remember).toHaveBeenCalledWith("new@example.com", "SG-NEW");
   });
 });

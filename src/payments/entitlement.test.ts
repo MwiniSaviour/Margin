@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyLicense, entitlementStatus, loadState, saveState, type EntitlementState, type EntitlementStorage,
+  applyLicense, entitlementStatus, loadState, saveCredentials, saveState, type EntitlementState, type EntitlementStorage,
 } from "./entitlement";
 import type { LicenseClaims } from "./license";
 
@@ -26,6 +26,12 @@ describe("entitlement", () => {
   it("anchors the trial at first launch", () => {
     const store = memoryStore();
     expect(loadState(store, 1_000).trialStartedAt).toBe(1_000);
+  });
+
+  it("stores the entered email and reference for the next visit", () => {
+    const store = memoryStore();
+    saveCredentials(store, "learner@example.com", "SG-PAID-1", 1_000);
+    expect(loadState(store, 2_000)).toMatchObject({ email: "learner@example.com", reference: "SG-PAID-1" });
   });
 
   it("stores a verified license and reports active access", async () => {

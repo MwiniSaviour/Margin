@@ -4,7 +4,7 @@ import { pollVerification } from "./checkout";
 import { createCheckoutFlow } from "./checkoutFlow";
 import { openPaystackInline } from "./inlineCheckout";
 import { createPaymentController } from "./controller";
-import { loadState, type AccessStatusResult, type EntitlementStorage } from "./entitlement";
+import { loadState, saveCredentials, type AccessStatusResult, type EntitlementStorage } from "./entitlement";
 import { verifyLicense } from "./license";
 import { createSharedPaymentsApi } from "./sharedApi";
 import type { PlanSelection } from "./types";
@@ -71,6 +71,10 @@ export function usePayments() {
     });
   }, [api, config]);
 
+  const remember = useCallback((email: string, reference: string) => {
+    saveCredentials(browserStore, email, reference, Date.now());
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!controller) return;
     setAccess(await controller.status());
@@ -105,7 +109,8 @@ export function usePayments() {
     ready: !!controller && access !== null,
     locked: current?.locked ?? false,
     trialDaysLeft: current?.trialDaysLeft ?? 7,
+    email: loadState(browserStore, Date.now()).email,
     reference: loadState(browserStore, Date.now()).reference,
-    message, busy, pay, restore,
+    message, busy, pay, restore, remember,
   };
 }

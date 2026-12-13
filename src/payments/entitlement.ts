@@ -70,6 +70,21 @@ export function saveState(store: EntitlementStorage, state: EntitlementState): E
   return state;
 }
 
+export function saveCredentials(
+  store: EntitlementStorage,
+  email: string,
+  reference: string,
+  nowMs: number,
+): EntitlementState {
+  const state = loadState(store, nowMs);
+  return saveState(store, {
+    ...state,
+    email: typeof email === "string" ? email.slice(0, 254) : "",
+    reference: typeof reference === "string" ? reference.slice(0, 120) : "",
+    lastSeenAt: nowMs,
+  });
+}
+
 export async function applyLicense(
   store: EntitlementStorage,
   token: string,

@@ -15,11 +15,13 @@ function ContactlessIcon() {
 export interface PayPanelProps {
   status: string;
   detail?: string;
+  email?: string;
   reference?: string;
   message?: string;
   busy?: boolean;
   onPay?: (plan: PlanSelection, email: string) => void;
   onRestore?: (email: string, reference: string) => void;
+  onRemember?: (email: string, reference: string) => void;
   onBack?: () => void;
 }
 
@@ -30,9 +32,10 @@ function statusTone(status: string): string {
 }
 
 export function PayPanel({
-  status, detail = "", reference: savedReference = "", message = "", busy = false, onPay, onRestore, onBack,
+  status, detail = "", email: savedEmail = "", reference: savedReference = "",
+  message = "", busy = false, onPay, onRestore, onRemember, onBack,
 }: PayPanelProps) {
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(savedEmail);
   const [reference, setReference] = useState(savedReference);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
 
@@ -47,8 +50,22 @@ export function PayPanel({
   }, []);
 
   useEffect(() => {
+    if (savedEmail) setEmail(savedEmail);
+  }, [savedEmail]);
+
+  useEffect(() => {
     if (savedReference) setReference(savedReference);
   }, [savedReference]);
+
+  const updateEmail = (value: string) => {
+    setEmail(value);
+    onRemember?.(value, reference);
+  };
+
+  const updateReference = (value: string) => {
+    setReference(value);
+    onRemember?.(email, value);
+  };
 
   const pay = (kind: "six-months" | "annual", months: number) => {
     onPay?.({ kind, months, amountPesewas: planPricePesewas(kind, months) }, email);
@@ -67,10 +84,10 @@ export function PayPanel({
         <div className="pay-paper">
           <div className="pay-card">
             <label className="pay-field gold-field">Email
-              <input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" />
+              <input type="email" value={email} onChange={event => updateEmail(event.target.value)} placeholder="you@example.com" />
             </label>
             <label className="pay-field gold-field">Reference
-              <input value={reference} onChange={event => setReference(event.target.value)} placeholder="SG-..." />
+              <input value={reference} onChange={event => updateReference(event.target.value)} placeholder="SG-..." />
             </label>
             <div className="pay-card-options">
               <div className="pay-card-option silver">
@@ -133,7 +150,7 @@ export function PayPanel({
               <li><span>Enter your email</span><small>Use the address tied to your access.</small></li>
               <li><span>Pick a card and pay</span><small>Card or mobile money, in the secure window.</small></li>
               <li><span>Keep your reference</span><small>It appears below the cards after payment.</small></li>
-              <li><span>Restore when needed</span><small>Enter email and reference to unlock again.</small></li>
+              <li><span>Restore on any device</span><small>Enter the same email and reference here to download your license again.</small></li>
             </ol>
           </div>
           <p className="pay-brief-foot">No automatic charge. Renew when your plan ends; a 7-day grace window follows.</p>

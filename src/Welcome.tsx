@@ -807,9 +807,10 @@ export function Welcome({
         </footer>
         </>
         ) : (
-          <PayPanel status={payments.status} detail={payments.detail} reference={payments.reference}
+          <PayPanel status={payments.status} detail={payments.detail} email={payments.email} reference={payments.reference}
             message={payments.message} busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
+            onRemember={payments.remember}
             onBack={() => setWelcomeView("dashboard")} />
         )}
       </div>

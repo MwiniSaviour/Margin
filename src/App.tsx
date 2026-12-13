@@ -2692,11 +2692,13 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           <PayPanel
             status={payments.status}
             detail={payments.detail}
+            email={payments.email}
             reference={payments.reference}
             message={payments.message}
             busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)}
             onRestore={(email, reference) => void payments.restore(email, reference)}
+            onRemember={payments.remember}
           />
         </div>
       )}

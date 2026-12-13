@@ -111,6 +111,10 @@ export function nextConversationGeneration(current: number | null, now = Date.no
   return (current ?? now) + 1;
 }
 
+export function shouldUseOllamaForPull(blockReason: string, platform?: string): boolean {
+  return !blockReason && platform !== "android";
+}
+
 export function hfPullBlockReason(entry: HfSearchEntry, allowRepoId = false): string {
   if (entry.ollamaCompatible === false && !allowRepoId) return "Bundled catalog model — choose it under Built-in models instead.";
   if (entry.id.includes("/") && !allowRepoId) return "Hugging Face repository ID — Ollama needs a library model name. Use the bundled catalog instead.";
@@ -2333,8 +2337,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       setHfNotice(result.ok ? `${id} is ready.` : result.error || "Couldn't download that model.");
       if (result.ok) {
         if (ollama) chooseOllamaRuntime();
+        else { chooseBundledRuntime(); await refreshOffline(); }
         const refreshed = await ai.localStatus(endpoints);
-        setLocalStatuses(refreshed);
+        setLocalStatuses(Array.isArray(refreshed) ? refreshed : []);
       }
     } finally { setHfBusy(false); }
   };
@@ -2741,7 +2746,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             {recommended.map(entry => (
               <div key={entry.id} className="model-tile">
                 <strong>{entry.id}</strong><small>{entry.kind} · {entry.paramsB}B</small>
-                <button className="link small" disabled={hfBusy} onClick={() => void pullModel(entry.id)}>Download</button>
+                <button className="link small" disabled={hfBusy} onClick={() => void (window.studyGuideDesktop?.platform === "android"
+                  ? downloadOffline() : pullModel(entry.id))}>Download</button>
               </div>
             ))}
           </div>
@@ -2784,8 +2790,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
                 const reason = hfPullBlockReason(entry, window.studyGuideDesktop?.platform === "android");
                 return <div key={entry.id} className="model-result">
                   <span>{entry.id}</span>
+                  {!!entry.size && <small>{(entry.size / 1_000_000_000).toFixed(1)} GB</small>}
                   {reason && <small className="model-reason">{reason}</small>}
-                  <button className="link small" disabled={hfBusy || !!reason} title={reason || "Download"} onClick={() => void pullModel(entry.id, !reason)}>Download</button>
+                  <button className="link small" disabled={hfBusy || !!reason} title={reason || "Download"} onClick={() => void pullModel(entry.id, shouldUseOllamaForPull(reason, window.studyGuideDesktop?.platform))}>Download</button>
                 </div>;
               })}
             </div>

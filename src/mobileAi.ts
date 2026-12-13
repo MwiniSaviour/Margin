@@ -124,20 +124,21 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
   } catch { /* The phone bridge may not be ready yet; report no model, not a memory guess. */ }
   const chosen = models.find(model => (model.id || model.path || model.name) === active) ?? models[0] ?? null;
   const id = chosen ? (chosen.id || chosen.path || chosen.name) : "";
+  const unverified = chosen?.verified === false;
   return {
     totalRamBytes: 0,
     selectedModel: id,
-    modelUnavailableReason: chosen
-      ? (budgetOk ? "" : "This phone is low on memory; close other apps and try again.")
-      : "No offline model is installed on this phone.",
+    modelUnavailableReason: !chosen ? "No offline model is installed on this phone."
+      : unverified ? "The detected model could not be verified. Download it again."
+        : budgetOk ? "" : "This phone is low on memory; close other apps and try again.",
     model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
       contextTokens: Number(status?.maxNumTokens) || PHONE_CONTEXT_TOKENS, license: "" } : null,
     prepared: status?.prepared === true,
     verified: chosen?.verified === true,
     backend: status?.backend || "cpu",
     installed: !!chosen,
-    modelState: chosen ? (budgetOk ? "ready" : "error") : "missing",
-    runtime: { state: chosen && budgetOk ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id,
+    modelState: !chosen ? "missing" : unverified ? "damaged" : budgetOk ? "ready" : "error",
+    runtime: { state: chosen && budgetOk && !unverified ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id,
       contextTokens: Number(status?.maxNumTokens) || PHONE_CONTEXT_TOKENS, error: "" },
   };
 }
@@ -238,6 +239,9 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         const status = await plugin.status();
         if (!Array.isArray(status?.models) || !status.models.length) {
           return { ok: false, error: "No offline model is installed on this phone." };
+        }
+        if (status.models.some(model => model.verified === false)) {
+          return { ok: false, error: "The detected model could not be verified. Download it again." };
         }
         if (status.budget?.ok === false) {
           return { ok: false, error: "This phone is low on memory; close other apps and try again." };

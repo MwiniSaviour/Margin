@@ -143,6 +143,8 @@ describe("mobile AI adapter", () => {
     const status = await createMobileAi(plugin).offlineStatus();
     expect(status.installed).toBe(true);
     expect(status.verified).toBe(false);
+    expect(status.modelState).toBe("damaged");
+    expect(status.modelUnavailableReason).toMatch(/verified/i);
   });
 
   it("browses Hugging Face models through the native plugin", async () => {

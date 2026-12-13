@@ -518,15 +518,26 @@ class StudyGuideAiPlugin : Plugin() {
     fun hfSearch(call: PluginCall) = post(call) {
         val query = call.getString("query")?.trim()?.take(100)
             ?: throw IllegalArgumentException("A search term is required.")
+        val maxBytes = call.getDouble("maxBytes")?.toLong() ?: Long.MAX_VALUE
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val results = JSONArray(hfGet("/api/models?search=$encoded&filter=litertlm&limit=12&sort=downloads"))
+        val results = JSONArray(hfGet("/api/models?search=$encoded&filter=litertlm&limit=12&sort=downloads&blobs=true"))
         val models = JSArray()
         for (i in 0 until results.length()) {
             val item = results.optJSONObject(i) ?: continue
             val id = item.optString("id", "")
             if (id.isBlank()) continue
+            val siblings = item.optJSONArray("siblings") ?: JSONArray()
+            var size = 0L
+            for (j in 0 until siblings.length()) {
+                val file = siblings.optJSONObject(j) ?: continue
+                val name = file.optString("rfilename", "")
+                if (!(name.endsWith(".litertlm") || name.endsWith(".gguf"))) continue
+                val candidate = file.optJSONObject("lfs")?.optLong("size", 0) ?: 0L
+                if (candidate in 1..maxBytes && (size == 0L || candidate < size)) size = candidate
+            }
+            if (size == 0L) continue
             models.put(JSObject().put("id", id).put("downloads", item.optInt("downloads", 0))
-                .put("size", 0).put("ollamaCompatible", false))
+                .put("size", size).put("ollamaCompatible", false))
         }
         JSObject().put("ok", true).put("models", models)
     }
@@ -614,9 +625,17 @@ class StudyGuideAiPlugin : Plugin() {
                 val temp = File(target.absolutePath + ".part")
                 val input = context.contentResolver.openInputStream(uri)
                     ?: throw IllegalStateException("The selected file could not be opened.")
-                input.use { source -> FileOutputStream(temp).use { source.copyTo(it) } }
-                val sha = MessageDigest.getInstance("SHA-256").digest(temp.readBytes())
-                    .joinToString("") { "%02x".format(it) }
+                val digest = MessageDigest.getInstance("SHA-256")
+                input.use { source -> FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
+                    }
+                } }
+                val sha = digest.digest().joinToString("") { "%02x".format(it) }
                 if (!temp.renameTo(target)) { temp.delete(); throw IllegalStateException("Could not save the model.") }
                 val sidecar = JSONObject().put("name", name.removeSuffix(".gguf")).put("kind", "chat")
                     .put("paramsB", 0.6).put("quant", "unknown").put("sha256", sha)
@@ -672,10 +691,9 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun cancel(call: PluginCall) = post(call) {
-        sessions.cancel()
+    fun cancel(call: PluginCall) {
         try { remoteConnection.getAndSet(null)?.disconnect() } catch (_: Exception) { }
-        JSObject().put("ok", true)
+        post(call) { sessions.cancel(); JSObject().put("ok", true) }
     }
 
     @PluginMethod

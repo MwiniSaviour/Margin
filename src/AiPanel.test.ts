@@ -37,6 +37,7 @@ import {
   handoffContextFor,
   handoffDocumentText,
   hfPullBlockReason,
+  shouldUseOllamaForPull,
   imageScoringSupportedFor,
   LocalSetup,
   localAskRoute,
@@ -394,6 +395,8 @@ describe("model selection helpers", () => {
       .toMatch(/Built-in models/);
     expect(hfPullBlockReason({ id: "llama3", downloads: 1, size: 1, ollamaCompatible: true })).toBe("");
     expect(hfPullBlockReason({ id: "user/model", downloads: 1, size: 1, ollamaCompatible: false }, true)).toBe("");
+    expect(shouldUseOllamaForPull("", "android")).toBe(false);
+    expect(shouldUseOllamaForPull("", "darwin")).toBe(true);
   });
 });
 

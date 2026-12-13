@@ -84,6 +84,21 @@ describe("mobile AI adapter", () => {
     expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "No offline model is installed on this phone." });
   });
 
+  it("reports a phone-sized context window and engine prepared state", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: true, backend: "cpu", maxNumTokens: 2048 })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.runtime.contextTokens).toBe(2048);
+    expect(status.prepared).toBe(true);
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);

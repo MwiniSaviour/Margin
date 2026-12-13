@@ -94,6 +94,8 @@ interface OfflineRuntimeStatus {
   totalRamBytes: number;
   selectedModel?: string;
   modelUnavailableReason?: string;
+  prepared?: boolean;
+  backend?: string;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";

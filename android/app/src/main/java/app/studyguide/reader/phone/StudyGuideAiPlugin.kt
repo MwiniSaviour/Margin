@@ -41,7 +41,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 data class PhoneModelInfo(
@@ -169,32 +172,95 @@ class ModelStore(private val context: Context) {
 }
 
 class ModelSessionManager(private val context: Context, private val store: ModelStore) {
+    companion object { const val MAX_NUM_TOKENS = 2048 }
+
     private val engineLock = Any()
+    private val prefs = context.getSharedPreferences("studyguide-litert", Context.MODE_PRIVATE)
     private var engine: Engine? = null
     private var activePath: String? = null
+    private var activeBackend = "cpu"
     private val turn = AtomicReference<Conversation?>(null)
 
+    private fun key(path: String) = File(path).nameWithoutExtension.take(40)
+
+    private fun cacheDir(path: String, backend: String): File {
+        val dir = File(File(context.cacheDir, "litert"), "${key(path)}-$backend")
+        dir.mkdirs()
+        return dir
+    }
+
+    private fun backend(path: String) = prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
+
+    private fun backendObject(name: String) = if (name == "gpu") Backend.GPU() else Backend.CPU()
+
+    fun prepared(path: String) = prefs.getBoolean("prepared:${key(path)}", false)
+
+    fun backendName(path: String) = backend(path)
+
     private fun open(path: String, vision: Boolean = false): Engine = synchronized(engineLock) {
-        if (activePath != path || engine == null) {
+        val chosen = backend(path)
+        if (activePath != path || activeBackend != chosen || engine == null) {
             turn.get()?.close()
             turn.set(null)
             engine?.close()
             engine = null
             val config = EngineConfig(
                 path,
-                Backend.CPU(),
-                if (vision) Backend.CPU() else null,
+                backendObject(chosen),
+                if (vision) backendObject(chosen) else null,
                 null,
+                MAX_NUM_TOKENS,
                 null,
-                null,
-                context.cacheDir.absolutePath,
+                cacheDir(path, chosen).absolutePath,
             )
             val next = Engine(config)
             next.initialize()
             engine = next
             activePath = path
+            activeBackend = chosen
         }
         engine!!
+    }
+
+    fun prepare(path: String, requested: String = "auto"): JSObject {
+        val candidates = if (requested == "auto") listOf("gpu", "cpu") else listOf(if (requested == "gpu") "gpu" else "cpu")
+        for (candidate in candidates) {
+            var current: Engine? = null
+            var answered = false
+            try {
+                current = Engine(EngineConfig(path, backendObject(candidate), null, null, MAX_NUM_TOKENS,
+                    null, cacheDir(path, candidate).absolutePath))
+                current.initialize()
+                val conversation = current.createConversation(ConversationConfig(maxOutputToken = 32))
+                val latch = CountDownLatch(1)
+                val sawText = AtomicBoolean(false)
+                conversation.sendMessageAsync(Message.Companion.user("Reply with OK."), object : MessageCallback {
+                    override fun onMessage(message: Message) { if (message.toString().isNotBlank()) sawText.set(true) }
+                    override fun onDone() { latch.countDown() }
+                    override fun onError(error: Throwable) { latch.countDown() }
+                })
+                answered = latch.await(30, TimeUnit.SECONDS) && sawText.get()
+                conversation.close()
+            } catch (_: Exception) {
+                answered = false
+            } finally {
+                try { current?.close() } catch (_: Exception) { }
+            }
+            if (answered || candidate == "cpu") {
+                synchronized(engineLock) {
+                    turn.get()?.close()
+                    turn.set(null)
+                    engine?.close()
+                    engine = null
+                    activePath = null
+                }
+                prefs.edit().putString("backend:${key(path)}", candidate).putBoolean("prepared:${key(path)}", true).apply()
+                candidates.filter { it != candidate }.forEach { File(File(context.cacheDir, "litert"), "${key(path)}-$it").deleteRecursively() }
+                return JSObject().put("ok", true).put("backend", candidate).put("prepared", true)
+                    .put("maxNumTokens", MAX_NUM_TOKENS)
+            }
+        }
+        return JSObject().put("ok", false).put("error", "The model could not be prepared on this phone.")
     }
 
     fun ask(modelPath: String, prompt: String, emit: (String, Boolean) -> Unit) {
@@ -230,8 +296,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
         turn.set(null)
     }
 
-    @Synchronized
-    fun unload() {
+    fun unload() = synchronized(engineLock) {
         turn.get()?.close()
         turn.set(null)
         engine?.close()
@@ -324,10 +389,14 @@ class StudyGuideAiPlugin : Plugin() {
         val info = ActivityManager.MemoryInfo()
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(info)
         val available = info.availMem
-        val fits = installed.isEmpty() || installed.any { it.bytes + 400L * 1024 * 1024 <= available }
+        val chosen = installed.firstOrNull { it.path == sessions.active() } ?: installed.firstOrNull()
+        val fits = chosen == null || chosen.bytes + 400L * 1024 * 1024 <= available
         return JSObject()
             .put("models", models)
             .put("active", sessions.active())
+            .put("prepared", chosen != null && sessions.prepared(chosen.path))
+            .put("backend", chosen?.let { sessions.backendName(it.path) } ?: "cpu")
+            .put("maxNumTokens", ModelSessionManager.MAX_NUM_TOKENS)
             .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
     }
 
@@ -417,7 +486,14 @@ class StudyGuideAiPlugin : Plugin() {
             call.getString("quant") ?: "unknown",
             call.getString("sha256") ?: throw IllegalArgumentException("A checksum is required."),
         ) { percent -> activity?.runOnUiThread { notifyListeners("downloadProgress", JSObject().put("percent", percent), true) } }
-        statusObject().put("downloaded", info.toJson())
+        val prepared = sessions.prepare(info.path)
+        statusObject().put("downloaded", info.toJson()).put("prepared", prepared)
+    }
+
+    @PluginMethod
+    fun prepare(call: PluginCall) = post(call) {
+        val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
+        sessions.prepare(path, call.getString("backend") ?: "auto")
     }
 
     @PluginMethod

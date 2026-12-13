@@ -12,6 +12,9 @@ export interface MobilePluginStatus {
   models: PhoneRuntimeModel[];
   active: string;
   budget: { ok: boolean };
+  prepared?: boolean;
+  backend?: string;
+  maxNumTokens?: number;
   remote?: LocalRuntimeStatus[];
 }
 
@@ -93,11 +96,12 @@ function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
 }
 
 async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntimeStatus> {
+  let status: MobilePluginStatus | null = null;
   let models: PhoneRuntimeModel[] = [];
   let active = "";
   let budgetOk = false;
   try {
-    const status = await plugin.status();
+    status = await plugin.status();
     models = Array.isArray(status?.models) ? status.models : [];
     active = status?.active ?? "";
     budgetOk = status?.budget?.ok === true;
@@ -111,10 +115,13 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
       ? (budgetOk ? "" : "This phone is low on memory; close other apps and try again.")
       : "No offline model is installed on this phone.",
     model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
-      contextTokens: 4096, license: "" } : null,
+      contextTokens: Number(status?.maxNumTokens) || 2048, license: "" } : null,
+    prepared: status?.prepared === true,
+    backend: status?.backend || "cpu",
     installed: !!chosen,
     modelState: chosen ? (budgetOk ? "ready" : "error") : "missing",
-    runtime: { state: chosen && budgetOk ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id, error: "" },
+    runtime: { state: chosen && budgetOk ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id,
+      contextTokens: Number(status?.maxNumTokens) || 2048, error: "" },
   };
 }
 

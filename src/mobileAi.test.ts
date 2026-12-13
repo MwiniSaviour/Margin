@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMobileAi, MOBILE_DOCUMENT_CHARS, MOBILE_HISTORY_TURNS, MOBILE_IDLE_UNLOAD_MS, type MobilePlugin } from "./mobileAi";
+import { createMobileAi, MOBILE_DOCUMENT_CHARS, MOBILE_HISTORY_TURNS, MOBILE_IDLE_UNLOAD_MS, PHONE_CONTEXT_TOKENS, type MobilePlugin } from "./mobileAi";
 
 function pluginStub() {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
@@ -16,6 +16,24 @@ function pluginStub() {
     } as unknown as MobilePlugin,
   };
 }
+
+describe("phone context budget", () => {
+  it("uses a 2048-token context on memory-pressured phones", () => {
+    expect(PHONE_CONTEXT_TOKENS).toBe(2048);
+  });
+
+  it("caps the phone document and history inside the adapter", () => {
+    const { plugin } = pluginStub();
+    const sent = vi.mocked(plugin.ask);
+    return createMobileAi(plugin).ask({ id: "c1", provider: "local", model: "m",
+      document: { name: "d.pdf", text: "x".repeat(50_000), truncated: false, recognized: false },
+      messages: Array.from({ length: 12 }, () => ({ role: "user" as const, content: "y".repeat(5000) })) })
+      .then(() => {
+        expect(sent.mock.calls[0][0].document.text.length).toBeLessThanOrEqual(MOBILE_DOCUMENT_CHARS);
+        expect(sent.mock.calls[0][0].messages).toHaveLength(MOBILE_HISTORY_TURNS);
+      });
+  });
+});
 
 describe("mobile AI adapter", () => {
   it("streams plugin events through the desktop-shaped contract", async () => {

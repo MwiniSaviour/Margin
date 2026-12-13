@@ -37,6 +37,7 @@ export const MOBILE_HISTORY_TURNS = 4;
 export const MOBILE_HISTORY_TURN_CHARS = 1_200;
 export const MOBILE_CONTEXT_CHARS = 4_000;
 export const MOBILE_IDLE_UNLOAD_MS = 60_000;
+export const PHONE_CONTEXT_TOKENS = 2048;
 
 type AskRequest = Parameters<StudyGuideAi["ask"]>[0];
 
@@ -119,14 +120,14 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
       ? (budgetOk ? "" : "This phone is low on memory; close other apps and try again.")
       : "No offline model is installed on this phone.",
     model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
-      contextTokens: Number(status?.maxNumTokens) || 2048, license: "" } : null,
+      contextTokens: Number(status?.maxNumTokens) || PHONE_CONTEXT_TOKENS, license: "" } : null,
     prepared: status?.prepared === true,
     verified: chosen?.verified === true,
     backend: status?.backend || "cpu",
     installed: !!chosen,
     modelState: chosen ? (budgetOk ? "ready" : "error") : "missing",
     runtime: { state: chosen && budgetOk ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id,
-      contextTokens: Number(status?.maxNumTokens) || 2048, error: "" },
+      contextTokens: Number(status?.maxNumTokens) || PHONE_CONTEXT_TOKENS, error: "" },
   };
 }
 

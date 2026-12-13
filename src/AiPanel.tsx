@@ -13,6 +13,7 @@ import { capNotes, mergeStoredVisualNotes, pageOrder, renderPageImage, visibleNo
 import { suggestionsFor } from "./suggestions";
 import { attachmentReference, referencesFor, type AttachmentReference } from "./attachments";
 import { suggestModels } from "./phoneModels";
+import { PHONE_CONTEXT_TOKENS } from "./mobileAi";
 import { Modal } from "./Dialogs";
 import { readSetting, writeSetting } from "./preferences";
 import { usePayments } from "./payments/usePayments";
@@ -1734,7 +1735,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
         provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
         image: imageData || undefined,
-        contextTokens: mode === "offline" ? offlineContextTokensForAsk(offline, 4096, runtimeChoice) : undefined,
+        contextTokens: mode === "offline"
+          ? offlineContextTokensForAsk(offline, window.studyGuideDesktop?.platform === "android" ? PHONE_CONTEXT_TOKENS : 4096, runtimeChoice)
+          : undefined,
         maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
         document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}), localCompact: mode === "offline" },
         webSearch: { mode: effectiveWebModeValue, query: prompt },

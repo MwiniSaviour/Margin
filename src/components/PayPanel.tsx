@@ -14,6 +14,8 @@ function ContactlessIcon() {
 
 export interface PayPanelProps {
   status: string;
+  detail?: string;
+  reference?: string;
   message?: string;
   busy?: boolean;
   onPay?: (plan: PlanSelection, email: string) => void;
@@ -21,11 +23,17 @@ export interface PayPanelProps {
   onBack?: () => void;
 }
 
+function statusTone(status: string): string {
+  if (status === "Plan Active") return "active";
+  if (status === "Expired") return "expired";
+  return "trialing";
+}
+
 export function PayPanel({
-  status, message = "", busy = false, onPay, onRestore, onBack,
+  status, detail = "", reference: savedReference = "", message = "", busy = false, onPay, onRestore, onBack,
 }: PayPanelProps) {
   const [email, setEmail] = useState("");
-  const [reference, setReference] = useState("");
+  const [reference, setReference] = useState(savedReference);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
 
   useEffect(() => {
@@ -38,6 +46,10 @@ export function PayPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (savedReference) setReference(savedReference);
+  }, [savedReference]);
+
   const pay = (kind: "six-months" | "annual", months: number) => {
     onPay?.({ kind, months, amountPesewas: planPricePesewas(kind, months) }, email);
   };
@@ -47,8 +59,9 @@ export function PayPanel({
       <button className="pay-breadcrumb" onClick={onBack}>← Back to library</button>
       {!online && <p className="pay-offline" role="status">You're offline. Connect to pay or restore.</p>}
       <div className="pay-panel-head">
-        <span className="library-eyebrow">YOUR ACCESS</span>
-        <h1>{status}</h1>
+        <span className="library-eyebrow">SUBSCRIPTION STATUS</span>
+        <h1 className={`pay-status ${statusTone(status)}`}>{status}</h1>
+        {detail && <p className="pay-status-detail" role="status">{detail}</p>}
       </div>
       <div className="pay-layout">
         <div className="pay-paper">
@@ -94,12 +107,13 @@ export function PayPanel({
                 onClick={() => onRestore?.(email, reference)}>Restore</button>
               <span className="pay-message" role="status">{message}</span>
             </div>
+            {savedReference && <p className="pay-reference">Payment reference <strong>{savedReference}</strong></p>}
           </div>
         </div>
         <aside className="pay-brief" aria-label="Subscription guide">
           <div className="pay-brief-head">
             <h2>Choose your access</h2>
-            <p>One payment. No renewal. Keep your reference to restore access anywhere.</p>
+            <p>A prepaid subscription with no automatic charge. Keep your reference to restore access anywhere.</p>
           </div>
           <div className="pay-brief-plans">
             <div className="pay-brief-plan">
@@ -116,13 +130,13 @@ export function PayPanel({
           <div className="pay-brief-steps">
             <h3>How to subscribe</h3>
             <ol>
-              <li><span>Enter your email</span><small>Use the address you want tied to your access.</small></li>
+              <li><span>Enter your email</span><small>Use the address tied to your access.</small></li>
               <li><span>Pick a card and pay</span><small>Card or mobile money, in the secure window.</small></li>
-              <li><span>Save your reference</span><small>It appears below the cards after payment.</small></li>
+              <li><span>Keep your reference</span><small>It appears below the cards after payment.</small></li>
               <li><span>Restore when needed</span><small>Enter email and reference to unlock again.</small></li>
             </ol>
           </div>
-          <p className="pay-brief-foot">Your 7-day trial stays free if you do nothing.</p>
+          <p className="pay-brief-foot">No automatic charge. Renew when your plan ends; a 7-day grace window follows.</p>
         </aside>
       </div>
     </section>

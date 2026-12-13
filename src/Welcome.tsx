@@ -586,9 +586,9 @@ export function Welcome({
       <div className="welcome-inner library-inner">
         {welcomeView === "dashboard" ? (
         <>
-        {payments.enabled && payments.trialDay >= 5 && payments.status.startsWith("Trial") && !trialReminderClosed && (
+        {payments.enabled && payments.status === "Trialing" && payments.trialDaysLeft <= 3 && !trialReminderClosed && (
           <div className="trial-reminder" role="status">
-            <span>Trial day {Math.min(7, payments.trialDay)}/7 · Pay to keep access.</span>
+            <span>Your trial ends after {payments.trialDaysLeft} days. Pay to keep access.</span>
             <button className="link" onClick={() => setTrialReminderClosed(true)}>Dismiss</button>
           </div>
         )}
@@ -807,7 +807,8 @@ export function Welcome({
         </footer>
         </>
         ) : (
-          <PayPanel status={payments.status} message={payments.message} busy={payments.busy}
+          <PayPanel status={payments.status} detail={payments.detail} reference={payments.reference}
+            message={payments.message} busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
             onBack={() => setWelcomeView("dashboard")} />
         )}

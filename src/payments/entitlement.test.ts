@@ -50,4 +50,27 @@ describe("entitlement", () => {
     expect((await entitlementStatus(state, 10 * DAY, async () => null)).status).toBe("expired");
     expect(saveState(memoryStore(), { ...state, email: "a@b.com" }).email).toBe("a@b.com");
   });
+
+  it("gives 7 days of grace after a subscription expires", async () => {
+    const state: EntitlementState = {
+      trialStartedAt: 0, licenseToken: "", licenseHighWaterMs: 30 * DAY,
+      email: "a@b.com", reference: "PAY-1", lastOnlineCheckAt: 30 * DAY,
+    };
+    const grace = await entitlementStatus(state, 35 * DAY, async () => null);
+    expect(grace.status).toBe("expired");
+    expect(grace.graceDaysLeft).toBe(2);
+    expect(grace.locked).toBe(false);
+    const locked = await entitlementStatus(state, 38 * DAY, async () => null);
+    expect(locked.status).toBe("expired");
+    expect(locked.graceDaysLeft).toBe(0);
+    expect(locked.locked).toBe(true);
+  });
+
+  it("counts down the trial in days", async () => {
+    const state: EntitlementState = {
+      trialStartedAt: 0, licenseToken: "", licenseHighWaterMs: 0,
+      email: "", reference: "", lastOnlineCheckAt: 0,
+    };
+    expect((await entitlementStatus(state, 4 * DAY, async () => null)).trialDaysLeft).toBe(3);
+  });
 });

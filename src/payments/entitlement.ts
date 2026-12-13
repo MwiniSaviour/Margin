@@ -1,4 +1,4 @@
-import { TRIAL_MS, trialDay } from "./pricing";
+import { GRACE_MS, TRIAL_MS, daysUntil, trialDay } from "./pricing";
 import type { LicenseClaims } from "./license";
 
 export interface EntitlementStorage {
@@ -62,18 +62,37 @@ export async function applyLicense(
   });
 }
 
+export interface AccessStatusResult {
+  status: AccessStatus;
+  expiresAt: number;
+  trialDay: number;
+  trialDaysLeft: number;
+  graceDaysLeft: number;
+  locked: boolean;
+}
+
 export async function entitlementStatus(
   state: EntitlementState,
   nowMs: number,
   verify: LicenseVerifier,
-): Promise<{ status: AccessStatus; expiresAt: number; trialDay: number }> {
+): Promise<AccessStatusResult> {
   let expiresAt = state.licenseHighWaterMs;
   if (state.licenseToken) {
     const claims = await verify(state.licenseToken);
     if (claims) expiresAt = Math.max(expiresAt, claims.expiresAt);
   }
   const day = trialDay(state.trialStartedAt, nowMs);
-  if (nowMs <= expiresAt) return { status: "active", expiresAt, trialDay: day };
-  if (nowMs <= state.trialStartedAt + TRIAL_MS) return { status: "trial", expiresAt, trialDay: day };
-  return { status: "expired", expiresAt, trialDay: day };
+  const trialDaysLeft = daysUntil(state.trialStartedAt + TRIAL_MS, nowMs);
+  if (nowMs <= expiresAt) {
+    return { status: "active", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft: 7, locked: false };
+  }
+  if (state.licenseToken || expiresAt > 0) {
+    const graceUntil = expiresAt + GRACE_MS;
+    const graceDaysLeft = daysUntil(graceUntil, nowMs);
+    return { status: "expired", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft, locked: nowMs > graceUntil };
+  }
+  if (nowMs <= state.trialStartedAt + TRIAL_MS) {
+    return { status: "trial", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft: 0, locked: false };
+  }
+  return { status: "expired", expiresAt, trialDay: day, trialDaysLeft, graceDaysLeft: 0, locked: true };
 }

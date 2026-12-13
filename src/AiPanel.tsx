@@ -2325,10 +2325,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const placeholder = imageData ? "Ask about the attached image…" : context ? "Ask about this passage…" : "Chat with studyGuide";
 
 
-  if (payments.enabled && payments.status === "Access expired") {
+  if (payments.enabled && payments.locked) {
     return (
       <aside className="ai-panel study-panel" aria-label="Course AI Study Assistant">
-        <div className="ai-card"><h3>Access expired</h3><p>Open Pay to restore or renew.</p></div>
+        <div className="ai-card"><h3>Subscription expired</h3><p>Open Subscription to renew or restore access.</p></div>
       </aside>
     );
   }

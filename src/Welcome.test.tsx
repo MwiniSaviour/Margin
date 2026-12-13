@@ -32,6 +32,7 @@ let root: Root;
 let container: HTMLElement;
 
 beforeEach(() => {
+  localStorage.clear();
   insightsState.value = null;
   container = document.createElement("div");
   document.body.append(container);
@@ -139,7 +140,25 @@ describe("library home page", () => {
     }));
     await mount();
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(container.textContent).toContain("Trial day 6/7");
+    expect(container.textContent).toContain("Your trial ends after 2 days");
+    localStorage.clear();
+  });
+
+  it("shows an expired subscription with a renewal instruction", async () => {
+    localStorage.setItem("studyguide:payments-enabled", "1");
+    localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
+    const now = Date.now();
+    localStorage.setItem("studyguide:entitlement", JSON.stringify({
+      trialStartedAt: now - 60 * 86_400_000, licenseToken: "", licenseHighWaterMs: now - 5 * 86_400_000,
+      email: "learner@example.com", reference: "SG-PAID-1", lastOnlineCheckAt: now - 5 * 86_400_000,
+    }));
+    await mount();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    await act(async () => { (subscription as HTMLButtonElement).click(); });
+    expect(container.textContent).toContain("SUBSCRIPTION STATUS");
+    expect(container.textContent).toContain("Expired");
+    expect(container.textContent).toContain("Renew within 2 days");
     localStorage.clear();
   });
 
@@ -150,7 +169,8 @@ describe("library home page", () => {
     const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.textContent).not.toContain("Payments are not available yet");
-    expect(container.textContent).toContain("Trial day");
+    expect(container.textContent).toContain("SUBSCRIPTION STATUS");
+    expect(container.textContent).toContain("Trialing");
     localStorage.clear();
   });
 

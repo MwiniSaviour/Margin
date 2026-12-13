@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPaymentController } from "./controller";
 import { createSharedPaymentsApi } from "./sharedApi";
 import { loadState, type EntitlementStorage } from "./entitlement";
@@ -47,6 +47,20 @@ describe("payment controller", () => {
     });
     expect(await controller.pay(plan, "a@b.com")).toBe("Payment verified");
     expect(loadState(target, 1).licenseToken).toBe("jws");
+  });
+
+  it("sends fixed-term plans as subscriptions without auto-charge", async () => {
+    const initialize = vi.fn(async () => ({
+      accessCode: "AC", authorizationUrl: "https://paystack.test/checkout",
+      reference: "SG-1", amountPesewas: 3000,
+    }));
+    const controller = createPaymentController({
+      api: { initialize } as unknown as ReturnType<typeof createSharedPaymentsApi>,
+      store: store(), verify: async () => claims,
+      openCheckout: async () => ({ status: "success", reference: "SG-1", amountPesewas: 3000, license: "jws" }), now: () => 1,
+    });
+    await controller.pay(plan, "a@b.com");
+    expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ kind: "subscription", months: 6 }));
   });
 
   it("refuses an amount mismatch", async () => {

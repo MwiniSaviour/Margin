@@ -1,7 +1,9 @@
 export type PlanKind = "six-months" | "annual" | "custom" | "subscription";
 
-export const MONTH_MS = 30 * 86_400_000;
-export const TRIAL_MS = 7 * 86_400_000;
+export const DAY_MS = 86_400_000;
+export const MONTH_MS = 30 * DAY_MS;
+export const TRIAL_MS = 7 * DAY_MS;
+export const GRACE_MS = 7 * DAY_MS;
 export const MONTH_PRICE_PESEWAS = 500;
 export const SILVER_PRICE_PESEWAS = 3000;
 export const ANNUAL_PRICE_PESEWAS = 5000;
@@ -32,5 +34,10 @@ export function validityRange(months: number, fromMs = Date.now()): string {
 
 export function trialDay(firstLaunchMs: number, nowMs: number): number {
   if (!Number.isFinite(firstLaunchMs) || firstLaunchMs < 0) return 8;
-  return Math.min(8, Math.floor(Math.max(0, nowMs - firstLaunchMs) / 86_400_000) + 1);
+  return Math.min(8, Math.floor(Math.max(0, nowMs - firstLaunchMs) / DAY_MS) + 1);
+}
+
+export function daysUntil(endMs: number, nowMs: number): number {
+  if (!Number.isFinite(endMs)) return 0;
+  return Math.max(0, Math.ceil((endMs - nowMs) / DAY_MS));
 }

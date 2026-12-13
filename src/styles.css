@@ -1700,6 +1700,12 @@ kbd {
 .pay-breadcrumb:hover { color: var(--accent-text); }
 .pay-offline { border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text-2); border-radius: 8px; padding: 8px 10px; margin: 0; font-size: 11px; }
 .pay-panel-head h1 { margin: 6px 0 0; font-size: clamp(28px, 4vw, 44px); }
+.pay-status.active { color: #65d68a; }
+.pay-status.expired { color: #ff6b6b; }
+.pay-status.trialing { color: var(--text); }
+.pay-status-detail { margin: 6px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.45; }
+.pay-reference { margin: 10px 0 0; color: var(--text-3); font-size: 11px; }
+.pay-reference strong { color: var(--text-2); font-weight: 700; letter-spacing: 0.02em; }
 .pay-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 18px; display: grid; gap: 16px; }
 .pay-card-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .pay-card-option {

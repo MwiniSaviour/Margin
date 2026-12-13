@@ -28,8 +28,7 @@ export function createPaymentController(options: PaymentControllerOptions) {
     async pay(plan: PlanSelection, email: string): Promise<string> {
       const reference = newReference();
       const intent = await options.api.initialize({
-        email, months: plan.months, reference,
-        kind: plan.kind === "subscription" ? "subscription" : "one-time",
+        email, months: plan.months, reference, kind: "subscription",
       });
       if (!intent) return "Payment could not start";
       const result = await options.openCheckout(intent, email);

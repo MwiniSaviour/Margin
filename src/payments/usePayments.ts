@@ -4,7 +4,7 @@ import { pollVerification } from "./checkout";
 import { createCheckoutFlow } from "./checkoutFlow";
 import { openPaystackInline } from "./inlineCheckout";
 import { createPaymentController } from "./controller";
-import { loadState, type EntitlementStorage } from "./entitlement";
+import { loadState, type AccessStatusResult, type EntitlementStorage } from "./entitlement";
 import { verifyLicense } from "./license";
 import { createSharedPaymentsApi } from "./sharedApi";
 import type { PlanSelection } from "./types";
@@ -14,10 +14,32 @@ const browserStore: EntitlementStorage = {
   setItem: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
 };
 
-function statusText(status: string, day: number): string {
-  if (status === "active") return "Access active";
-  if (status === "trial") return `Trial day ${Math.min(7, day)}/7`;
-  return "Access expired";
+const initialAccess: AccessStatusResult = {
+  status: "trial", expiresAt: 0, trialDay: 1,
+  trialDaysLeft: 7, graceDaysLeft: 0, locked: false,
+};
+
+function days(count: number): string {
+  return `${count} day${count === 1 ? "" : "s"}`;
+}
+
+function statusText(access: AccessStatusResult | null): string {
+  if (!access) return "Payments are not available yet";
+  if (access.status === "active") return "Plan Active";
+  if (access.status === "trial") return "Trialing";
+  return "Expired";
+}
+
+function statusDetail(access: AccessStatusResult | null): string {
+  if (!access) return "Check back when payments are available.";
+  if (access.status === "active") {
+    return `Plan active until ${new Date(access.expiresAt).toISOString().slice(0, 10)}.`;
+  }
+  if (access.status === "trial") {
+    return `Your trial ends after ${days(access.trialDaysLeft)}.`;
+  }
+  if (access.locked) return "Subscription expired. Pay to restore access.";
+  return `Subscription expired. Renew within ${days(access.graceDaysLeft)} to keep access.`;
 }
 
 export function usePayments() {
@@ -25,7 +47,7 @@ export function usePayments() {
   const api = useMemo(() => config.enabled ? createSharedPaymentsApi({ baseUrl: config.baseUrl }) : null, [config]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [access, setAccess] = useState({ status: "trial", trialDay: 1 });
+  const [access, setAccess] = useState<AccessStatusResult | null>(null);
 
   const controller = useMemo(() => {
     if (!api || !config.licenseKeyJwk) return null;
@@ -51,9 +73,7 @@ export function usePayments() {
 
   const refresh = useCallback(async () => {
     if (!controller) return;
-    const next = await controller.status();
-    setAccess({ status: next.status, trialDay: next.trialDay });
-    setMessage(current => current || statusText(next.status, next.trialDay));
+    setAccess(await controller.status());
   }, [controller]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -77,6 +97,14 @@ export function usePayments() {
     void refresh();
   }, [controller, refresh]);
 
-  const status = controller ? statusText(access.status, access.trialDay) : "Payments are not available yet";
-  return { enabled: !!controller, status, trialDay: access.trialDay, message, busy, pay, restore };
+  const current = controller ? access ?? initialAccess : null;
+  return {
+    enabled: !!controller,
+    status: statusText(current),
+    detail: statusDetail(current),
+    locked: current?.locked ?? false,
+    trialDaysLeft: current?.trialDaysLeft ?? 7,
+    reference: loadState(browserStore, Date.now()).reference,
+    message, busy, pay, restore,
+  };
 }

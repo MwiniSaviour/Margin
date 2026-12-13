@@ -40,6 +40,26 @@ describe("payment screen", () => {
     expect(brief).toContain("GH30");
     expect(brief).toContain("GH50");
     expect(brief).toContain("Enter your email");
-    expect(brief).toContain("Save your reference");
+    expect(brief).toContain("Keep your reference");
+    expect(brief).toContain("no automatic charge");
+    expect(container.querySelector(".pay-panel-head")?.textContent).toContain("SUBSCRIPTION STATUS");
+  });
+
+  it("shows an expired status in red and the saved payment reference", async () => {
+    await act(async () => {
+      root.render(createElement(PayPanel, {
+        status: "Expired",
+        detail: "Subscription expired. Renew within 2 days to keep access.",
+        reference: "SG-TEST-1",
+        message: "Payment verified",
+        onPay: () => {},
+        onRestore: () => {},
+        onBack: () => {},
+      }));
+    });
+    expect(container.querySelector(".pay-status")?.className).toContain("expired");
+    expect(container.querySelector(".pay-status-detail")?.textContent).toContain("Renew within 2 days");
+    expect(container.querySelector(".pay-reference")?.textContent).toContain("SG-TEST-1");
+    expect((container.querySelector('input[placeholder="SG-..."]') as HTMLInputElement).value).toBe("SG-TEST-1");
   });
 });

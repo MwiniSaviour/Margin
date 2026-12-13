@@ -1,6 +1,7 @@
 import { applyLicense, entitlementStatus, loadState, saveState, type EntitlementStorage } from "./entitlement";
 import type { LicenseVerifier } from "./entitlement";
 import type { CheckoutIntent, PlanSelection, VerifyResult } from "./types";
+import { deviceSeat } from "./device";
 import type { createSharedPaymentsApi } from "./sharedApi";
 
 type SharedApi = ReturnType<typeof createSharedPaymentsApi>;
@@ -27,8 +28,10 @@ export function createPaymentController(options: PaymentControllerOptions) {
     },
     async pay(plan: PlanSelection, email: string): Promise<string> {
       const reference = newReference();
+      const seat = deviceSeat();
       const intent = await options.api.initialize({
         email, months: plan.months, reference, kind: "subscription",
+        deviceId: seat.id, deviceKind: seat.kind,
       });
       if (!intent) return "Payment could not start";
       const result = await options.openCheckout(intent, email);
@@ -40,7 +43,7 @@ export function createPaymentController(options: PaymentControllerOptions) {
       return "Payment verified";
     },
     async restore(email: string, reference: string): Promise<string> {
-      const license = await options.api.license(email, reference);
+      const license = await options.api.license(email, reference, deviceSeat());
       if (!license) return "Restore failed";
       const next = await applyLicense(options.store, license, email, now(), options.verify);
       saveState(options.store, { ...next, email });

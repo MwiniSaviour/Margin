@@ -42,7 +42,10 @@ describe("payment screen", () => {
     expect(brief).toContain("Enter your email");
     expect(brief).toContain("Keep your reference");
     expect(brief).toContain("no automatic charge");
+    expect(brief).toContain("1 phone + 1 PC");
     expect(container.querySelector(".pay-panel-head")?.textContent).toContain("SUBSCRIPTION STATUS");
+    expect(container.querySelector(".pay-reference-entry")?.textContent).toContain("Already have a subscription?");
+    expect(container.querySelector(".pay-reference-entry button")?.textContent).toContain("Continue with reference");
   });
 
   it("shows an expired status in red and the saved payment reference", async () => {

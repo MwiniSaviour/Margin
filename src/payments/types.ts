@@ -7,11 +7,18 @@ export interface CheckoutIntent {
   amountPesewas: number;
 }
 
+export interface DeviceSeat {
+  id: string;
+  kind: "phone" | "pc";
+}
+
 export interface InitializeInput {
   email: string;
   months: number;
   reference: string;
   kind: PaymentKind;
+  deviceId?: string;
+  deviceKind?: DeviceSeat["kind"];
 }
 
 export interface VerifyResult {

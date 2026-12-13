@@ -50,6 +50,7 @@ An offline intelligence factory for learning: documents, notes, flashcards, and 
 - The five supplied sculpture photographs and two supplied product screenshots are the approved visual assets.
 - Footer social links come from the reference portfolio: X, LinkedIn, GitHub, Instagram, plus `https://web.facebook.com/profile.php?id=61593517587443`.
 - The marketing page includes an email subscription form for study-trick/release updates; no subscription backend has been supplied.
+- One subscription covers two seats: one phone and one PC. Device ID and kind are sent with payment initialization, verification, and restore; the shared payments API must enforce the two-seat limit.
 
 ## Evidence on Hand
 

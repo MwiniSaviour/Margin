@@ -86,9 +86,6 @@ export function PayPanel({
             <label className="pay-field gold-field">Email
               <input type="email" value={email} onChange={event => updateEmail(event.target.value)} placeholder="you@example.com" />
             </label>
-            <label className="pay-field gold-field">Reference
-              <input value={reference} onChange={event => updateReference(event.target.value)} placeholder="SG-..." />
-            </label>
             <div className="pay-card-options">
               <div className="pay-card-option silver">
                 <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">studyGuide</span></span>
@@ -119,10 +116,16 @@ export function PayPanel({
                 <span className="pay-card-globe" aria-hidden="true" />
               </div>
             </div>
-            <div className="pay-row">
-              <button className="pay-secondary" disabled={!online || busy || !email || !reference}
-                onClick={() => onRestore?.(email, reference)}>Restore</button>
-              <span className="pay-message" role="status">{message}</span>
+            <div className="pay-reference-entry">
+              <p>Already have a subscription? Enter the reference number below to continue using.</p>
+              <label className="pay-field gold-field">Reference
+                <input value={reference} onChange={event => updateReference(event.target.value)} placeholder="SG-..." />
+              </label>
+              <div className="pay-row">
+                <button className="pay-secondary" disabled={!online || busy || !email || !reference}
+                  onClick={() => onRestore?.(email, reference)}>Continue with reference</button>
+                <span className="pay-message" role="status">{message}</span>
+              </div>
             </div>
             {savedReference && <p className="pay-reference">Payment reference <strong>{savedReference}</strong></p>}
           </div>
@@ -130,7 +133,7 @@ export function PayPanel({
         <aside className="pay-brief" aria-label="Subscription guide">
           <div className="pay-brief-head">
             <h2>Choose your access</h2>
-            <p>A prepaid subscription with no automatic charge. Keep your reference to restore access anywhere.</p>
+            <p>A prepaid subscription with no automatic charge. Use it on 1 phone + 1 PC.</p>
           </div>
           <div className="pay-brief-plans">
             <div className="pay-brief-plan">
@@ -150,7 +153,7 @@ export function PayPanel({
               <li><span>Enter your email</span><small>Use the address tied to your access.</small></li>
               <li><span>Pick a card and pay</span><small>Card or mobile money, in the secure window.</small></li>
               <li><span>Keep your reference</span><small>It appears below the cards after payment.</small></li>
-              <li><span>Restore on any device</span><small>Enter the same email and reference here to download your license again.</small></li>
+              <li><span>Use on phone and PC</span><small>Enter the same email and reference on each device to download your license.</small></li>
             </ol>
           </div>
           <p className="pay-brief-foot">No automatic charge. Renew when your plan ends; a 7-day grace window follows.</p>

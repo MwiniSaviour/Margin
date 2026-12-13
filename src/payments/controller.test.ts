@@ -60,7 +60,9 @@ describe("payment controller", () => {
       openCheckout: async () => ({ status: "success", reference: "SG-1", amountPesewas: 3000, license: "jws" }), now: () => 1,
     });
     await controller.pay(plan, "a@b.com");
-    expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ kind: "subscription", months: 6 }));
+    expect(initialize).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "subscription", months: 6, deviceId: expect.any(String), deviceKind: expect.any(String),
+    }));
   });
 
   it("refuses an amount mismatch", async () => {

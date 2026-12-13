@@ -1,4 +1,4 @@
-import type { CheckoutIntent, InitializeInput, VerifyResult } from "./types";
+import type { CheckoutIntent, DeviceSeat, InitializeInput, VerifyResult } from "./types";
 
 export interface SharedPaymentsApiOptions {
   baseUrl: string;
@@ -48,8 +48,10 @@ export function createSharedPaymentsApi(options: SharedPaymentsApiOptions) {
         || typeof reference !== "string" || typeof amountPesewas !== "number") return null;
       return { accessCode, authorizationUrl, reference, amountPesewas };
     },
-    async verify(reference: string): Promise<VerifyResult | null> {
-      const body = await request(`/api/payments/verify?reference=${encodeURIComponent(reference)}`);
+    async verify(reference: string, seat?: DeviceSeat): Promise<VerifyResult | null> {
+      const query = new URLSearchParams({ reference });
+      if (seat) { query.set("deviceId", seat.id); query.set("deviceKind", seat.kind); }
+      const body = await request(`/api/payments/verify?${query.toString()}`);
       if (!body || typeof body.status !== "string") return null;
       return {
         status: body.status,
@@ -58,8 +60,9 @@ export function createSharedPaymentsApi(options: SharedPaymentsApiOptions) {
         license: typeof body.license === "string" ? body.license : null,
       };
     },
-    async license(email: string, reference: string): Promise<string | null> {
+    async license(email: string, reference: string, seat?: DeviceSeat): Promise<string | null> {
       const query = new URLSearchParams({ email, reference });
+      if (seat) { query.set("deviceId", seat.id); query.set("deviceKind", seat.kind); }
       const body = await request(`/api/payments/license?${query.toString()}`);
       return typeof body?.license === "string" ? body.license : null;
     },

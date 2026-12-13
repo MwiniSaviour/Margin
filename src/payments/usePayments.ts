@@ -7,6 +7,7 @@ import { createPaymentController } from "./controller";
 import { loadState, saveCredentials, type AccessStatusResult, type EntitlementStorage } from "./entitlement";
 import { verifyLicense } from "./license";
 import { createSharedPaymentsApi } from "./sharedApi";
+import { deviceSeat } from "./device";
 import type { PlanSelection } from "./types";
 
 const browserStore: EntitlementStorage = {
@@ -54,7 +55,7 @@ export function usePayments() {
     const openCheckout = createCheckoutFlow({
       openCheckout: window.studyGuideDesktop?.payments?.openCheckout,
       inline: (key, email, intent) => openPaystackInline(window, key, email, intent),
-      verify: reference => pollVerification(reference => api.verify(reference), reference),
+      verify: reference => pollVerification(current => api.verify(current, deviceSeat()), reference),
       onCheckoutClosed: () => setMessage("Checking payment"),
     });
     return createPaymentController({

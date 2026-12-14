@@ -2466,6 +2466,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (result.ok) {
         setHfResults((result.models ?? []) as HfSearchEntry[]);
         setHfScannedAt(Date.now());
+        if (result.error) setHfNotice(result.error);
       } else setHfNotice(result.error || "Couldn't check for models.");
     } finally { setHfBusy(false); }
   };

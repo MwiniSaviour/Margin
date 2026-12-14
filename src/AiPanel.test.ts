@@ -1096,9 +1096,9 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { for (const fn of [...listeners]) fn({ id: asks.at(-1)?.id ?? "id-1", type, ...extra }); });
   };
   const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
-  const scanInModelsDrawer = async (models: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[]) => {
+  const scanInModelsDrawer = async (models: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[], error?: string) => {
     Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
-      hfScan: async () => ({ ok: true, models }),
+      hfScan: async () => ({ ok: true, models, ...(error ? { error } : {}) }),
     });
     await mount();
     await act(async () => { container.querySelector<HTMLButtonElement>('button[title="Choose a model"]')!.click(); });
@@ -1170,6 +1170,14 @@ describe("Ask AI panel renderer", () => {
     }]);
     expect(drawer().textContent).toContain("Qwen/Qwen3-0.6B");
     expect(drawer().textContent).not.toContain("No models found");
+  });
+
+  it("shows a partial-failure notice alongside successful scan results", async () => {
+    const drawer = await scanInModelsDrawer([{
+      id: "Qwen/Qwen3-0.6B", downloads: 1234, size: 600_000_000, ollamaCompatible: true,
+    }], "2 models couldn't be checked");
+    expect(drawer().textContent).toContain("Qwen/Qwen3-0.6B");
+    expect(drawer().textContent).toContain("2 models couldn't be checked");
   });
 
   it("clears a web notice when the answer finishes or is stopped", async () => {

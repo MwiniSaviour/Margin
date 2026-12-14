@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { planPricePesewas, validityRange } from "../payments/pricing";
-import { listPurchases } from "../payments/history";
 import type { PlanSelection } from "../payments/types";
 import { Icon } from "../icons";
 
@@ -24,6 +23,7 @@ export interface PayPanelProps {
   onPay?: (plan: PlanSelection, email: string) => void;
   onRestore?: (email: string, reference: string) => void;
   onRemember?: (email: string, reference: string) => void;
+  onHistory?: () => void;
   onBack?: () => void;
 }
 
@@ -35,12 +35,11 @@ function statusTone(status: string): string {
 
 export function PayPanel({
   status, detail = "", email: savedEmail = "", reference: savedReference = "",
-  message = "", busy = false, onPay, onRestore, onRemember, onBack,
+  message = "", busy = false, onPay, onRestore, onRemember, onHistory, onBack,
 }: PayPanelProps) {
   const [email, setEmail] = useState(savedEmail);
   const [reference, setReference] = useState(savedReference);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
-  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -79,24 +78,8 @@ export function PayPanel({
       <div className="pay-topbar">
         <button className="pay-breadcrumb" onClick={onBack}>← Back to library</button>
         <button className="pay-history-btn" aria-label="Purchase history" title="Purchase history"
-          onClick={() => setHistoryOpen(value => !value)}><Icon name="history" size={16} /></button>
+          onClick={onHistory}><Icon name="history" size={16} /></button>
       </div>
-      {historyOpen && (
-        <section className="pay-history" aria-label="Purchase history">
-          <h2>Purchase history</h2>
-          {listPurchases().length ? (
-            <ul>
-              {listPurchases().map(item => (
-                <li key={item.reference}>
-                  <strong>{item.reference}</strong>
-                  <span>{item.kind === "restore" ? "Restored" : item.amountPesewas == null ? "Payment" : `₵${(item.amountPesewas / 100).toFixed(2)}`}</span>
-                  <small>{new Date(item.at).toLocaleDateString()}{item.months ? ` · ${item.months} months` : ""}</small>
-                </li>
-              ))}
-            </ul>
-          ) : <p>No purchases saved on this device yet.</p>}
-        </section>
-      )}
       {!online && <p className="pay-offline" role="status">You're offline. Connect to pay or restore.</p>}
       <div className="pay-panel-head">
         <span className="library-eyebrow">SUBSCRIPTION STATUS</span>

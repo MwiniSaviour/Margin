@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { activeDocument, setActiveDocument } from "./session";
 import { lastReaderError } from "./errorLog";
 import { getRecent } from "./recent";
@@ -42,6 +42,7 @@ export class DocumentTabs {
   private revision = 0;
   private shown = 0;
   private linkHintSeen = false;
+  private handlingBack = false;
   active = 0;
   keyboardFocus?: number;
   constructor(private root: HTMLElement) {}
@@ -211,7 +212,7 @@ export class DocumentTabs {
   private installBackButton() {
     if (!Capacitor.isNativePlatform()) return;
     window.history.pushState({ studyguide: "back-guard" }, "");
-    window.addEventListener("popstate", () => {
+    const handle = () => {
       try {
         const tab = this.entry(this.active);
         if (tab?.reader?.back?.()) {
@@ -223,7 +224,16 @@ export class DocumentTabs {
       } catch {
         window.history.pushState({ studyguide: "back-guard" }, "");
       }
-    });
+    };
+    window.addEventListener("popstate", handle);
+    const app = registerPlugin<{ addListener(name: "backButton", callback: () => void): Promise<{ remove(): void }> }>("App");
+    void app.addListener("backButton", () => {
+      if (this.handlingBack) return;
+      this.handlingBack = true;
+      window.setTimeout(() => { this.handlingBack = false; }, 0);
+      if (window.history.length > 1) window.history.back();
+      else handle();
+    }).catch(() => { /* WebView history still handles Back without the plugin. */ });
   }
 
   async start() {

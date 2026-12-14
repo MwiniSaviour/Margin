@@ -5,6 +5,7 @@ import { FolderReview } from "./CourseExplorer";
 import { folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
 import { PayPanel } from "./components/PayPanel";
+import { PurchaseHistoryPage } from "./components/PurchaseHistoryPage";
 import { usePayments } from "./payments/usePayments";
 import { formatBytes, Modal } from "./Dialogs";
 import { useOutsideClose } from "./useOutsideClose";
@@ -425,7 +426,7 @@ export function Welcome({
   const [recentError, setRecentError] = useState("");
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [welcomeView, setWelcomeView] = useState<"dashboard" | "courses" | "pay">("dashboard");
+  const [welcomeView, setWelcomeView] = useState<"dashboard" | "courses" | "pay" | "history">("dashboard");
   const payments = usePayments();
   const [trialReminderClosed, setTrialReminderClosed] = useState(false);
 
@@ -880,12 +881,14 @@ export function Welcome({
             {error && <p className="library-error" role="alert">{error}</p>}
             {renderCourses()}
           </section>
-        ) : (
+        ) : welcomeView === "pay" ? (
           <PayPanel status={payments.status} detail={payments.detail} email={payments.email} reference={payments.reference}
             message={payments.message} busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
-            onRemember={payments.remember}
+            onRemember={payments.remember} onHistory={() => setWelcomeView("history")}
             onBack={() => setWelcomeView("dashboard")} />
+        ) : (
+          <PurchaseHistoryPage onBack={() => setWelcomeView("pay")} />
         )}
       </div>
     </div>

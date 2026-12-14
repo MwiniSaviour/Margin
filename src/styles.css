@@ -1909,6 +1909,32 @@ kbd {
   filter: brightness(1.07);
   transform: translateY(-1px);
 }
+.library-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.library-secondary-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 38px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px;
+  background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 620;
+}
+.library-secondary-button:hover { background: var(--hover); }
+.create-course-form { display: grid; gap: 14px; }
+.create-course-form label { color: var(--text-2); font-size: 12px; }
+.create-course-form > input:not([type="file"]) {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit;
+}
+.create-course-imports { display: flex; flex-wrap: wrap; gap: 8px; }
+.create-course-imports button {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px;
+  border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface);
+  color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.create-course-imports button:hover { background: var(--hover); }
+.create-course-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.library-courses-page { padding: clamp(28px, 5vw, 48px) 0; }
+.library-courses-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 26px; }
+.library-courses-head > div { display: grid; gap: 4px; }
+.library-courses-head h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(30px, 4vw, 44px); font-weight: 500; letter-spacing: -0.04em; }
+.library-courses-head > div > span:last-child { color: var(--text-3); font-size: 12px; }
 .library-create-form {
   display: flex;
   align-items: center;

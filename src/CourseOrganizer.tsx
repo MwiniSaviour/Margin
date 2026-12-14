@@ -8,6 +8,7 @@ interface Props {
   onOpenDocument: (document: StudyDocument) => void;
   onRemoveDocument: (id: string) => void;
   onUpdate: (update: (course: StudyCourse) => StudyCourse) => void;
+  onAddFiles?: () => void;
 }
 
 const treeOf = (course: StudyCourse) => course.folder?.tree ?? [];
@@ -20,7 +21,7 @@ function NewFolder({ onAdd }: { onAdd: (name: string) => void }) {
   </form>;
 }
 
-export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUpdate }: Props) {
+export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUpdate, onAddFiles }: Props) {
   const tree = treeOf(course);
   const grouped = fileDocumentIds(tree);
   const [addingTo, setAddingTo] = useState<string | null | undefined>(undefined);
@@ -62,8 +63,8 @@ export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUp
           </form>
         ) : (
           <span className="library-folder-actions">
-            <button className="library-icon-button" title="New subfolder" aria-label={`New subfolder in ${node.name}`}
-              onClick={() => setAddingTo(node.id)}><Icon name="plus" size={13} /></button>
+            <button className="library-icon-button" title="Add files" aria-label={`Add files in ${node.name}`}
+              onClick={() => onAddFiles?.()}><Icon name="plus" size={13} /></button>
             <button className="library-icon-button" title="Rename folder" aria-label={`Rename ${node.name}`}
               onClick={() => { setRenaming(node.id); setDraftName(node.name); }}><Icon name="edit" size={13} /></button>
             <button className="library-icon-button danger" title="Delete folder" aria-label={`Delete ${node.name}`}
@@ -71,9 +72,7 @@ export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUp
           </span>
         )}
       </div>
-      {addingTo === node.id && <div style={{ paddingLeft: 22 + depth * 14 }}>
-        <NewFolder onAdd={name => { updateTree(addFolder(tree, node.id, name)); setAddingTo(null); }} />
-      </div>}
+
       {isOpen && node.children.map(child => child.kind === "folder" ? renderFolder(child, depth + 1) : renderFile(child.documentId, child.name, child.path, depth + 1))}
     </div>;
   };

@@ -6,7 +6,7 @@ import { folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
 import { PayPanel } from "./components/PayPanel";
 import { usePayments } from "./payments/usePayments";
-import { formatBytes } from "./Dialogs";
+import { formatBytes, Modal } from "./Dialogs";
 import { useOutsideClose } from "./useOutsideClose";
 import { updateSummary } from "./updates";
 import {
@@ -350,7 +350,7 @@ function CourseCard({
             const file = recent.find(item => item.id === document.id);
             if (file) onOpenRecent(file);
             else onOpenCourseDocument(document);
-          }} onRemoveDocument={onRemoveDocument} onUpdate={onUpdateCourse} />
+          }} onRemoveDocument={onRemoveDocument} onUpdate={onUpdateCourse} onAddFiles={() => inputRef.current?.click()} />
           {(course.links ?? []).length > 0 && (
             <div className="library-document-list library-link-list">
               {(course.links ?? []).map(link => (
@@ -412,12 +412,14 @@ export function Welcome({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [courseName, setCourseName] = useState("");
   const [creating, setCreating] = useState(false);
+  const newCourseFileRef = useRef<HTMLInputElement>(null);
+  const pendingCourseId = useRef<string | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [error, setError] = useState("");
   const [recentError, setRecentError] = useState("");
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [welcomeView, setWelcomeView] = useState<"dashboard" | "pay">("dashboard");
+  const [welcomeView, setWelcomeView] = useState<"dashboard" | "courses" | "pay">("dashboard");
   const payments = usePayments();
   const [trialReminderClosed, setTrialReminderClosed] = useState(false);
 
@@ -509,15 +511,40 @@ export function Welcome({
     await persistCourses(current => current.map(course => course.id === courseId ? update(course) : course));
   };
 
-  const createCourse = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const name = courseName.trim();
-    if (!name) return;
+  const createCourse = async (name: string) => {
+    const clean = name.trim();
+    if (!clean) return null;
     const id = crypto.randomUUID();
-    if (!await persistCourses(current => [...current, { id, name, documents: [], links: [] }])) return;
+    if (!await persistCourses(current => [...current, { id, name: clean, documents: [], links: [] }])) return null;
     setExpanded(id);
     setCourseName("");
     setCreating(false);
+    return id;
+  };
+
+  const createCourseWithFiles = async () => {
+    const id = await createCourse(courseName);
+    if (!id) return;
+    pendingCourseId.current = id;
+    newCourseFileRef.current?.click();
+  };
+
+  const createCourseWithFolder = async () => {
+    const id = await createCourse(courseName);
+    if (!id) return;
+    try {
+      const selection = await onPickFolder();
+      if (!selection) return;
+      const selected = new Set(folderFiles(selection.tree).map(file => `file:${file.path}`));
+      await onImportFolder(id, selection, selected);
+    } catch {
+      setError("Couldn't read that folder. Check access and try again.");
+    }
+  };
+
+  const createCourseWithUrl = async () => {
+    const id = await createCourse(courseName);
+    if (id) onImportUrlToCourse(id);
   };
 
   const addLink = (courseId: string, name: string, url: string) => {
@@ -581,9 +608,72 @@ export function Welcome({
       card.dueAt <= Date.now() && recentById.has(document.id));
   });
 
+  const renderCourses = () => loadingLibrary ? (
+    <p className="library-loading" role="status">Loading your courses…</p>
+  ) : courses.length ? (
+    <section className="library-course-grid" aria-label="Your courses">
+      {courses.map(course => (
+        <CourseCard key={course.id} course={course} recent={recent}
+          progress={progressByCourse.get(course.id)!}
+          expanded={expanded === course.id} loading={loading}
+          onToggle={() => setExpanded(current => current === course.id ? null : course.id)}
+          onImport={files => onImportToCourse(course.id, files)}
+          onImportUrl={() => onImportUrlToCourse(course.id)}
+          onOpenRecent={onOpenRecent}
+          onOpenCourseDocument={onOpenCourseDocument}
+          onPickFolder={onPickFolder}
+          onImportFolder={(selection, selected) => onImportFolder(course.id, selection, selected)}
+          onUpdateCourse={update => void updateCourse(course.id, update)}
+          onAddLink={(name, url) => addLink(course.id, name, url)}
+          onOpenLink={url => onOpenCourseLink(url, course.id)}
+          onRemoveLink={linkId => removeLink(course.id, linkId)}
+          onRemoveDocument={documentId => removeDocument(course.id, documentId)}
+          onRename={name => renameCourse(course.id, name)}
+          onDelete={() => deleteCourse(course)}
+        />
+      ))}
+    </section>
+  ) : (
+    <section className="library-empty">
+      <span className="library-empty-icon"><Icon name="book" size={23} /></span>
+      <h3>Start with a course</h3>
+      <p>Create a course, then add its readings. studyGuide will keep quizzes, flashcards, and your reading progress together.</p>
+      <button className="library-create-button" onClick={() => setCreating(true)}>
+        <Icon name="plus" size={16} /> Create your first course
+      </button>
+    </section>
+  );
+
   return (
     <div className="welcome library-welcome" data-platform={window.studyGuideDesktop?.platform}>
       <div className="welcome-inner library-inner">
+        {creating && (
+          <Modal title="Create course" onClose={() => { setCreating(false); setCourseName(""); }}>
+            <form className="create-course-form" onSubmit={event => { event.preventDefault(); void createCourse(courseName); }}>
+              <label htmlFor="new-course-name">Course name</label>
+              <input id="new-course-name" autoFocus maxLength={80} placeholder="e.g. Human biology"
+                value={courseName} onChange={event => setCourseName(event.target.value)} />
+              <input ref={newCourseFileRef} type="file" multiple hidden accept={window.studyGuideDesktop
+                ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
+                onChange={event => {
+                  const id = pendingCourseId.current;
+                  if (id && event.currentTarget.files) onImportToCourse(id, event.currentTarget.files);
+                  pendingCourseId.current = null;
+                  event.currentTarget.value = "";
+                }} />
+              <div className="create-course-imports">
+                <button type="button" onClick={() => void createCourseWithFiles()}><Icon name="file" size={16} /> Files</button>
+                <button type="button" onClick={() => void createCourseWithFolder()}><Icon name="folder" size={16} /> Folder</button>
+                <button type="button" onClick={() => void createCourseWithUrl()}><Icon name="link" size={16} /> From URL</button>
+              </div>
+              <div className="create-course-actions">
+                <button className="library-create-button" type="submit" disabled={!courseName.trim()}>Create course</button>
+                <button className="link" type="button" onClick={() => { setCreating(false); setCourseName(""); }}>Cancel</button>
+              </div>
+            </form>
+          </Modal>
+        )}
+
         {welcomeView === "dashboard" ? (
         <>
         {payments.enabled && payments.status === "Trialing" && payments.trialDaysLeft <= 3 && !trialReminderClosed && (
@@ -607,22 +697,17 @@ export function Welcome({
         <section className="library-hero">
           <div>
             <span className="library-eyebrow">YOUR STUDY DESK</span>
-            <h1>Your course library</h1>
+            <h1>Your study overview</h1>
           </div>
-          <button className="library-create-button" onClick={() => setCreating(value => !value)}>
-            <Icon name="plus" size={16} /> Create course
-          </button>
+          <div className="library-hero-actions">
+            <button className="library-create-button" onClick={() => setCreating(true)}>
+              <Icon name="plus" size={16} /> Create course
+            </button>
+            <button className="library-secondary-button" onClick={() => setWelcomeView("courses")}>
+              <Icon name="book" size={16} /> My Course
+            </button>
+          </div>
         </section>
-
-        {creating && (
-          <form className="library-create-form" onSubmit={event => void createCourse(event)}>
-            <label htmlFor="library-course-name">Course name</label>
-            <input id="library-course-name" autoFocus maxLength={80} placeholder="e.g. Human biology"
-              value={courseName} onChange={event => setCourseName(event.target.value)} />
-            <button className="library-create-button" type="submit" disabled={!courseName.trim()}>Create course</button>
-            <button className="link" type="button" onClick={() => { setCreating(false); setCourseName(""); }}>Cancel</button>
-          </form>
-        )}
 
         {error && <p className="library-error" role="alert">{error}</p>}
         {recentError && <p className="library-error" role="alert">{recentError}</p>}
@@ -724,44 +809,6 @@ export function Welcome({
           </div>
         </section>
 
-        <div className="library-section-heading">
-          <div><h2>Courses</h2><span>{courses.length} {courses.length === 1 ? "course" : "courses"}</span></div>
-        </div>
-
-        {loadingLibrary ? <p className="library-loading" role="status">Loading your library…</p> : courses.length ? (
-          <section className="library-course-grid" aria-label="Your courses">
-            {courses.map(course => (
-              <CourseCard key={course.id} course={course} recent={recent}
-                progress={progressByCourse.get(course.id)!}
-                expanded={expanded === course.id} loading={loading}
-                onToggle={() => setExpanded(current => current === course.id ? null : course.id)}
-                onImport={files => onImportToCourse(course.id, files)}
-                onImportUrl={() => onImportUrlToCourse(course.id)}
-
-  onOpenRecent={onOpenRecent}
-  onOpenCourseDocument={onOpenCourseDocument}
-  onPickFolder={onPickFolder}
-  onImportFolder={(selection, selected) => onImportFolder(course.id, selection, selected)}
-  onUpdateCourse={update => void updateCourse(course.id, update)}
-  onAddLink={(name, url) => addLink(course.id, name, url)}
-  onOpenLink={url => onOpenCourseLink(url, course.id)}
-                onRemoveLink={linkId => removeLink(course.id, linkId)}
-                onRemoveDocument={documentId => removeDocument(course.id, documentId)}
-                onRename={name => renameCourse(course.id, name)}
-                onDelete={() => deleteCourse(course)}
-              />
-            ))}
-          </section>
-        ) : (
-          <section className="library-empty">
-            <span className="library-empty-icon"><Icon name="book" size={23} /></span>
-            <h3>Start with a course</h3>
-            <p>Create a course, then add its readings. studyGuide will keep quizzes, flashcards, and your reading progress together.</p>
-            <button className="library-create-button" onClick={() => setCreating(true)}>
-              <Icon name="plus" size={16} /> Create your first course
-            </button>
-          </section>
-        )}
 
         <section className="library-activity">
           <div className="library-section-heading">
@@ -806,6 +853,22 @@ export function Welcome({
           {version && <span>studyGuide {version}{update && <UpdateLine status={update} />}</span>}
         </footer>
         </>
+        ) : welcomeView === "courses" ? (
+          <section className="library-courses-page" aria-labelledby="my-courses-title">
+            <div className="library-courses-head">
+              <button className="link" onClick={() => setWelcomeView("dashboard")}>← Study desk</button>
+              <div>
+                <span className="library-eyebrow">YOUR LIBRARY</span>
+                <h1 id="my-courses-title">Your course library</h1>
+                <span>{courses.length} {courses.length === 1 ? "course" : "courses"}</span>
+              </div>
+              <button className="library-create-button" onClick={() => setCreating(true)}>
+                <Icon name="plus" size={16} /> Create course
+              </button>
+            </div>
+            {error && <p className="library-error" role="alert">{error}</p>}
+            {renderCourses()}
+          </section>
         ) : (
           <PayPanel status={payments.status} detail={payments.detail} email={payments.email} reference={payments.reference}
             message={payments.message} busy={payments.busy}

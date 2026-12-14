@@ -115,7 +115,7 @@ describe("library home page", () => {
     const back = [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Back to library"));
     expect(back).toBeTruthy();
     await act(async () => { (back as HTMLButtonElement).click(); });
-    expect(container.textContent).toContain("Your course library");
+    expect(container.textContent).toContain("Your study overview");
   });
 
   it("warns when offline and disables checkout", async () => {
@@ -214,5 +214,26 @@ describe("library home page", () => {
     expect(container.textContent).toContain("Across 6 completed quizzes");
     expect(container.textContent).toContain("9-day current streak");
     expect(container.querySelectorAll(".library-kpi-empty")).toHaveLength(0);
+  });
+
+  it("opens a create course popup with import actions", async () => {
+    await mount();
+    const button = [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === "Create course");
+    await act(async () => { (button as HTMLButtonElement).click(); });
+    const dialog = container.querySelector('[role="dialog"][aria-label="Create course"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog?.textContent).toContain("Course name");
+    expect(dialog?.textContent).toContain("Files");
+    expect(dialog?.textContent).toContain("Folder");
+    expect(dialog?.textContent).toContain("From URL");
+  });
+
+  it("opens the My Course page with the course grid", async () => {
+    await mount();
+    const button = [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === "My Course");
+    expect(button).toBeTruthy();
+    await act(async () => { (button as HTMLButtonElement).click(); });
+    expect(container.textContent).toContain("Your course library");
+    expect(container.querySelector(".library-empty")).toBeTruthy();
   });
 });

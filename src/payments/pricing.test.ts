@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { extendExpiry, monthsToPricePesewas, planPricePesewas, trialDay, validityRange } from "./pricing";
 
 describe("Paystack pricing", () => {
-  it("prices the silver six-month card at GH30", () => {
+  it("prices the silver six-month card at ₵30", () => {
     expect(monthsToPricePesewas(6)).toBe(3000);
     expect(planPricePesewas("six-months")).toBe(3000);
   });
 
-  it("prices the gold one-year card at GH50", () => {
+  it("prices the gold one-year card at ₵50", () => {
     expect(planPricePesewas("annual")).toBe(5000);
     expect(monthsToPricePesewas(12)).toBe(5000);
   });

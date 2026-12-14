@@ -8,6 +8,7 @@ import { loadState, saveCredentials, type AccessStatusResult, type EntitlementSt
 import { verifyLicense } from "./license";
 import { createSharedPaymentsApi } from "./sharedApi";
 import { deviceSeat } from "./device";
+import { recordPurchase } from "./history";
 import type { PlanSelection } from "./types";
 
 const browserStore: EntitlementStorage = {
@@ -34,13 +35,14 @@ function statusText(access: AccessStatusResult | null, enabled: boolean): string
 function statusDetail(access: AccessStatusResult | null): string {
   if (!access) return "Check back when payments are available.";
   if (access.status === "active") {
-    return `Plan active until ${new Date(access.expiresAt).toISOString().slice(0, 10)}.`;
+    const left = Math.max(0, Math.ceil((access.expiresAt - Date.now()) / 86_400_000));
+    return `Your subscription expires in ${days(left)}.`;
   }
   if (access.status === "trial") {
-    return `Your trial ends after ${days(access.trialDaysLeft)}.`;
+    return `Your trial ends in ${days(access.trialDaysLeft)}.`;
   }
-  if (access.locked) return "Subscription expired. Pay to restore access.";
-  return `Subscription expired. Renew within ${days(access.graceDaysLeft)} to keep access.`;
+  if (access.locked) return "Your subscription expired. Pay to restore access.";
+  return `Your subscription expired. Renew within ${days(access.graceDaysLeft)}.`;
 }
 
 export function usePayments() {
@@ -69,6 +71,7 @@ export function usePayments() {
         if (!key) return null;
         return openCheckout(key, email, intent);
       },
+      onPurchase: recordPurchase,
     });
   }, [api, config]);
 

@@ -88,8 +88,8 @@ describe("library home page", () => {
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.querySelector(".pay-card-option.silver")).toBeTruthy();
     expect(container.querySelector(".pay-card-option.gold")).toBeTruthy();
-    expect(container.textContent).toContain("GH30");
-    expect(container.textContent).toContain("GH50");
+    expect(container.textContent).toContain("₵30");
+    expect(container.textContent).toContain("₵50");
     expect(container.querySelectorAll(".pay-now")).toHaveLength(2);
     expect(container.querySelectorAll(".pay-card-waves svg")).toHaveLength(2);
     expect(container.textContent).not.toMatch(/\d{2} · \d{2}/);

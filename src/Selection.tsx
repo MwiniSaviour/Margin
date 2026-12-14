@@ -92,15 +92,27 @@ export function useTextSelection(container: HTMLElement | null, enabled: boolean
 }
 
 /** Places a floating card above (or, near the top edge, below) a selection, kept inside the stage. */
-function place(info: { x: number; top: number; bottom: number }, width: number, height: number, stageWidth: number) {
-  const left = Math.min(Math.max(8, info.x - width / 2), Math.max(8, stageWidth - width - 8));
-  const top = info.top - height - 10 >= 8 ? info.top - height - 10 : info.bottom + 10;
+function place(info: { x: number; left?: number; right?: number; top: number; bottom: number }, width: number, height: number, stageWidth: number, stageHeight = 0) {
+  const limitBottom = Math.max(8, stageHeight - height - 8);
+  const clamp = (value: number) => Math.min(Math.max(8, value), Math.max(8, stageWidth - width - 8));
+  const right = info.right ?? info.x;
+  const leftEdge = info.left ?? info.x;
+  const besideRight = right + 10 + width <= stageWidth - 8;
+  const besideLeft = leftEdge - 10 - width >= 8;
+  const left = clamp(besideRight ? right + 10 : besideLeft ? leftEdge - 10 - width : info.x - width / 2);
+  const vertical = (info.top + info.bottom) / 2 - height / 2;
+  const above = info.top - height - 10;
+  const below = info.bottom + 10;
+  const top = (besideRight || besideLeft) && vertical >= 8 && vertical <= limitBottom
+    ? vertical
+    : above >= 8 ? above : Math.min(below, limitBottom);
   return { left, top };
 }
 
 interface PopoverProps {
   info: SelectionInfo;
   stageWidth: number;
+  stageHeight?: number;
   colors: { name: string; hex: string }[];
   current: string;
   /** Highlights the selection in a color, with the note typed so far (may be empty). */
@@ -113,16 +125,23 @@ interface PopoverProps {
 }
 
 /** Shown as soon as text is selected: one-click colors, plus a note field that's ready to type in. */
-export function SelectionPopover({ info, stageWidth, colors, current, onHighlight, onAsk, onQuickDiscuss, onPin, onDismiss }: PopoverProps) {
+export function SelectionPopover({ info, stageWidth, stageHeight = 0, colors, current, onHighlight, onAsk, onQuickDiscuss, onPin, onDismiss }: PopoverProps) {
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
   const [note, setNote] = useState("");
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = noteRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [note]);
   const width = Math.min(30 * colors.length + 290, Math.max(220, stageWidth - 16));
   return (
     <div
       className="selection-popover"
       role="dialog"
       aria-label="Selected text"
-      style={place(info, width, stageWidth <= 480 ? 96 : POPOVER_H, stageWidth)}
+      style={place(info, width, stageWidth <= 480 ? 96 : POPOVER_H, stageWidth, stageHeight)}
       // Keep the text selection alive while clicking buttons (but let the note field take focus).
       onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
     >
@@ -157,15 +176,17 @@ export function SelectionPopover({ info, stageWidth, colors, current, onHighligh
           <Icon name={copy === "done" ? "check" : copy === "failed" ? "close" : "copy"} size={15} />
         </button>
       </div>
-      <input
+      <textarea
+        ref={noteRef}
         className="pop-note"
+        rows={1}
         value={note}
         placeholder="Add a note… (Enter to highlight)"
         aria-label="Note for this highlight"
         onFocus={onPin}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") { e.preventDefault(); onHighlight(current, note.trim()); }
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onHighlight(current, note.trim()); }
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onDismiss(); }
         }}
       />
@@ -176,6 +197,7 @@ export function SelectionPopover({ info, stageWidth, colors, current, onHighligh
 interface HighlightMenuProps {
   rect: { left: number; top: number; right: number; bottom: number };
   stageWidth: number;
+  stageHeight?: number;
   colors: { name: string; hex: string }[];
   current: string;
   hasNote: boolean;
@@ -187,11 +209,11 @@ interface HighlightMenuProps {
 }
 
 /** Shown when clicking an existing highlight. */
-export function HighlightMenu({ rect, stageWidth, colors, current, hasNote, onRecolor, onNote, onAsk, onQuickDiscuss, onRemove }: HighlightMenuProps) {
+export function HighlightMenu({ rect, stageWidth, stageHeight = 0, colors, current, hasNote, onRecolor, onNote, onAsk, onQuickDiscuss, onRemove }: HighlightMenuProps) {
   const width = 30 * colors.length + 380;
-  const anchor = { x: (rect.left + rect.right) / 2, top: rect.top, bottom: rect.bottom };
+  const anchor = { x: (rect.left + rect.right) / 2, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
   return (
-    <div className="selection-popover" role="toolbar" aria-label="Highlight" style={place(anchor, width, 44, stageWidth)}>
+    <div className="selection-popover" role="toolbar" aria-label="Highlight" style={place(anchor, width, 44, stageWidth, stageHeight)}>
       <div className="pop-row">
         {colors.map((c) => (
           <button
@@ -204,17 +226,17 @@ export function HighlightMenu({ rect, stageWidth, colors, current, hasNote, onRe
           />
         ))}
         <span className="divider" />
-        <button className="pop-btn" onClick={onNote} title={hasNote ? "Edit note" : "Add a note"}>
-          <Icon name="note" size={15} /> {hasNote ? "Edit note" : "Note"}
+        <button className="pop-btn" onClick={onNote} title={hasNote ? "Edit note" : "Add a note"} aria-label={hasNote ? "Edit note" : "Add a note"}>
+          <Icon name="note" size={15} /> <span className="pop-label">{hasNote ? "Edit note" : "Note"}</span>
         </button>
-        <button className="pop-btn" onClick={onAsk} title="Ask AI about this highlight">
-          <Icon name="sparkle" size={15} /> Ask AI
+        <button className="pop-btn" onClick={onAsk} title="Ask AI about this highlight" aria-label="Ask AI about this highlight">
+          <Icon name="sparkle" size={15} /> <span className="pop-label">Ask AI</span>
         </button>
-        <button className="pop-btn" onClick={onQuickDiscuss} title="Discuss this highlight here">
-          <Icon name="note" size={15} /> Discuss
+        <button className="pop-btn" onClick={onQuickDiscuss} title="Discuss this highlight here" aria-label="Discuss this highlight">
+          <Icon name="note" size={15} /> <span className="pop-label">Discuss</span>
         </button>
-        <button className="pop-btn danger" onClick={onRemove} title="Remove highlight (Delete)">
-          <Icon name="trash" size={15} /> Remove
+        <button className="pop-btn danger" onClick={onRemove} title="Remove highlight (Delete)" aria-label="Remove highlight">
+          <Icon name="trash" size={15} /> <span className="pop-label">Remove</span>
         </button>
       </div>
     </div>
@@ -224,6 +246,7 @@ export function HighlightMenu({ rect, stageWidth, colors, current, hasNote, onRe
 interface NoteBoxProps {
   anchor: { x: number; top: number; bottom: number };
   stageWidth: number;
+  stageHeight?: number;
   quote: string;
   initial: string;
   images: string[] | undefined;
@@ -233,7 +256,7 @@ interface NoteBoxProps {
 }
 
 /** A small floating box for writing the note attached to a highlight. */
-export function NoteBox({ anchor, stageWidth, quote, initial, images, onSave, onImages, onClose }: NoteBoxProps) {
+export function NoteBox({ anchor, stageWidth, stageHeight = 0, quote, initial, images, onSave, onImages, onClose }: NoteBoxProps) {
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -253,7 +276,7 @@ export function NoteBox({ anchor, stageWidth, quote, initial, images, onSave, on
     onClose();
   };
   return (
-    <div className="note-box" role="dialog" aria-label="Note" style={place(anchor, 320, 170, stageWidth)}>
+    <div className="note-box" role="dialog" aria-label="Note" style={place(anchor, 320, 170, stageWidth, stageHeight)}>
       {quote && <blockquote>{quote.length > 140 ? quote.slice(0, 140) + "…" : quote}</blockquote>}
       <textarea
         ref={ref}

@@ -2583,6 +2583,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               key={`${selection.page}:${selection.top}:${selection.text.slice(0, 40)}`}
               info={selection}
               stageWidth={stageWidth}
+              stageHeight={stageHeight}
               colors={HIGHLIGHTS}
               current={highlightColor}
               onHighlight={(hex, note) => void quickHighlight(hex, note)}
@@ -2613,6 +2614,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             <HighlightMenu
               rect={highlightMenu.rect}
               stageWidth={stageWidth}
+              stageHeight={stageHeight}
               colors={HIGHLIGHTS}
               current={menuMark.color}
               hasNote={!!menuMark.note}
@@ -2637,6 +2639,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               key={noteBox.markId}
               anchor={noteBox.anchor}
               stageWidth={stageWidth}
+              stageHeight={stageHeight}
               quote={noteBox.quote}
               initial={noteBox.initial}
               images={markup.noteImages?.[noteBox.markId]}

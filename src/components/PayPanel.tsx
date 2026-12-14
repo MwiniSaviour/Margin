@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { planPricePesewas, validityRange } from "../payments/pricing";
+import { listPurchases } from "../payments/history";
 import type { PlanSelection } from "../payments/types";
+import { Icon } from "../icons";
 
 function ContactlessIcon() {
   return (
@@ -38,6 +40,7 @@ export function PayPanel({
   const [email, setEmail] = useState(savedEmail);
   const [reference, setReference] = useState(savedReference);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -73,7 +76,27 @@ export function PayPanel({
 
   return (
     <section className="pay-panel" aria-label="Subscription">
-      <button className="pay-breadcrumb" onClick={onBack}>← Back to library</button>
+      <div className="pay-topbar">
+        <button className="pay-breadcrumb" onClick={onBack}>← Back to library</button>
+        <button className="pay-history-btn" aria-label="Purchase history" title="Purchase history"
+          onClick={() => setHistoryOpen(value => !value)}><Icon name="history" size={16} /></button>
+      </div>
+      {historyOpen && (
+        <section className="pay-history" aria-label="Purchase history">
+          <h2>Purchase history</h2>
+          {listPurchases().length ? (
+            <ul>
+              {listPurchases().map(item => (
+                <li key={item.reference}>
+                  <strong>{item.reference}</strong>
+                  <span>{item.kind === "restore" ? "Restored" : item.amountPesewas == null ? "Payment" : `₵${(item.amountPesewas / 100).toFixed(2)}`}</span>
+                  <small>{new Date(item.at).toLocaleDateString()}{item.months ? ` · ${item.months} months` : ""}</small>
+                </li>
+              ))}
+            </ul>
+          ) : <p>No purchases saved on this device yet.</p>}
+        </section>
+      )}
       {!online && <p className="pay-offline" role="status">You're offline. Connect to pay or restore.</p>}
       <div className="pay-panel-head">
         <span className="library-eyebrow">SUBSCRIPTION STATUS</span>
@@ -96,7 +119,7 @@ export function PayPanel({
                   <span className="pay-card-number">{validityRange(6)}</span>
                 </span>
                 <span className="pay-card-foot">
-                  <span>6 MONTHS · GH30</span>
+                  <span>6 months for ₵30</span>
                   <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("six-months", 6)}>Pay Now</button>
                 </span>
                 <span className="pay-card-globe" aria-hidden="true" />
@@ -110,7 +133,7 @@ export function PayPanel({
                   <span className="pay-card-number">{validityRange(12)}</span>
                 </span>
                 <span className="pay-card-foot">
-                  <span>1 YEAR · GH50</span>
+                  <span>1 year for ₵50</span>
                   <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("annual", 12)}>Pay Now</button>
                 </span>
                 <span className="pay-card-globe" aria-hidden="true" />
@@ -133,18 +156,17 @@ export function PayPanel({
         <aside className="pay-brief" aria-label="Subscription guide">
           <div className="pay-brief-head">
             <h2>Choose your access</h2>
-            <p>A prepaid subscription with no automatic charge. Use it on 1 phone + 1 PC.</p>
           </div>
           <div className="pay-brief-plans">
             <div className="pay-brief-plan">
               <span className="pay-brief-tier">Silver</span>
-              <span className="pay-brief-price">GH30</span>
-              <span className="pay-brief-detail">6 months · GH5 per month</span>
+              <span className="pay-brief-price">₵30</span>
+              <span className="pay-brief-detail">6 months · ₵5 / month</span>
             </div>
             <div className="pay-brief-plan">
               <span className="pay-brief-tier">Gold</span>
-              <span className="pay-brief-price">GH50</span>
-              <span className="pay-brief-detail">12 months · GH4.17 per month · saves GH10</span>
+              <span className="pay-brief-price">₵50</span>
+              <span className="pay-brief-detail">12 months · ₵4.17 / month · saves ₵10</span>
             </div>
           </div>
           <div className="pay-brief-steps">
@@ -156,7 +178,7 @@ export function PayPanel({
               <li><span>Use on phone and PC</span><small>Enter the same email and reference on each device to download your license.</small></li>
             </ol>
           </div>
-          <p className="pay-brief-foot">No automatic charge. Renew when your plan ends; a 7-day grace window follows.</p>
+          <p className="pay-brief-foot">{detail || "Check back when payments are available."}</p>
         </aside>
       </div>
     </section>

@@ -1669,6 +1669,25 @@ kbd {
   letter-spacing: 0.02em;
 }
 .pay-breadcrumb:hover { color: var(--accent-text); }
+.pay-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pay-history-btn {
+  display: grid; place-items: center; width: 32px; height: 32px; flex: none;
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  color: var(--text-2); background: var(--surface);
+}
+.pay-history-btn:hover { color: var(--accent-text); background: var(--hover); }
+.pay-history {
+  margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--line-strong);
+  border-radius: 10px; background: var(--surface-2);
+}
+.pay-history h2 { margin: 0 0 8px; font-size: 12px; color: var(--text-2); }
+.pay-history ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.pay-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 12px; }
+.pay-history li strong { color: var(--text); }
+.pay-history li span { color: var(--accent-text); font-weight: 620; }
+.pay-history li small { color: var(--text-3); }
+.pay-history p { margin: 0; font-size: 12px; color: var(--text-2); }
+html.phone .pay-history-btn { min-width: 36px; min-height: 36px; }
 .pay-offline { border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text-2); border-radius: 8px; padding: 8px 10px; margin: 0; font-size: 11px; }
 .pay-panel-head h1 { margin: 6px 0 0; font-size: clamp(28px, 4vw, 44px); }
 .pay-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 18px; display: grid; gap: 16px; }
@@ -4187,6 +4206,7 @@ html.phone.platform-android .color-pill {
 html.phone .selection-popover {
   width: 228px;
   max-width: calc(100vw - 16px);
+  max-height: 228px;
   gap: 5px;
   padding: 5px 6px;
   border-radius: 10px;
@@ -4237,6 +4257,11 @@ html.phone .selection-popover .pop-label {
 html.phone .selection-popover .pop-note {
   height: 34px;
   min-height: 34px;
+  max-height: 160px;
+  padding: 6px 8px;
+  resize: none;
+  overflow-y: auto;
+  line-height: 1.35;
   font-size: 16px;
 }
 html.phone .library-hero-actions {

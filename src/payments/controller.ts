@@ -1,6 +1,7 @@
 import { applyLicense, entitlementStatus, loadState, saveState, type EntitlementStorage } from "./entitlement";
 import type { LicenseVerifier } from "./entitlement";
 import type { CheckoutIntent, PlanSelection, VerifyResult } from "./types";
+import type { PurchaseRecord } from "./history";
 import { deviceSeat } from "./device";
 import type { createSharedPaymentsApi } from "./sharedApi";
 
@@ -11,6 +12,7 @@ export interface PaymentControllerOptions {
   store: EntitlementStorage;
   verify: LicenseVerifier;
   openCheckout: (intent: CheckoutIntent, email: string) => Promise<VerifyResult | null>;
+  onPurchase?: (record: PurchaseRecord) => void;
   now?: () => number;
 }
 
@@ -40,6 +42,7 @@ export function createPaymentController(options: PaymentControllerOptions) {
       if (!result.license) return "Payment not verified";
       const next = await applyLicense(options.store, result.license, email, now(), options.verify);
       saveState(options.store, { ...next, email });
+      options.onPurchase?.({ reference, email, kind: "subscription", months: plan.months, amountPesewas: intent.amountPesewas, at: now() });
       return "Payment verified";
     },
     async restore(email: string, reference: string): Promise<string> {
@@ -47,6 +50,7 @@ export function createPaymentController(options: PaymentControllerOptions) {
       if (!license) return "Restore failed";
       const next = await applyLicense(options.store, license, email, now(), options.verify);
       saveState(options.store, { ...next, email });
+      options.onPurchase?.({ reference, email, kind: "restore", at: now() });
       return "License restored";
     },
   };

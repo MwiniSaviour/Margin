@@ -37,12 +37,10 @@ describe("payment screen", () => {
     const brief = container.querySelector(".pay-brief")?.textContent ?? "";
     expect(brief).toContain("Silver");
     expect(brief).toContain("Gold");
-    expect(brief).toContain("GH30");
-    expect(brief).toContain("GH50");
+    expect(brief).toContain("₵30");
+    expect(brief).toContain("₵50");
     expect(brief).toContain("Enter your email");
     expect(brief).toContain("Keep your reference");
-    expect(brief).toContain("no automatic charge");
-    expect(brief).toContain("1 phone + 1 PC");
     expect(container.querySelector(".pay-panel-head")?.textContent).toContain("SUBSCRIPTION STATUS");
     expect(container.querySelector(".pay-reference-entry")?.textContent).toContain("Already have a subscription?");
     expect(container.querySelector(".pay-reference-entry button")?.textContent).toContain("Continue with reference");

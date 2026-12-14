@@ -33,3 +33,19 @@ export function installMobileDesktop(): boolean {
   document.documentElement.classList.add("phone", `platform-${Capacitor.getPlatform()}`);
   return true;
 }
+
+export async function takeIncomingMobileFile(): Promise<{ name: string; file: File } | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const plugin = registerPlugin<MobilePlugin>("StudyGuideAi");
+    const result = await plugin.takeIncomingFile?.();
+    if (!result?.data) return null;
+    const binary = atob(result.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    const name = result.name || "document";
+    return { name, file: new File([bytes], name, { type: result.mime || "application/octet-stream" }) };
+  } catch {
+    return null;
+  }
+}

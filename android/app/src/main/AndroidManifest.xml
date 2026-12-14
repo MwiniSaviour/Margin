@@ -23,6 +23,34 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.pdf" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.PDF" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.docx" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.DOCX" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.doc" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.DOC" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.pptx" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.PPTX" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.ppt" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.PPT" />
+            </intent-filter>
+
         </activity>
 
         <provider

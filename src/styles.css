@@ -3041,7 +3041,7 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
 @media (max-width: 480px) {
   .library-inner { padding: 14px 14px 30px; }
   .library-topline { align-items: flex-start; gap: 10px; }
-  .library-quick-links { gap: 0; }
+  .library-quick-links { flex-wrap: nowrap; gap: 2px; }
   .library-quick-links .link { padding: 6px; font-size: 0; }
   .library-quick-links .link svg { width: 17px; height: 17px; }
   .library-hero { flex-direction: column; gap: 18px; padding: 34px 0 27px; }

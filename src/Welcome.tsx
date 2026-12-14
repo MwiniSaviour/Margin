@@ -111,6 +111,7 @@ interface Props {
   onImportFolder: (courseId: string, selection: FolderSelection, selected: Set<string>) => Promise<{ imported: number; skipped: number }>;
   onUpdateCourse: (courseId: string, update: (course: StudyCourse) => StudyCourse) => void;
   onOpenSettings: () => void;
+  onQuickAdd: () => void;
   onSample: () => void;
   loading: boolean;
 }
@@ -299,7 +300,7 @@ function CourseCard({
         }}
       >
         <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
-          ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
+          ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx"}
           onChange={event => importFiles(event.currentTarget.files)} />
         <div className="library-import-menu" ref={importMenu}>
           <button className="library-import-button" disabled={loading || importing} onClick={() => setImportOpen(value => !value)}>
@@ -406,6 +407,7 @@ export function Welcome({
   onUpdateCourse,
   onOpenCourseLink,
   onOpenSettings,
+  onQuickAdd,
   onSample,
   loading,
 }: Props) {
@@ -689,11 +691,12 @@ export function Welcome({
         <header className="library-topline">
           <div className="library-brand"><img className="library-brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />studyGuide / Library</div>
           <nav className="library-quick-links" aria-label="Library actions">
-            <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
-            <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>
-            <button className="link" onClick={onOpenSettings} aria-label="Settings"><Icon name="settings" size={14} /> Settings</button>
+            <button className="link" onClick={onQuickAdd} disabled={loading}
+              aria-label="Add document" title="Add document"><Icon name="plus" size={16} /></button>
+            <button className="link" onClick={onOpenUrl} disabled={loading} aria-label="Open from URL" title="Open from URL"><Icon name="link" size={14} /></button>
+            <button className="link" onClick={onOpenSettings} aria-label="Settings" title="Settings"><Icon name="settings" size={14} /></button>
             <button className="link" aria-label="Subscription" title="Subscription" onClick={() => setWelcomeView("pay")}>
-              <Icon name="subscription" size={14} /> Subscription
+              <Icon name="subscription" size={14} />
             </button>
           </nav>
         </header>

@@ -161,7 +161,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   return (
     <div className="study-library">
       <input ref={fileInput} hidden type="file" multiple
-        accept={window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
+        accept={window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx"}
         onChange={event => {
           const files = event.currentTarget.files;
           if (files?.length && addTarget) onImportFiles(files, addTarget);

@@ -16,6 +16,8 @@ import { readPdfBlob, readPdfResponse } from "./pdfInput";
 import { getCourseDocument, saveCourseDocument, saveCourseFile } from "./courseFiles";
 import { loadNotes, rememberNotes, saveNotes } from "./presentationNotes";
 import { convertPptx } from "./pptx";
+import { convertDocx } from "./docx";
+import { takeIncomingMobileFile } from "./mobile";
 import { filesIn, pickCourseFolder, type FolderNode, type FolderSelection } from "./folderImport";
 import { draftChanged, type DraftPage, type PageDraft } from "./organize";
 import { FIT_SCALES, readView, writeView, type ReadingView } from "./session";
@@ -1035,18 +1037,29 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     }
   }, [beginOpen, openBytes, tabs, tabKey]);
 
-  const openFiles = useCallback((files: FileList, courseId?: string) => {
+  const openFiles = useCallback((files: ArrayLike<File>, courseId?: string) => {
     tabs.open(Array.from(files, (file): OpenSource => {
-      if (window.studyGuideDesktop && /\.(docx?|pptx?)$/i.test(file.name))
+      if (/\.docx$/i.test(file.name)) return { kind: "word", name: file.name, file, courseId };
+      if (window.studyGuideDesktop && /\.doc$/i.test(file.name))
         return { kind: "word", name: file.name, file, courseId };
       if (/\.pptx$/i.test(file.name)) return { kind: "presentation", name: file.name, blob: file, courseId };
       if (/\.ppt$/i.test(file.name))
         return { kind: "error", name: file.name, message: "Legacy .ppt needs the desktop app, or save it as .pptx." };
+      if (/\.doc$/i.test(file.name))
+        return { kind: "error", name: file.name, message: "Legacy .doc needs the desktop app, or save it as .docx." };
       if (file.type && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name))
         return { kind: "error", name: file.name, message: `“${file.name}” isn't a PDF or presentation.` };
       return { kind: "blob", name: file.name, blob: file, courseId };
     }));
   }, [tabs]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void takeIncomingMobileFile().then(result => {
+      if (!cancelled && result) openFiles([result.file]);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [openFiles]);
 
   const attachToCourse = useCallback(async (courseId: string, document: StudyDocument) => {
     try {
@@ -1069,7 +1082,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = true;
-    input.accept = window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx";
+    input.accept = window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx";
     input.onchange = () => { if (input.files?.length) openFiles(input.files); };
     input.click();
   }, [openFiles]);
@@ -1780,15 +1793,19 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           const signal = beginOpen();
           setLoading(true); setError(null); setToast(`Converting ${source.name} to PDF…`);
           try {
-            const file = await window.studyGuideDesktop!.openDocument(source.file);
+            const converted = /\.docx$/i.test(source.name)
+              ? await convertDocx(source.file, signal)
+              : await window.studyGuideDesktop!.openDocument(source.file);
             if (signal.aborted) return;
             setToast(null);
-            const opened = await openBytes(file.name, new Uint8Array(file.data), undefined, signal,
-              undefined, undefined, undefined, undefined, [...(file.notes ?? []), ...(source.notes ?? [])]);
+            const name = "name" in converted ? converted.name : source.name.replace(/\.docx$/i, ".pdf");
+            const data = new Uint8Array(converted.data);
+            const notes = [...(converted.notes ?? []), ...(source.notes ?? [])];
+            const opened = await openBytes(name, data, undefined, signal,
+              undefined, undefined, undefined, undefined, notes);
             if (opened && source.courseId && docRef.current) {
               await attachToCourse(source.courseId, { id: docRef.current.id, name: docRef.current.name });
             }
-            if (file.note && docRef.current?.name === file.name) flash(file.note);
           } catch (error) {
             if (signal.aborted) return;
             setToast(null); setLoading(false); tabs.failed(tabKey);
@@ -2663,6 +2680,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   onUpdateCourse={updateCourse}
   onOpenCourseLink={openCourseLink}
   onOpenSettings={() => { setSettingsSection("General"); setDialog("settings"); }}
+        onQuickAdd={pickFile}
         onSample={() => tabs.open([{ kind: "sample", name: "studyGuide sample.pdf" }])} loading={loading} />}
 
       {loading && doc && <div className="loading-bar" />}

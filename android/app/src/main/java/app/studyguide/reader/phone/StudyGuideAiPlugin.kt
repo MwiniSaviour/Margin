@@ -33,8 +33,12 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.LlmCapability
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.ModelInfo
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -198,33 +202,99 @@ class ModelSessionManager(private val context: Context, private val store: Model
         return dir
     }
 
+    private val cpuThreads: Int
+        get() = Runtime.getRuntime().availableProcessors().coerceIn(3, 4)
+
     private fun backend(path: String) = prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
 
-    private fun backendObject(name: String) = if (name == "gpu") Backend.GPU() else Backend.CPU()
+    private fun backendObject(name: String) = when (name) {
+        "gpu" -> Backend.GPU()
+        "npu" -> Backend.NPU()
+        else -> Backend.CPU(cpuThreads, cpuThreads)
+    }
 
     fun prepared(path: String) = prefs.getBoolean("prepared:${key(path)}", false)
 
     fun backendName(path: String) = backend(path)
+
+    private fun bundleHasDrafter(path: String): Boolean = try {
+        val info = ModelInfo.from(path)
+        try { (info as? LlmCapability)?.hasSpeculativeDecodingSupport() == true } finally { info.close() }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun speculativeMode(path: String, backend: String): SpeculativeDecodingMode {
+        if (backend == "cpu") return SpeculativeDecodingMode.OFF
+        if (prefs.getString("speculative:${key(path)}", "auto") == "off") return SpeculativeDecodingMode.OFF
+        return if (bundleHasDrafter(path)) SpeculativeDecodingMode.ADAPTIVE else SpeculativeDecodingMode.OFF
+    }
+
+    private fun buildEngine(path: String, backend: String, vision: Boolean, mode: SpeculativeDecodingMode): Engine {
+        val config = EngineConfig(
+            path,
+            backendObject(backend),
+            if (vision) backendObject(backend) else null,
+            null,
+            MAX_NUM_TOKENS,
+            null,
+            cacheDir(path, backend).absolutePath,
+            null,
+            SpeculativeDecodingConfig(mode),
+        )
+        return Engine(config).also { it.initialize() }
+    }
+
+    private data class EngineHandle(val engine: Engine, val mode: SpeculativeDecodingMode)
+
+    private fun buildWithFallback(path: String, backend: String, vision: Boolean, mode: SpeculativeDecodingMode): EngineHandle {
+        if (mode == SpeculativeDecodingMode.ADAPTIVE) {
+            try {
+                return EngineHandle(buildEngine(path, backend, vision, mode), mode)
+            } catch (_: Exception) {
+                prefs.edit().putString("speculative:${key(path)}", "off").apply()
+            }
+        }
+        return EngineHandle(buildEngine(path, backend, vision, SpeculativeDecodingMode.OFF), SpeculativeDecodingMode.OFF)
+    }
+
+    private data class ProbeResult(val answered: Boolean, val tokensPerSecond: Double)
+
+    private fun probe(current: Engine): ProbeResult = try {
+        val conversation = current.createConversation(ConversationConfig(maxOutputToken = 32))
+        val latch = CountDownLatch(1)
+        val sawText = AtomicBoolean(false)
+        var chunks = 0
+        val start = System.nanoTime()
+        conversation.sendMessageAsync(Message.Companion.user("Reply with OK."), object : MessageCallback {
+            override fun onMessage(message: Message) {
+                if (message.toString().isNotBlank()) { sawText.set(true); chunks++ }
+            }
+            override fun onDone() { latch.countDown() }
+            override fun onError(error: Throwable) { latch.countDown() }
+        })
+        val done = latch.await(30, TimeUnit.SECONDS)
+        val seconds = (System.nanoTime() - start) / 1_000_000_000.0
+        val rate = if (chunks > 0 && seconds > 0) chunks / seconds else 0.0
+        conversation.close()
+        ProbeResult(done && sawText.get(), rate)
+    } catch (_: Exception) {
+        ProbeResult(false, 0.0)
+    }
+
+    private fun closeQuietly(engine: Engine?) {
+        try { engine?.close() } catch (_: Exception) { }
+    }
 
     private fun open(path: String, vision: Boolean = false): Engine = synchronized(engineLock) {
         val chosen = backend(path)
         if (activePath != path || activeBackend != chosen || engine == null) {
             turn.get()?.close()
             turn.set(null)
-            engine?.close()
+            closeQuietly(engine)
             engine = null
-            val config = EngineConfig(
-                path,
-                backendObject(chosen),
-                if (vision) backendObject(chosen) else null,
-                null,
-                MAX_NUM_TOKENS,
-                null,
-                cacheDir(path, chosen).absolutePath,
-            )
-            val next = Engine(config)
-            next.initialize()
-            engine = next
+            val handle = buildWithFallback(path, chosen, vision, speculativeMode(path, chosen))
+            engine = handle.engine
             activePath = path
             activeBackend = chosen
         }
@@ -232,40 +302,49 @@ class ModelSessionManager(private val context: Context, private val store: Model
     }
 
     fun prepare(path: String, requested: String = "auto"): JSObject {
-        val candidates = if (requested == "auto") listOf("gpu", "cpu") else listOf(if (requested == "gpu") "gpu" else "cpu")
+        val candidates = when (requested) {
+            "gpu" -> listOf("gpu", "cpu")
+            "npu" -> listOf("npu", "cpu")
+            "cpu" -> listOf("cpu")
+            else -> listOf("gpu", "npu", "cpu")
+        }
         for (candidate in candidates) {
-            var current: Engine? = null
-            var answered = false
+            val opened = mutableListOf<Engine>()
+            var chosenMode = SpeculativeDecodingMode.OFF
+            var result = ProbeResult(false, 0.0)
             try {
-                current = Engine(EngineConfig(path, backendObject(candidate), null, null, MAX_NUM_TOKENS,
-                    null, cacheDir(path, candidate).absolutePath))
-                current.initialize()
-                val conversation = current.createConversation(ConversationConfig(maxOutputToken = 32))
-                val latch = CountDownLatch(1)
-                val sawText = AtomicBoolean(false)
-                conversation.sendMessageAsync(Message.Companion.user("Reply with OK."), object : MessageCallback {
-                    override fun onMessage(message: Message) { if (message.toString().isNotBlank()) sawText.set(true) }
-                    override fun onDone() { latch.countDown() }
-                    override fun onError(error: Throwable) { latch.countDown() }
-                })
-                answered = latch.await(30, TimeUnit.SECONDS) && sawText.get()
-                conversation.close()
+                val desired = speculativeMode(path, candidate)
+                var handle = buildWithFallback(path, candidate, false, desired).also { opened.add(it.engine) }
+                result = probe(handle.engine)
+                if (desired == SpeculativeDecodingMode.ADAPTIVE && handle.mode == SpeculativeDecodingMode.ADAPTIVE) {
+                    val off = buildWithFallback(path, candidate, false, SpeculativeDecodingMode.OFF).also { opened.add(it.engine) }
+                    val offResult = probe(off.engine)
+                    if (!result.answered || offResult.answered && offResult.tokensPerSecond > result.tokensPerSecond) {
+                        handle = off
+                        result = offResult
+                    }
+                }
+                chosenMode = handle.mode
             } catch (_: Exception) {
-                answered = false
+                result = ProbeResult(false, 0.0)
             } finally {
-                try { current?.close() } catch (_: Exception) { }
+                opened.distinct().forEach { closeQuietly(it) }
             }
-            if (answered) {
+            if (result.answered) {
                 synchronized(engineLock) {
                     turn.get()?.close()
                     turn.set(null)
-                    engine?.close()
+                    closeQuietly(engine)
                     engine = null
                     activePath = null
                 }
-                prefs.edit().putString("backend:${key(path)}", candidate).putBoolean("prepared:${key(path)}", true).apply()
+                prefs.edit()
+                    .putString("backend:${key(path)}", candidate)
+                    .putString("speculative:${key(path)}", if (chosenMode == SpeculativeDecodingMode.ADAPTIVE) "auto" else "off")
+                    .putBoolean("prepared:${key(path)}", true).apply()
                 candidates.filter { it != candidate }.forEach { File(File(context.cacheDir, "litert"), "${key(path)}-$it").deleteRecursively() }
                 return JSObject().put("ok", true).put("backend", candidate).put("prepared", true)
+                    .put("speculative", chosenMode.name.lowercase())
                     .put("maxNumTokens", MAX_NUM_TOKENS)
             }
         }

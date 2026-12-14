@@ -53,6 +53,21 @@ describe("native phone runtime guards", () => {
     expect(block).toContain("failedLookups++");
     expect(block).toContain(".put(\"failedLookups\", failedLookups)");
   });
+
+  it("probes GPU then NPU then CPU with bound threads and gates speculative decoding", () => {
+    const source = pluginSource();
+    const prepare = source.slice(source.indexOf("fun prepare("), source.indexOf("private fun askRemote("));
+    expect(prepare).toContain("listOf(\"gpu\", \"npu\", \"cpu\")");
+    expect(prepare).toContain("SpeculativeDecodingMode.ADAPTIVE");
+    expect(source).toContain("Backend.CPU(cpuThreads, cpuThreads)");
+    expect(source).not.toContain("Backend.CPU()");
+    expect(source).toContain("hasSpeculativeDecodingSupport()");
+    const mode = source.slice(source.indexOf("private fun speculativeMode("), source.indexOf("private fun buildEngine("));
+    expect(mode).toContain("backend == \"cpu\"");
+    expect(mode).toContain("SpeculativeDecodingMode.OFF");
+    expect(mode).toContain("SpeculativeDecodingMode.ADAPTIVE");
+    expect(source).toContain("putString(\"speculative:${key(path)}\", \"off\")");
+  });
 });
 
 describe("models panel", () => {

@@ -934,9 +934,12 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   const at = progress?.at ?? (resuming || partial ? offline?.partialBytes ?? 0 : 0);
   const percent = total ? Math.min(100, Math.round(at / total * 100)) : 0;
   const inProgress = busy || resuming || verifying || offline?.modelState === "downloading";
+  const showProgress = inProgress || !!progress;
+  const hasProgress = !!progress && total > 0;
   const progressText = verifying ? "Verifying the model…"
     : resuming ? `Resuming download… ${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
-      : `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`;
+      : hasProgress ? `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
+      : "Preparing model…";
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
     <p>Questions, page passages and answers stay on this device.</p>
@@ -946,21 +949,21 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
         {offline?.installed && runtimeChoice === "bundled" && <small>Ready</small>}
         {!offline?.installed && runtimeChoice === "ollama" && models.length > 0 && <small>Ollama selected</small>}
       </div>
-      {!model ? (
+      {showProgress ? (
+        <div className="local-progress" role="status">
+          <div><span style={{ width: hasProgress ? `${percent}%` : "100%", opacity: hasProgress ? 1 : 0.35 }} /></div>
+          <small>{progressText}</small>
+          {busy && <button className="link small" onClick={onCancel}>Cancel</button>}
+        </div>
+      ) : !model ? (
         <>
           <p className="fine">{offline?.modelUnavailableReason || "No built-in model is available. Reading and OCR still work."}</p>
-          {catalog.length > 0 && (
+          {!busy && catalog.length > 0 && (
             <div className="ai-card-actions">
               <button className="btn primary" onClick={() => onDownload(catalog[0].id)}>Download {catalog[0].name}</button>
             </div>
           )}
         </>
-      ) : inProgress ? (
-        <div className="local-progress" role="status">
-          <div><span style={{ width: `${percent}%` }} /></div>
-          <small>{progressText}</small>
-          {busy && <button className="link small" onClick={onCancel}>Cancel</button>}
-        </div>
       ) : offline?.installed ? (
         <>
           <p className="fine">{model.name} is installed. No internet is used after setup.</p>
@@ -1263,7 +1266,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const stop = ai.onOfflineProgress?.(progress => {
       if (!current) return;
       setOfflineProgress({ at: progress.at, total: progress.total, phase: progress.phase, error: progress.error });
-      if (progress.at >= progress.total && !progress.error && progress.phase !== "verify") setOfflineBusy(false);
     });
     return () => { current = false; window.clearInterval(timer); stop?.(); };
   }, [ai, mode]);

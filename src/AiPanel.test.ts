@@ -826,6 +826,31 @@ describe("offline runtime setup messaging", () => {
     await act(async () => { container.querySelector<HTMLButtonElement>(".btn.primary")?.click(); });
     expect(onDownload).toHaveBeenCalledWith("small");
   });
+
+  it("shows a preparing status for the first download before byte progress arrives", async () => {
+    await renderSetup({
+      busy: true, progress: null,
+      offline: offlineStatus({ model: null }),
+      catalog: [{ id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+        installed: false, selected: false }],
+    });
+    expect(container.querySelector(".local-progress")).not.toBeNull();
+    expect(text()).toContain("Preparing model");
+    expect([...container.querySelectorAll("button")].map(button => button.textContent)).not.toContain("Download Small model");
+  });
+
+  it("shows a real percentage for the first download with a null model once bytes are known", async () => {
+    await renderSetup({
+      busy: true, progress: { at: 250_000_000, total: 1_000_000_000 },
+      offline: offlineStatus({ model: null }),
+      catalog: [{ id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+        installed: false, selected: false }],
+    });
+    expect(container.querySelector(".local-progress")).not.toBeNull();
+    expect(text()).toContain("25%");
+    expect(text()).toContain("1.0 GB");
+    expect([...container.querySelectorAll("button")].map(button => button.textContent)).not.toContain("Download Small model");
+  });
 });
 
 describe("bounded provider context", () => {
@@ -1055,6 +1080,39 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { for (const fn of [...listeners]) fn({ id: asks.at(-1)?.id ?? "id-1", type, ...extra }); });
   };
   const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+
+  it("keeps the offline download busy after byte progress reaches 100% until the native call resolves", async () => {
+    let emitProgress: (progress: { id: string; at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string }) => void = () => {};
+    let finishDownload: () => void = () => {};
+    const download = new Promise<void>(resolve => { finishDownload = resolve; });
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [],
+      offlineStatus: async () => ({
+        totalRamBytes: 16_000_000_000, model: null, installed: false, modelState: "missing",
+        runtime: { state: "stopped", baseUrl: "", token: "", modelPath: "", error: "" },
+      }),
+      offlineCatalog: async () => [{ id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+        installed: false, selected: false }],
+      offlineDownload: async () => { await download; return { ok: true }; },
+      onOfflineProgress: (callback: typeof emitProgress) => { emitProgress = callback; return () => {}; },
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    await mount();
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("Download Small model");
+
+    await act(async () => { container.querySelector<HTMLButtonElement>(".btn.primary")?.click(); });
+    expect(container.textContent).toContain("Preparing model");
+
+    await act(async () => { emitProgress({ id: "small", at: 1_000_000_000, total: 1_000_000_000, phase: "download" }); });
+    const buttons = () => [...container.querySelectorAll("button")].map(button => button.textContent);
+    expect(buttons()).toContain("Cancel");
+    expect(container.textContent).not.toContain("Download Small model");
+
+    await act(async () => { finishDownload(); await Promise.resolve(); });
+    expect(buttons()).not.toContain("Cancel");
+    expect(container.textContent).toContain("Download Small model");
+  });
 
   it("opens the Models panel with Local and Cloud tabs", async () => {
     await mount();

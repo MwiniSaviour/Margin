@@ -905,6 +905,17 @@ function friendlyLocalError(error?: string) {
   return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
 }
 
+export function measuredPerformanceLine(offline: OfflineRuntimeStatus | null): string {
+  const rate = offline?.decodeTokensPerSecond;
+  const firstToken = offline?.timeToFirstTokenSeconds;
+  const parts: string[] = [];
+  if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) parts.push(`${rate.toFixed(1)} tok/s`);
+  if (typeof firstToken === "number" && Number.isFinite(firstToken) && firstToken > 0) parts.push(`first token ${firstToken.toFixed(1)} s`);
+  if (!parts.length) return "";
+  if (offline?.backend) parts.push(offline.backend.toUpperCase());
+  return `Measured: ${parts.join(" · ")}`;
+}
+
 export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
@@ -925,6 +936,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   const failures = runtimeChoice === "ollama" && !busy
     ? statuses.filter(status => !status.ok && status.error && status.kind === "ollama") : [];
   const model = offline?.model;
+  const measured = measuredPerformanceLine(offline);
   const failedSetup = offline?.modelState === "error" || offline?.modelState === "damaged";
   const resuming = offline?.modelState === "resuming" || progress?.phase === "resume";
   const partial = !resuming && !progress && !failedSetup && !offline?.installed
@@ -969,6 +981,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
       ) : offline?.installed ? (
         <>
           <p className="fine">{model.name} is installed. No internet is used after setup.</p>
+          {measured && <p className="fine">{measured}</p>}
           <div className="ai-card-actions">
             {runtimeChoice !== "bundled" && <button className="btn primary" onClick={onChooseBundled}>Use built-in instead</button>}
             <button className="btn ghost" onClick={onRemove}>Remove model</button>

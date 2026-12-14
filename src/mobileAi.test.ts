@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMobileAi, MOBILE_DOCUMENT_CHARS, MOBILE_HISTORY_TURNS, MOBILE_IDLE_UNLOAD_MS, PHONE_CONTEXT_TOKENS, type MobilePlugin } from "./mobileAi";
+import { phoneDownloadModel } from "./phoneModels";
 
 function pluginStub() {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
@@ -115,6 +116,38 @@ describe("mobile AI adapter", () => {
     const status = await createMobileAi(plugin).offlineStatus();
     expect(status.runtime.contextTokens).toBe(2048);
     expect(status.prepared).toBe(true);
+  });
+
+  it("carries measured decode rate and first-token latency into offline status", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: true, backend: "gpu", maxNumTokens: 2048,
+        decodeTokensPerSecond: 6.23, timeToFirstTokenSeconds: 1.42 })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.backend).toBe("gpu");
+    expect(status.decodeTokensPerSecond).toBe(6.23);
+    expect(status.timeToFirstTokenSeconds).toBe(1.42);
+  });
+
+  it("omits measurements when the runtime has not reported them", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: true })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.decodeTokensPerSecond).toBeUndefined();
+    expect(status.timeToFirstTokenSeconds).toBeUndefined();
   });
 
   it("imports a local model through the native file picker", async () => {
@@ -417,14 +450,15 @@ describe("mobile AI adapter", () => {
     } as unknown as MobilePlugin;
     const ai = createMobileAi(plugin);
     const catalog = await ai.offlineCatalog();
-    expect(catalog[0]).toMatchObject({ name: "Qwen3 0.6B", installed: false });
+    expect(catalog[0]).toMatchObject({ name: phoneDownloadModel().name, installed: false });
     const updates: { at: number; total: number }[] = [];
     const stop = ai.onOfflineProgress(update => updates.push({ at: update.at, total: update.total }));
     await Promise.resolve();
     expect(await ai.offlineDownload(catalog[0].id)).toEqual({ ok: true });
-    expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ name: "Qwen3 0.6B" }));
+    expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ name: phoneDownloadModel().name }));
     bridge.progress?.({ percent: 50 });
-    expect(updates[0]).toEqual({ at: 307_118_080, total: 614_236_160 });
+    const total = phoneDownloadModel().bytes;
+    expect(updates[0]).toEqual({ at: Math.round(total * 50 / 100), total });
     stop();
   });
 

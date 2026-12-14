@@ -719,6 +719,21 @@ describe("offline runtime setup messaging", () => {
     expect(text()).toContain("is installed");
   });
 
+  it("shows measured decode speed, first-token latency and backend once installed", async () => {
+    await renderSetup({
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "gpu",
+        decodeTokensPerSecond: 6.24, timeToFirstTokenSeconds: 1.42 }),
+    });
+    expect(text()).toContain("is installed");
+    expect(text()).toContain("Measured: 6.2 tok/s · first token 1.4 s · GPU");
+  });
+
+  it("shows no measured line when no measurement is available", async () => {
+    await renderSetup({ offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu" }) });
+    expect(text()).toContain("is installed");
+    expect(text()).not.toContain("Measured:");
+  });
+
   it("hides local endpoint errors while the built-in model is downloading", async () => {
     await renderSetup({
       statuses: [failed("ollama", "http://127.0.0.1:11434", "net::ERR_CONNECTION_REFUSED"),

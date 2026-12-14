@@ -100,6 +100,10 @@ interface OfflineRuntimeStatus {
   prepared?: boolean;
   verified?: boolean;
   backend?: string;
+  /** Measured during prepare(); absent until the runtime has reported a decode rate. */
+  decodeTokensPerSecond?: number;
+  /** Time to the first streamed token measured during prepare(), in seconds. */
+  timeToFirstTokenSeconds?: number;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";

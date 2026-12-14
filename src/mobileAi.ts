@@ -16,6 +16,8 @@ export interface MobilePluginStatus {
   prepared?: boolean;
   backend?: string;
   maxNumTokens?: number;
+  decodeTokensPerSecond?: number;
+  timeToFirstTokenSeconds?: number;
   remote?: LocalRuntimeStatus[];
 }
 
@@ -111,6 +113,10 @@ function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
   return result;
 }
 
+function measuredNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntimeStatus> {
   let status: MobilePluginStatus | null = null;
   let bridgeError = false;
@@ -126,6 +132,8 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
   const chosen = models.find(model => (model.id || model.path || model.name) === active) ?? models[0] ?? null;
   const id = chosen ? (chosen.id || chosen.path || chosen.name) : "";
   const unverified = chosen?.verified === false;
+  const decodeTokensPerSecond = measuredNumber(status?.decodeTokensPerSecond);
+  const timeToFirstTokenSeconds = measuredNumber(status?.timeToFirstTokenSeconds);
   return {
     totalRamBytes: 0,
     selectedModel: id,
@@ -138,6 +146,8 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
     prepared: status?.prepared === true,
     verified: chosen?.verified === true,
     backend: status?.backend || "cpu",
+    ...(decodeTokensPerSecond !== undefined ? { decodeTokensPerSecond } : {}),
+    ...(timeToFirstTokenSeconds !== undefined ? { timeToFirstTokenSeconds } : {}),
     installed: !!chosen,
     modelState: !chosen ? "missing" : unverified ? "damaged" : budgetOk ? "ready" : "error",
     runtime: { state: chosen && budgetOk && !unverified ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id,

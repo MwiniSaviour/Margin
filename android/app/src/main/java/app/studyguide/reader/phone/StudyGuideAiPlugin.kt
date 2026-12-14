@@ -33,6 +33,8 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.LlmCapability
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
@@ -207,6 +209,12 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     private fun backend(path: String) = prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
 
+    fun decodeTokensPerSecond(path: String): Double? =
+        prefs.getFloat("decodeTps:${key(path)}", 0f).takeIf { it > 0 }?.toDouble()
+
+    fun timeToFirstTokenSeconds(path: String): Double? =
+        prefs.getFloat("ttft:${key(path)}", 0f).takeIf { it > 0 }?.toDouble()
+
     private fun backendObject(name: String) = when (name) {
         "gpu" -> Backend.GPU()
         "npu" -> Backend.NPU()
@@ -230,7 +238,9 @@ class ModelSessionManager(private val context: Context, private val store: Model
         return if (bundleHasDrafter(path)) SpeculativeDecodingMode.ADAPTIVE else SpeculativeDecodingMode.OFF
     }
 
+    @OptIn(ExperimentalApi::class)
     private fun buildEngine(path: String, backend: String, vision: Boolean, mode: SpeculativeDecodingMode): Engine {
+        ExperimentalFlags.enableBenchmark = true
         val config = EngineConfig(
             path,
             backendObject(backend),
@@ -258,8 +268,14 @@ class ModelSessionManager(private val context: Context, private val store: Model
         return EngineHandle(buildEngine(path, backend, vision, SpeculativeDecodingMode.OFF), SpeculativeDecodingMode.OFF)
     }
 
-    private data class ProbeResult(val answered: Boolean, val tokensPerSecond: Double)
+    private data class ProbeResult(
+        val answered: Boolean,
+        val tokensPerSecond: Double,
+        val decodeTokensPerSecond: Double = 0.0,
+        val timeToFirstTokenSeconds: Double = 0.0,
+    )
 
+    @OptIn(ExperimentalApi::class)
     private fun probe(current: Engine): ProbeResult = try {
         val conversation = current.createConversation(ConversationConfig(maxOutputToken = 32))
         val latch = CountDownLatch(1)
@@ -276,8 +292,11 @@ class ModelSessionManager(private val context: Context, private val store: Model
         val done = latch.await(30, TimeUnit.SECONDS)
         val seconds = (System.nanoTime() - start) / 1_000_000_000.0
         val rate = if (chunks > 0 && seconds > 0) chunks / seconds else 0.0
+        val benchmark = try { conversation.getBenchmarkInfo() } catch (_: Exception) { null }
+        val decodeRate = benchmark?.lastDecodeTokensPerSecond?.takeIf { it > 0 && !it.isNaN() && !it.isInfinite() } ?: 0.0
+        val firstToken = benchmark?.timeToFirstTokenInSecond?.takeIf { it > 0 && !it.isNaN() && !it.isInfinite() } ?: 0.0
         conversation.close()
-        ProbeResult(done && sawText.get(), rate)
+        ProbeResult(done && sawText.get(), rate, decodeRate, firstToken)
     } catch (_: Exception) {
         ProbeResult(false, 0.0)
     }
@@ -341,7 +360,10 @@ class ModelSessionManager(private val context: Context, private val store: Model
                 prefs.edit()
                     .putString("backend:${key(path)}", candidate)
                     .putString("speculative:${key(path)}", if (chosenMode == SpeculativeDecodingMode.ADAPTIVE) "auto" else "off")
-                    .putBoolean("prepared:${key(path)}", true).apply()
+                    .putBoolean("prepared:${key(path)}", true)
+                    .putFloat("decodeTps:${key(path)}", result.decodeTokensPerSecond.toFloat())
+                    .putFloat("ttft:${key(path)}", result.timeToFirstTokenSeconds.toFloat())
+                    .apply()
                 candidates.filter { it != candidate }.forEach { File(File(context.cacheDir, "litert"), "${key(path)}-$it").deleteRecursively() }
                 return JSObject().put("ok", true).put("backend", candidate).put("prepared", true)
                     .put("speculative", chosenMode.name.lowercase())
@@ -529,13 +551,18 @@ class StudyGuideAiPlugin : Plugin() {
         val available = info.availMem
         val chosen = installed.firstOrNull { it.path == sessions.active() } ?: installed.firstOrNull()
         val fits = chosen == null || chosen.bytes + 400L * 1024 * 1024 <= available
-        return JSObject()
+        val status = JSObject()
             .put("models", models)
             .put("active", sessions.active())
             .put("prepared", chosen != null && sessions.prepared(chosen.path))
             .put("backend", chosen?.let { sessions.backendName(it.path) } ?: "cpu")
             .put("maxNumTokens", ModelSessionManager.MAX_NUM_TOKENS)
             .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
+        if (chosen != null) {
+            sessions.decodeTokensPerSecond(chosen.path)?.let { status.put("decodeTokensPerSecond", it) }
+            sessions.timeToFirstTokenSeconds(chosen.path)?.let { status.put("timeToFirstTokenSeconds", it) }
+        }
+        return status
     }
 
     private val remoteConnection = AtomicReference<HttpURLConnection?>(null)

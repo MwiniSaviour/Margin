@@ -1,0 +1,256 @@
+#include <jni.h>
+
+#include "llama.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+struct Session {
+    llama_model * model = nullptr;
+    llama_context * context = nullptr;
+    llama_sampler * sampler = nullptr;
+};
+
+std::mutex sessions_mutex;
+std::unordered_map<jlong, Session> sessions;
+std::atomic<jlong> next_handle{1};
+std::atomic<int> backend_users{0};
+
+void throw_java(JNIEnv * env, const char * class_name, const char * message) {
+    jclass type = env->FindClass(class_name);
+    if (type != nullptr) {
+        env->ThrowNew(type, message);
+        env->DeleteLocalRef(type);
+    }
+}
+
+struct Callbacks {
+    jmethodID delta = nullptr;
+    jmethodID done = nullptr;
+    jmethodID error = nullptr;
+};
+
+Callbacks callback_methods(JNIEnv * env, jobject callback) {
+    Callbacks methods;
+    jclass type = env->GetObjectClass(callback);
+    if (type == nullptr) return methods;
+    methods.delta = env->GetMethodID(type, "onDelta", "(Ljava/lang/String;)V");
+    methods.done = env->GetMethodID(type, "onDone", "()V");
+    methods.error = env->GetMethodID(type, "onError", "(Ljava/lang/String;)V");
+    env->DeleteLocalRef(type);
+    return methods;
+}
+
+void notify(JNIEnv * env, jobject callback, jmethodID method, const char * message) {
+    if (method == nullptr || callback == nullptr) return;
+    if (message == nullptr) {
+        env->CallVoidMethod(callback, method);
+        return;
+    }
+    jstring value = env->NewStringUTF(message);
+    if (value == nullptr) return;
+    env->CallVoidMethod(callback, method, value);
+    env->DeleteLocalRef(value);
+}
+
+void destroy(Session & session) {
+    if (session.sampler != nullptr) llama_sampler_free(session.sampler);
+    if (session.context != nullptr) llama_free(session.context);
+    if (session.model != nullptr) llama_model_free(session.model);
+    session = Session();
+    if (backend_users.fetch_sub(1) == 1) llama_backend_free();
+}
+
+std::vector<llama_token> tokenize(const llama_vocab * vocab, const std::string & prompt) {
+    const int count = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
+                                     nullptr, 0, true, false);
+    if (count < 0) throw std::runtime_error("The prompt could not be tokenized.");
+    std::vector<llama_token> tokens(static_cast<size_t>(count));
+    const int written = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
+                                       tokens.data(), count, true, false);
+    if (written < 0 || written > count) throw std::runtime_error("The prompt could not be tokenized.");
+    tokens.resize(static_cast<size_t>(written));
+    return tokens;
+}
+
+std::string detokenize(const llama_vocab * vocab, llama_token token) {
+    std::vector<char> buffer(256);
+    while (true) {
+        const int written = llama_token_to_piece(vocab, token, buffer.data(),
+                                                 static_cast<int32_t>(buffer.size()), 0, false);
+        if (written >= 0) return std::string(buffer.data(), static_cast<size_t>(written));
+        const size_t needed = static_cast<size_t>(-written);
+        if (needed == 0 || needed > 16 * 1024) {
+            throw std::runtime_error("A generated token could not be decoded.");
+        }
+        buffer.resize(needed);
+    }
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_app_studyguide_reader_phone_LlamaEngine_nativeOpen(JNIEnv * env, jclass,
+                                                        jstring model_path, jint n_ctx, jint threads) {
+    if (model_path == nullptr) {
+        throw_java(env, "java/lang/IllegalArgumentException", "A GGUF path is required.");
+        return 0;
+    }
+    if (n_ctx < 512 || n_ctx > 32768) {
+        throw_java(env, "java/lang/IllegalArgumentException", "Context must be between 512 and 32768 tokens.");
+        return 0;
+    }
+    if (threads < 1 || threads > 8) {
+        throw_java(env, "java/lang/IllegalArgumentException", "Threads must be between 1 and 8.");
+        return 0;
+    }
+
+    const char * path = env->GetStringUTFChars(model_path, nullptr);
+    if (path == nullptr) return 0;
+    const std::string model_path_copy(path);
+    env->ReleaseStringUTFChars(model_path, path);
+
+    Session session;
+    try {
+        if (backend_users.fetch_add(1) == 0) llama_backend_init();
+        ggml_backend_load_all();
+
+        llama_model_params model_params = llama_model_default_params();
+        model_params.n_gpu_layers = 0;
+        model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
+        model_params.lazy_mode = LLAMA_LAZY_MODE_AUTO;
+        session.model = llama_model_load_from_file(model_path_copy.c_str(), model_params);
+        if (session.model == nullptr) throw std::runtime_error("The GGUF model could not be loaded.");
+
+        llama_context_params context_params = llama_context_default_params();
+        context_params.n_ctx = static_cast<uint32_t>(n_ctx);
+        context_params.n_batch = std::min<uint32_t>(1024, static_cast<uint32_t>(n_ctx));
+        context_params.n_ubatch = 512;
+        context_params.n_threads = threads;
+        context_params.n_threads_batch = threads;
+        context_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        context_params.type_k = GGML_TYPE_Q8_0;
+        context_params.type_v = GGML_TYPE_Q8_0;
+        context_params.no_perf = true;
+        session.context = llama_init_from_model(session.model, context_params);
+        if (session.context == nullptr) throw std::runtime_error("The model context could not be created.");
+
+        llama_sampler_chain_params sampler_params = llama_sampler_chain_default_params();
+        sampler_params.no_perf = true;
+        session.sampler = llama_sampler_chain_init(sampler_params);
+        if (session.sampler == nullptr) throw std::runtime_error("The sampler could not be created.");
+        llama_sampler_chain_add(session.sampler, llama_sampler_init_top_k(40));
+        llama_sampler_chain_add(session.sampler, llama_sampler_init_top_p(0.9f, 1));
+        llama_sampler_chain_add(session.sampler, llama_sampler_init_temp(0.7f));
+        llama_sampler_chain_add(session.sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    } catch (const std::exception & error) {
+        destroy(session);
+        throw_java(env, "java/lang/IllegalStateException", error.what());
+        return 0;
+    }
+
+    const jlong handle = next_handle.fetch_add(1);
+    std::lock_guard<std::mutex> guard(sessions_mutex);
+    sessions.emplace(handle, std::move(session));
+    return handle;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_studyguide_reader_phone_LlamaEngine_nativeGenerate(JNIEnv * env, jclass,
+                                                            jlong handle, jstring prompt,
+                                                            jint max_tokens, jobject callback) {
+    if (prompt == nullptr || callback == nullptr) {
+        throw_java(env, "java/lang/IllegalArgumentException", "A prompt and callback are required.");
+        return;
+    }
+    if (max_tokens < 1 || max_tokens > 2048) {
+        throw_java(env, "java/lang/IllegalArgumentException", "maxTokens must be between 1 and 2048.");
+        return;
+    }
+
+    Session session;
+    {
+        std::lock_guard<std::mutex> guard(sessions_mutex);
+        const auto found = sessions.find(handle);
+        if (found == sessions.end()) {
+            throw_java(env, "java/lang/IllegalStateException", "This model is not open.");
+            return;
+        }
+        session = std::move(found->second);
+        sessions.erase(found);
+    }
+
+    const Callbacks methods = callback_methods(env, callback);
+    const char * text = env->GetStringUTFChars(prompt, nullptr);
+    if (text == nullptr) {
+        std::lock_guard<std::mutex> guard(sessions_mutex);
+        sessions.emplace(handle, std::move(session));
+        return;
+    }
+    const std::string prompt_copy(text);
+    env->ReleaseStringUTFChars(prompt, text);
+
+    try {
+        const llama_vocab * vocab = llama_model_get_vocab(session.model);
+        std::vector<llama_token> tokens = tokenize(vocab, prompt_copy);
+        const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(session.context));
+        if (tokens.empty()) throw std::runtime_error("The prompt produced no tokens.");
+        if (static_cast<int32_t>(tokens.size()) >= n_ctx) {
+            throw std::runtime_error("The prompt is longer than the model context.");
+        }
+
+        llama_memory_clear(llama_get_memory(session.context), true);
+        const int32_t budget = std::min<int32_t>(max_tokens, n_ctx - static_cast<int32_t>(tokens.size()));
+
+        const int32_t batch_size = std::min<int32_t>(static_cast<int32_t>(llama_n_batch(session.context)),
+                                                   static_cast<int32_t>(tokens.size()));
+        for (int32_t offset = 0; offset < static_cast<int32_t>(tokens.size());) {
+            const int32_t step = std::min<int32_t>(batch_size, static_cast<int32_t>(tokens.size()) - offset);
+            llama_batch batch = llama_batch_get_one(tokens.data() + offset, step);
+            if (llama_decode(session.context, batch) != 0) {
+                throw std::runtime_error("The prompt could not be evaluated.");
+            }
+            offset += step;
+        }
+
+        for (int32_t produced = 0; produced < budget; ++produced) {
+            if (env->ExceptionCheck()) break;
+            const llama_token id = llama_sampler_sample(session.sampler, session.context, -1);
+            if (llama_vocab_is_eog(vocab, id)) break;
+            const std::string piece = detokenize(vocab, id);
+            notify(env, callback, methods.delta, piece.c_str());
+            if (env->ExceptionCheck()) break;
+
+            llama_batch batch = llama_batch_get_one(const_cast<llama_token *>(&id), 1);
+            if (llama_decode(session.context, batch) != 0) {
+                throw std::runtime_error("Generation could not continue.");
+            }
+        }
+        if (!env->ExceptionCheck()) notify(env, callback, methods.done, nullptr);
+    } catch (const std::exception & error) {
+        if (!env->ExceptionCheck()) notify(env, callback, methods.error, error.what());
+    }
+
+    {
+        std::lock_guard<std::mutex> guard(sessions_mutex);
+        sessions.emplace(handle, std::move(session));
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_studyguide_reader_phone_LlamaEngine_nativeClose(JNIEnv *, jclass, jlong handle) {
+    std::lock_guard<std::mutex> guard(sessions_mutex);
+    const auto found = sessions.find(handle);
+    if (found == sessions.end()) return;
+    destroy(found->second);
+    sessions.erase(found);
+}

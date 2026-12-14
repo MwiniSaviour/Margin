@@ -1,0 +1,85 @@
+#!/data/data/com.termux/files/usr/bin/env bash
+# Build our own llama.cpp shared libraries for arm64-v8a and stage them as APK jniLibs.
+# Pinned upstream: ggml-org/llama.cpp tag v1.1.1, commit
+# 1579b02545274244eb159d204218d8dfab37baf0 (fetched by SHA, never by branch).
+# No third-party llama.cpp AAR or runtime is downloaded by this script.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TERMUX_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+CACHE_DIR="${STUDYGUIDE_LLAMA_CACHE:-$HOME/.cache/studyguide-llama}"
+SOURCE_DIR="$CACHE_DIR/src"
+BUILD_DIR="$CACHE_DIR/build-android-arm64"
+JNI_DIR="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
+NDK="${ANDROID_NDK_HOME:-${NDK_HOME:-$HOME/android-sdk/ndk/27.2.12479018}}"
+PINNED_COMMIT="1579b02545274244eb159d204218d8dfab37baf0"
+PINNED_TAG="v1.1.1"
+HOST_TAG="linux-x86_64"
+JOBS="${JOBS:-2}"
+
+if [ ! -d "$NDK/build/cmake" ]; then
+    echo "Android NDK not found at $NDK; set ANDROID_NDK_HOME." >&2
+    exit 1
+fi
+
+mkdir -p "$CACHE_DIR"
+if [ ! -d "$SOURCE_DIR/.git" ]; then
+    git init -q "$SOURCE_DIR"
+    git -C "$SOURCE_DIR" remote add origin https://github.com/ggml-org/llama.cpp.git
+fi
+git -C "$SOURCE_DIR" config http.version HTTP/1.1
+
+current="$(git -C "$SOURCE_DIR" rev-parse HEAD 2>/dev/null || true)"
+if [ "$current" != "$PINNED_COMMIT" ]; then
+    echo "Fetching llama.cpp $PINNED_TAG ($PINNED_COMMIT)"
+    git -C "$SOURCE_DIR" fetch --depth 1 origin "$PINNED_COMMIT"
+    git -C "$SOURCE_DIR" checkout -q --detach FETCH_HEAD
+fi
+fetched="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+if [ "$fetched" != "$PINNED_COMMIT" ]; then
+    echo "Pinned commit mismatch: $fetched" >&2
+    exit 1
+fi
+
+# Termux has no /usr/bin/env; Makefiles and helper scripts cloned from upstream need the absolute path.
+find "$SOURCE_DIR" -path '*/.git' -prune -o -type f -print0 \
+    | xargs -0 sed -i '1s|^#!/usr/bin/env |#!/data/data/com.termux/files/usr/bin/env |'
+
+rm -rf "$BUILD_DIR"
+mkdir -p "$BUILD_DIR" "$JNI_DIR"
+
+echo "Configuring CMake with NDK $(sed -n 's/^Pkg.Revision = //p' "$NDK/source.properties")"
+cmake -S "$ROOT/android/app/src/main/cpp" -B "$BUILD_DIR" \
+    -DCMAKE_TOOLCHAIN_FILE="$ROOT/scripts/llama-android-toolchain.cmake" \
+    -DANDROID_NDK="$NDK" \
+    -DTERMUX_PREFIX="$TERMUX_PREFIX" \
+    -DANDROID_ABI=arm64-v8a \
+    -DANDROID_PLATFORM=android-26 \
+    -DANDROID_STL=c++_shared \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DLLAMA_CPP_SOURCE="$SOURCE_DIR" \
+    -DBUILD_SHARED_LIBS=ON \
+    -DGGML_NATIVE=OFF \
+    -DGGML_BACKEND_DL=ON \
+    -DGGML_CPU_ALL_VARIANTS=ON \
+    -DGGML_OPENMP=OFF \
+    -DLLAMA_BUILD_COMMON=OFF \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_BUILD_SERVER=OFF \
+    -DLLAMA_CURL=OFF
+
+cmake --build "$BUILD_DIR" --target studyguide_llama_jni --parallel "$JOBS"
+
+cp -f "$BUILD_DIR"/libstudyguide_llama_jni.so "$JNI_DIR"/
+cp -f "$BUILD_DIR"/bin/libllama.so.1 "$JNI_DIR"/
+cp -f "$BUILD_DIR"/bin/libggml.so.1 "$JNI_DIR"/
+cp -f "$BUILD_DIR"/bin/libggml-base.so.1 "$JNI_DIR"/
+cp -f "$BUILD_DIR"/bin/libggml-cpu-*.so "$JNI_DIR"/
+cp -f "$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI_DIR"/
+if command -v llvm-strip >/dev/null 2>&1; then
+    for library in "$JNI_DIR"/*.so*; do llvm-strip --strip-unneeded "$library" || true; done
+fi
+
+echo "Staged libraries in $JNI_DIR:"
+ls -lh "$JNI_DIR"

@@ -487,6 +487,7 @@ class StudyGuideAiPlugin : Plugin() {
     private val executor = Executors.newSingleThreadExecutor()
     private val store by lazy { ModelStore(context.applicationContext) }
     private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
+    private val llama by lazy { LlamaEngine() }
     private var textToSpeech: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
     private val readingReceiver = object : BroadcastReceiver() {
@@ -517,6 +518,7 @@ class StudyGuideAiPlugin : Plugin() {
 
     override fun handleOnDestroy() {
         try { context.unregisterReceiver(readingReceiver) } catch (_: Exception) { }
+        synchronized(llama) { llama.close() }
         recognizer?.destroy()
         recognizer = null
         textToSpeech?.shutdown()
@@ -885,13 +887,56 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun llamaAsk(call: PluginCall) {
+        val id = call.getString("id") ?: run { call.reject("An id is required."); return }
+        val ggufPath = call.getString("ggufPath")
+            ?: run { call.reject("A GGUF model path is required."); return }
+        val installed = sessions.models().find { it.path == ggufPath }
+        if (installed == null || !ggufPath.endsWith(".gguf", true)) {
+            call.reject("Choose an imported GGUF model first."); return
+        }
+        if (installed.quant != "unknown" && !installed.quant.equals("Q4_K_M", true)) {
+            call.reject("The llama.cpp engine expects a Q4_K_M GGUF model."); return
+        }
+        val document = call.getObject("document") ?: JSObject()
+        val messages = call.getArray("messages") ?: JSArray()
+        val prompt = call.getString("question")?.takeIf { it.isNotBlank() }
+            ?: promptFrom(document, messages)
+        val nCtx = call.getInt("nCtx") ?: 2048
+        val threads = call.getInt("threads") ?: Runtime.getRuntime().availableProcessors().coerceIn(3, 4)
+        val maxTokens = call.getInt("maxTokens") ?: 2048
+        executor.execute {
+            var resolved = false
+            try {
+                synchronized(llama) {
+                    if (!llama.isOpen) llama.open(ggufPath, nCtx, threads)
+                    call.resolve(JSObject().put("ok", true).put("engine", "llama.cpp"))
+                    resolved = true
+                    llama.generate(prompt, maxTokens, object : LlamaEngine.Callback {
+                        override fun onDelta(text: String) { emit(id, "delta", text) }
+                        override fun onDone() { emit(id, "done") }
+                        override fun onError(message: String) { emit(id, "error", message = message) }
+                    })
+                }
+            } catch (error: Exception) {
+                if (!resolved) activity?.runOnUiThread { call.reject(error.message ?: "llama.cpp inference failed.") }
+                emit(id, "error", message = error.message ?: "llama.cpp inference failed.")
+            }
+        }
+    }
+
+    @PluginMethod
     fun cancel(call: PluginCall) {
         try { remoteConnection.getAndSet(null)?.disconnect() } catch (_: Exception) { }
         post(call) { sessions.cancel(); JSObject().put("ok", true) }
     }
 
     @PluginMethod
-    fun unload(call: PluginCall) = post(call) { sessions.unload(); JSObject().put("ok", true) }
+    fun unload(call: PluginCall) = post(call) {
+        synchronized(llama) { llama.close() }
+        sessions.unload()
+        JSObject().put("ok", true)
+    }
 
     @PluginMethod
     fun visionDescribe(call: PluginCall) {

@@ -204,6 +204,9 @@ interface StudyGuideAi {
     messages: AiMessage[];
     /** Web search is ignored for local models. Native mode works only with the Gemini API key provider. */
     webSearch?: { mode: WebSearchMode; query?: string } }): Promise<boolean>;
+  /** Optional llama.cpp fallback: only used when a GGUF path is supplied. Default answers still use ask(). */
+  llamaAsk?(request: { id: string; ggufPath: string; question?: string; document?: { name: string; text: string }; messages?: AiMessage[];
+    nCtx?: number; threads?: number; maxTokens?: number }): Promise<{ ok: boolean; engine?: string; error?: string }>;
   cancel(id: string): Promise<boolean>;
   onEvent(callback: (event: AiEvent) => void): () => void;
 }

@@ -1,0 +1,85 @@
+package app.studyguide.reader.phone
+
+import java.io.File
+
+object LlamaParams {
+    const val DEFAULT_CONTEXT = 2048
+    const val MIN_CONTEXT = 512
+    const val MAX_CONTEXT = 32768
+    const val DEFAULT_THREADS = 4
+    const val MAX_THREADS = 8
+    const val MAX_TOKENS = 2048
+    private const val MAX_PROMPT_CHARS = 1_500_000
+
+    fun context(value: Int): Int {
+        require(value in MIN_CONTEXT..MAX_CONTEXT) { "Context must be between $MIN_CONTEXT and $MAX_CONTEXT tokens." }
+        return value
+    }
+
+    fun threads(value: Int): Int {
+        require(value in 1..MAX_THREADS) { "Threads must be between 1 and $MAX_THREADS." }
+        return value
+    }
+
+    fun maxTokens(value: Int): Int {
+        require(value in 1..MAX_TOKENS) { "maxTokens must be between 1 and $MAX_TOKENS." }
+        return value
+    }
+
+    fun modelPath(value: String): String {
+        val path = value.trim()
+        require(path.isNotEmpty()) { "A GGUF path is required." }
+        require(path.endsWith(".gguf", ignoreCase = true)) { "Choose a .gguf model file." }
+        require(File(path).isFile) { "The GGUF model could not be found." }
+        return path
+    }
+
+    fun prompt(value: String): String {
+        val text = value.trim()
+        require(text.isNotEmpty()) { "A prompt is required." }
+        return text.take(MAX_PROMPT_CHARS)
+    }
+}
+
+class LlamaEngine {
+    interface Callback {
+        fun onDelta(text: String)
+        fun onDone()
+        fun onError(message: String)
+    }
+
+    @Volatile
+    private var handle: Long = 0L
+
+    val isOpen: Boolean
+        get() = handle != 0L
+
+    fun open(modelPath: String, nCtx: Int = LlamaParams.DEFAULT_CONTEXT,
+             threads: Int = LlamaParams.DEFAULT_THREADS) {
+        close()
+        val path = LlamaParams.modelPath(modelPath)
+        val context = LlamaParams.context(nCtx)
+        val count = LlamaParams.threads(threads)
+        System.loadLibrary("studyguide_llama_jni")
+        val opened = nativeOpen(path, context, count)
+        check(opened > 0L) { "The GGUF model could not be opened." }
+        handle = opened
+    }
+
+    fun generate(prompt: String, maxTokens: Int = LlamaParams.MAX_TOKENS, callback: Callback) {
+        val active = handle
+        check(active != 0L) { "Open a GGUF model first." }
+        nativeGenerate(active, LlamaParams.prompt(prompt), LlamaParams.maxTokens(maxTokens), callback)
+    }
+
+    fun close() {
+        val active = handle
+        if (active == 0L) return
+        handle = 0L
+        nativeClose(active)
+    }
+
+    private external fun nativeOpen(modelPath: String, nCtx: Int, threads: Int): Long
+    private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, callback: Callback)
+    private external fun nativeClose(handle: Long)
+}

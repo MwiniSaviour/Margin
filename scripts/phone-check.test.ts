@@ -70,6 +70,72 @@ describe("native phone runtime guards", () => {
   });
 });
 
+describe("llama.cpp JNI build", () => {
+  const script = () => readFileSync(new URL("../scripts/build-llama-android.sh", import.meta.url), "utf8");
+  const cmake = () => readFileSync(new URL("../android/app/src/main/cpp/CMakeLists.txt", import.meta.url), "utf8");
+  const toolchain = () => readFileSync(new URL("../scripts/llama-android-toolchain.cmake", import.meta.url), "utf8");
+  const jni = () => readFileSync(new URL("../android/app/src/main/cpp/llama_jni.cpp", import.meta.url), "utf8");
+
+  it("pins an exact upstream commit and pulls no third-party AAR", () => {
+    const source = script();
+    expect(source).toContain("1579b02545274244eb159d204218d8dfab37baf0");
+    expect(source).toContain("https://github.com/ggml-org/llama.cpp.git");
+    expect(source).toContain("fetch --depth 1 origin \"$PINNED_COMMIT\"");
+    expect(source).not.toContain(".aar");
+    expect(source).not.toContain("implementation ");
+  });
+
+  it("configures every required CMake flag in both the script and the CMake project", () => {
+    const flags = ["BUILD_SHARED_LIBS=ON", "GGML_NATIVE=OFF", "GGML_BACKEND_DL=ON",
+      "GGML_CPU_ALL_VARIANTS=ON", "GGML_OPENMP=OFF", "LLAMA_BUILD_COMMON=OFF"];
+    for (const flag of flags) {
+      expect(script()).toContain(`-D${flag}`);
+      expect(cmake()).toContain(flag.replace("=", " "));
+    }
+    expect(script()).toContain("-DANDROID_ABI=arm64-v8a");
+    expect(script()).toContain("-DANDROID_STL=c++_shared");
+    expect(script()).toContain("-DCMAKE_TOOLCHAIN_FILE=\"$ROOT/scripts/llama-android-toolchain.cmake\"");
+    expect(toolchain()).toContain("include(\"${ANDROID_NDK}/build/cmake/android.toolchain.cmake\")");
+    expect(script()).toContain("jniLibs/arm64-v8a");
+  });
+
+  it("loads GGUF with mmap, q8_0 KV, flash attention and no weight byte array", () => {
+    const source = jni();
+    expect(source).toContain("llama_model_load_from_file(");
+    expect(source).toContain("LLAMA_LOAD_MODE_MMAP");
+    expect(source).toContain("GGML_TYPE_Q8_0");
+    expect(source).toContain("LLAMA_FLASH_ATTN_TYPE_ENABLED");
+    expect(source).toContain("n_threads = threads");
+    expect(source).not.toContain("NewByteArray(");
+    expect(source).not.toContain("ReadFile");
+  });
+
+  it("routes llamaAsk only when a GGUF path is supplied and keeps ask() unchanged", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun llamaAsk("), source.indexOf("fun cancel(call: PluginCall)"));
+    expect(block).toContain("A GGUF model path is required.");
+    expect(block).toContain(".endsWith(\".gguf\", true)");
+    expect(block).toContain("LlamaEngine.Callback");
+    expect(block).toContain("Q4_K_M");
+    expect(block).toContain("Runtime.getRuntime().availableProcessors().coerceIn(3, 4)");
+    expect(source.slice(source.indexOf("fun ask(call: PluginCall)"), source.indexOf("fun llamaAsk(")))
+      .toContain("sessions.ask(found.path");
+  });
+
+  it("keeps the Kotlin parameter validator testable without the native library", () => {
+    const engine = readFileSync(new URL(
+      "../android/app/src/main/java/app/studyguide/reader/phone/LlamaEngine.kt", import.meta.url), "utf8");
+    const test = readFileSync(new URL(
+      "../android/app/src/test/java/app/studyguide/reader/phone/LlamaParamsTest.kt", import.meta.url), "utf8");
+    expect(engine).toContain("object LlamaParams");
+    expect(engine).toContain("System.loadLibrary(\"studyguide_llama_jni\")");
+    for (const name of ["context(", "threads(", "maxTokens(", "modelPath(", "prompt("]) {
+      expect(engine).toContain(`fun ${name}`);
+      expect(test).toContain(`LlamaParams.${name}`);
+    }
+  });
+});
+
 describe("models panel", () => {
   const panelSource = () => readFileSync(new URL("../src/AiPanel.tsx", import.meta.url), "utf8");
 

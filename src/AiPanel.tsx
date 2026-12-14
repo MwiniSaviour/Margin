@@ -931,14 +931,16 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
     && (offline?.partialBytes ?? 0) > 0;
   const verifying = offline?.modelState === "verifying" || progress?.phase === "verify";
   const total = progress?.total || model?.sizeBytes || 0;
-  const at = progress?.at ?? (resuming || partial ? offline?.partialBytes ?? 0 : 0);
+  const at = progress?.at ?? (verifying ? total : resuming || partial ? offline?.partialBytes ?? 0 : 0);
   const percent = total ? Math.min(100, Math.round(at / total * 100)) : 0;
   const inProgress = busy || resuming || verifying || offline?.modelState === "downloading";
   const showProgress = inProgress || !!progress;
-  const hasProgress = !!progress && total > 0;
+  const hasBytes = !!progress && total > 0;
+  const hasPartial = (resuming || partial) && total > 0 && (offline?.partialBytes ?? 0) > 0;
+  const indeterminate = !hasBytes && !hasPartial && !verifying;
   const progressText = verifying ? "Verifying the model…"
     : resuming ? `Resuming download… ${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
-      : hasProgress ? `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
+      : !indeterminate ? `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
       : "Preparing model…";
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
@@ -951,7 +953,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
       </div>
       {showProgress ? (
         <div className="local-progress" role="status">
-          <div><span style={{ width: hasProgress ? `${percent}%` : "100%", opacity: hasProgress ? 1 : 0.35 }} /></div>
+          <div><span style={{ width: indeterminate ? "100%" : `${percent}%`, opacity: indeterminate ? 0.35 : 1 }} /></div>
           <small>{progressText}</small>
           {busy && <button className="link small" onClick={onCancel}>Cancel</button>}
         </div>
@@ -2917,6 +2919,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               <button className="btn ghost" disabled={hfBusy} onClick={() => void scanModels()}>{hfBusy ? "Scanning…" : "Scan for models"}</button>
             </div>
             {hfScannedAt && <p className="fine">live · {new Date(hfScannedAt).toLocaleTimeString()}</p>}
+            {hfScannedAt && hfResults.length === 0 && <p className="fine">No models found — try another search.</p>}
             <div className="model-results">
               {hfResults.map(entry => {
                 const reason = hfPullBlockReason(entry, window.studyGuideDesktop?.platform === "android");

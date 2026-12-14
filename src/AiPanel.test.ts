@@ -851,6 +851,22 @@ describe("offline runtime setup messaging", () => {
     expect(text()).toContain("1.0 GB");
     expect([...container.querySelectorAll("button")].map(button => button.textContent)).not.toContain("Download Small model");
   });
+
+  it("fills the progress bar to the real percentage when resuming without a progress event", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "resuming", partialBytes: 450_000_000 }) });
+    const bar = container.querySelector<HTMLElement>(".local-progress > div span")!;
+    expect(bar.style.width).toBe("45%");
+    expect(bar.style.opacity).toBe("1");
+    expect(text()).toContain("Resuming download… 45% of 1.0 GB");
+  });
+
+  it("shows a complete bar while verifying before any progress event arrives", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "verifying" }) });
+    const bar = container.querySelector<HTMLElement>(".local-progress > div span")!;
+    expect(bar.style.width).toBe("100%");
+    expect(bar.style.opacity).toBe("1");
+    expect(text()).toContain("Verifying the model");
+  });
 });
 
 describe("bounded provider context", () => {
@@ -1080,6 +1096,20 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { for (const fn of [...listeners]) fn({ id: asks.at(-1)?.id ?? "id-1", type, ...extra }); });
   };
   const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+  const scanInModelsDrawer = async (models: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[]) => {
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      hfScan: async () => ({ ok: true, models }),
+    });
+    await mount();
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[title="Choose a model"]')!.click(); });
+    await act(async () => {
+      [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Add a model")!.click();
+    });
+    await act(async () => {
+      [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Scan for models"))!.click();
+    });
+    return () => document.body.querySelector(".model-drawer")!;
+  };
 
   it("keeps the offline download busy after byte progress reaches 100% until the native call resolves", async () => {
     let emitProgress: (progress: { id: string; at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string }) => void = () => {};
@@ -1126,6 +1156,20 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { setter.call(select, "custom"); select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(document.body.querySelector('input[aria-label="API key"]')).not.toBeNull();
     expect(document.body.querySelector('input[aria-label="Endpoint address"]')).not.toBeNull();
+  });
+
+  it("explains an empty model scan instead of showing only the live timestamp", async () => {
+    const drawer = await scanInModelsDrawer([]);
+    expect(drawer().textContent).toContain("live ·");
+    expect(drawer().textContent).toContain("No models found — try another search.");
+  });
+
+  it("renders a scanned model in the Models drawer", async () => {
+    const drawer = await scanInModelsDrawer([{
+      id: "Qwen/Qwen3-0.6B", downloads: 1234, size: 600_000_000, ollamaCompatible: true,
+    }]);
+    expect(drawer().textContent).toContain("Qwen/Qwen3-0.6B");
+    expect(drawer().textContent).not.toContain("No models found");
   });
 
   it("clears a web notice when the answer finishes or is stopped", async () => {

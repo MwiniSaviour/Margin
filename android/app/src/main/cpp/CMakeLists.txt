@@ -20,6 +20,13 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${LLAMA_CPP_SOURCE}" "${CMAKE_BINARY_DIR}/llama.cpp")
 
+# Android extracts only lib*.so from an APK; versioned sonames such as libllama.so.1 are not installed.
+foreach(target llama ggml ggml-base)
+    if(TARGET ${target})
+        set_target_properties(${target} PROPERTIES VERSION "" SOVERSION "")
+    endif()
+endforeach()
+
 add_library(studyguide_llama_jni SHARED llama_jni.cpp)
 target_compile_features(studyguide_llama_jni PRIVATE cxx_std_17)
 target_compile_options(studyguide_llama_jni PRIVATE -Wno-deprecated-declarations)

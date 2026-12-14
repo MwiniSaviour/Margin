@@ -913,7 +913,7 @@ export function measuredPerformanceLine(offline: OfflineRuntimeStatus | null): s
   if (typeof firstToken === "number" && Number.isFinite(firstToken) && firstToken > 0) parts.push(`first token ${firstToken.toFixed(1)} s`);
   if (!parts.length) return "";
   if (offline?.backend) parts.push(offline.backend.toUpperCase());
-  return `Measured: ${parts.join(" · ")}`;
+  return `Probe (32 tokens): ${parts.join(" · ")}`;
 }
 
 export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {

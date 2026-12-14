@@ -359,7 +359,7 @@ describe("mobile AI adapter", () => {
       status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
       localStatus: vi.fn(async () => []),
       ask: vi.fn(async () => true),
-      llamaAsk: vi.fn(async () => true),
+      llamaAsk: vi.fn(async () => ({ ok: true, engine: "llama.cpp" })),
       cancel: vi.fn(async () => true),
       visionDescribe: vi.fn(async () => ({ ok: true })),
       addListener: vi.fn(async () => ({ remove: () => {} })),

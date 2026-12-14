@@ -163,7 +163,7 @@ export interface MobilePlugin {
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
-  llamaAsk?(request: Record<string, unknown>): Promise<boolean>;
+  llamaAsk?(request: Record<string, unknown>): Promise<{ ok: boolean; engine?: string; error?: string }>;
   hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
   hfModel?(id: string): Promise<HfPhoneFile>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
@@ -390,7 +390,10 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
           maxTokens: request.maxOutputTokens ?? 2048,
           moeCacheBytes: 0,
         };
-        return plugin.llamaAsk(llamaRequest).catch(error => {
+        return plugin.llamaAsk(llamaRequest).then(result => {
+          if (!result.ok && result.error) throw new Error(result.error);
+          return true;
+        }).catch(error => {
           scheduleIdleUnload();
           throw error;
         });

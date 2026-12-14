@@ -725,13 +725,13 @@ describe("offline runtime setup messaging", () => {
         decodeTokensPerSecond: 6.24, timeToFirstTokenSeconds: 1.42 }),
     });
     expect(text()).toContain("is installed");
-    expect(text()).toContain("Measured: 6.2 tok/s · first token 1.4 s · GPU");
+    expect(text()).toContain("Probe (32 tokens): 6.2 tok/s · first token 1.4 s · GPU");
   });
 
   it("shows no measured line when no measurement is available", async () => {
     await renderSetup({ offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu" }) });
     expect(text()).toContain("is installed");
-    expect(text()).not.toContain("Measured:");
+    expect(text()).not.toContain("Probe (32 tokens):");
   });
 
   it("hides local endpoint errors while the built-in model is downloading", async () => {

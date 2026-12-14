@@ -338,7 +338,12 @@ class ModelSessionManager(private val context: Context, private val store: Model
                 if (desired == SpeculativeDecodingMode.ADAPTIVE && handle.mode == SpeculativeDecodingMode.ADAPTIVE) {
                     val off = buildWithFallback(path, candidate, false, SpeculativeDecodingMode.OFF).also { opened.add(it.engine) }
                     val offResult = probe(off.engine)
-                    if (!result.answered || offResult.answered && offResult.tokensPerSecond > result.tokensPerSecond) {
+                    val measuredRegression = if (result.decodeTokensPerSecond > 0 && offResult.decodeTokensPerSecond > 0) {
+                        offResult.decodeTokensPerSecond > result.decodeTokensPerSecond
+                    } else {
+                        offResult.tokensPerSecond > result.tokensPerSecond
+                    }
+                    if (!result.answered || measuredRegression) {
                         handle = off
                         result = offResult
                     }
@@ -518,7 +523,7 @@ class StudyGuideAiPlugin : Plugin() {
 
     override fun handleOnDestroy() {
         try { context.unregisterReceiver(readingReceiver) } catch (_: Exception) { }
-        synchronized(llama) { llama.close() }
+        executor.execute { synchronized(llama) { llama.close() } }
         recognizer?.destroy()
         recognizer = null
         textToSpeech?.shutdown()
@@ -900,10 +905,9 @@ class StudyGuideAiPlugin : Plugin() {
         }
         val document = call.getObject("document") ?: JSObject()
         val messages = call.getArray("messages") ?: JSArray()
-        val prompt = call.getString("question")?.takeIf { it.isNotBlank() }
-            ?: promptFrom(document, messages)
-        val nCtx = call.getInt("nCtx") ?: 2048
-        val threads = call.getInt("threads") ?: Runtime.getRuntime().availableProcessors().coerceIn(3, 4)
+        val prompt = promptFrom(document, messages)
+        val nCtx = (call.getInt("nCtx") ?: 2048).coerceAtMost(ModelSessionManager.MAX_NUM_TOKENS)
+        val threads = call.getInt("threads") ?: Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
         val maxTokens = call.getInt("maxTokens") ?: 2048
         val moeCacheBytes = call.getLong("moeCacheBytes") ?: 0L
         executor.execute {
@@ -929,6 +933,7 @@ class StudyGuideAiPlugin : Plugin() {
     @PluginMethod
     fun cancel(call: PluginCall) {
         try { remoteConnection.getAndSet(null)?.disconnect() } catch (_: Exception) { }
+        if (llama.isOpen) llama.cancel()
         post(call) { sessions.cancel(); JSObject().put("ok", true) }
     }
 

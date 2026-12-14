@@ -23,6 +23,7 @@ struct Session {
 
 std::mutex sessions_mutex;
 std::unordered_map<jlong, Session> sessions;
+std::unordered_map<jlong, std::atomic<bool> *> cancel_flags;
 std::atomic<jlong> next_handle{1};
 std::atomic<int> backend_users{0};
 
@@ -95,6 +96,25 @@ std::string detokenize(const llama_vocab * vocab, llama_token token) {
         }
         buffer.resize(needed);
     }
+}
+
+bool complete_utf8(const std::string & text) {
+    size_t index = 0;
+    while (index < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[index]);
+        size_t continuation = 0;
+        if (lead < 0x80) continuation = 0;
+        else if ((lead & 0xE0) == 0xC0) continuation = 1;
+        else if ((lead & 0xF0) == 0xE0) continuation = 2;
+        else if ((lead & 0xF8) == 0xF0) continuation = 3;
+        else return false;
+        if (index + continuation >= text.size()) return false;
+        for (size_t offset = 1; offset <= continuation; ++offset) {
+            if ((static_cast<unsigned char>(text[index + offset]) & 0xC0) != 0x80) return false;
+        }
+        index += continuation + 1;
+    }
+    return true;
 }
 
 }  // namespace
@@ -234,12 +254,28 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeGenerate(JNIEnv * env, jclass
             offset += step;
         }
 
+        std::atomic<bool> * cancel_flag = nullptr;
+        {
+            std::lock_guard<std::mutex> guard(sessions_mutex);
+            auto found_flag = cancel_flags.find(handle);
+            if (found_flag == cancel_flags.end()) {
+                found_flag = cancel_flags.emplace(handle, new std::atomic<bool>(false)).first;
+            }
+            cancel_flag = found_flag->second;
+            cancel_flag->store(false);
+        }
+
+        bool cancelled = false;
+        std::string pending;
         for (int32_t produced = 0; produced < budget; ++produced) {
-            if (env->ExceptionCheck()) break;
+            if (env->ExceptionCheck() || cancel_flag->load()) { cancelled = true; break; }
             const llama_token id = llama_sampler_sample(session.sampler, session.context, -1);
             if (llama_vocab_is_eog(vocab, id)) break;
-            const std::string piece = detokenize(vocab, id);
-            notify(env, callback, methods.delta, piece.c_str());
+            pending += detokenize(vocab, id);
+            if (complete_utf8(pending)) {
+                notify(env, callback, methods.delta, pending.c_str());
+                pending.clear();
+            }
             if (env->ExceptionCheck()) break;
 
             llama_batch batch = llama_batch_get_one(const_cast<llama_token *>(&id), 1);
@@ -247,7 +283,9 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeGenerate(JNIEnv * env, jclass
                 throw std::runtime_error("Generation could not continue.");
             }
         }
-        if (!env->ExceptionCheck()) notify(env, callback, methods.done, nullptr);
+        if (cancelled) notify(env, callback, methods.error, "Cancelled");
+        else if (!env->ExceptionCheck() && pending.empty()) notify(env, callback, methods.done, nullptr);
+        else if (!env->ExceptionCheck()) notify(env, callback, methods.error, "Incomplete UTF-8 output.");
     } catch (const std::exception & error) {
         if (!env->ExceptionCheck()) notify(env, callback, methods.error, error.what());
     }
@@ -259,8 +297,20 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeGenerate(JNIEnv * env, jclass
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_app_studyguide_reader_phone_LlamaEngine_nativeCancel(JNIEnv *, jclass, jlong handle) {
+    std::lock_guard<std::mutex> guard(sessions_mutex);
+    const auto found = cancel_flags.find(handle);
+    if (found != cancel_flags.end()) found->second->store(true);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_app_studyguide_reader_phone_LlamaEngine_nativeClose(JNIEnv *, jclass, jlong handle) {
     std::lock_guard<std::mutex> guard(sessions_mutex);
+    const auto flag = cancel_flags.find(handle);
+    if (flag != cancel_flags.end()) {
+        delete flag->second;
+        cancel_flags.erase(flag);
+    }
     const auto found = sessions.find(handle);
     if (found == sessions.end()) return;
     destroy(found->second);

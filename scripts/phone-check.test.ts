@@ -117,9 +117,40 @@ describe("llama.cpp JNI build", () => {
     expect(block).toContain(".endsWith(\".gguf\", true)");
     expect(block).toContain("LlamaEngine.Callback");
     expect(block).toContain("Q4_K_M");
-    expect(block).toContain("Runtime.getRuntime().availableProcessors().coerceIn(3, 4)");
+    expect(block).toContain("Runtime.getRuntime().availableProcessors().coerceIn(1, 4)");
     expect(source.slice(source.indexOf("fun ask(call: PluginCall)"), source.indexOf("fun llamaAsk(")))
       .toContain("sessions.ask(found.path");
+  });
+
+  it("uses document context and measured decode rate for GGUF/MTP decisions", () => {
+    const source = pluginSource();
+    const llama = source.slice(source.indexOf("fun llamaAsk("), source.indexOf("fun cancel(call: PluginCall)"));
+    expect(llama).toContain("val prompt = promptFrom(document, messages)");
+    expect(llama).not.toContain("getString(\"question\")");
+    const prepare = source.slice(source.indexOf("fun prepare("), source.indexOf("fun ask(modelPath"));
+    expect(prepare).toContain("offResult.decodeTokensPerSecond > result.decodeTokensPerSecond");
+  });
+
+  it("stages unversioned sonames so release APKs can load the engine", () => {
+    const source = script();
+    expect(source).toContain("/libllama.so");
+    expect(source).toContain("/libggml.so");
+    expect(source).toContain("/libggml-base.so");
+    expect(source).toContain("data.replace");
+    const jni = readFileSync(new URL("../android/app/src/main/jniLibs/arm64-v8a/libstudyguide_llama_jni.so", import.meta.url));
+    expect(jni.includes(Buffer.from("libllama.so.\0"))).toBe(false);
+    expect(jni.includes(Buffer.from("libllama.so\0"))).toBe(true);
+  });
+
+  it("supports cancellation and UTF-8-safe detokenization", () => {
+    const source = jni();
+    expect(source).toContain("nativeCancel");
+    expect(source).toContain("complete_utf8");
+    expect(source).toContain("cancel_flag->load()");
+    const engine = readFileSync(new URL(
+      "../android/app/src/main/java/app/studyguide/reader/phone/LlamaEngine.kt", import.meta.url), "utf8");
+    expect(engine).toContain("fun cancel()");
+    expect(engine).toContain("nativeCancel(active)");
   });
 
   it("enables lazy PLE placement and a sized expert cache in JNI", () => {

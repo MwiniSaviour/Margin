@@ -73,12 +73,19 @@ class LlamaEngine {
         nativeGenerate(active, LlamaParams.prompt(prompt), LlamaParams.maxTokens(maxTokens), callback)
     }
 
+    fun cancel() {
+        val active = handle
+        if (active != 0L) nativeCancel(active)
+    }
+
     fun close() {
         val active = handle
         if (active == 0L) return
         handle = 0L
         nativeClose(active)
     }
+
+    private external fun nativeCancel(handle: Long)
 
     private external fun nativeOpen(modelPath: String, nCtx: Int, threads: Int, moeCacheBytes: Long): Long
     private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, callback: Callback)

@@ -72,11 +72,25 @@ cmake -S "$ROOT/android/app/src/main/cpp" -B "$BUILD_DIR" \
 cmake --build "$BUILD_DIR" --target studyguide_llama_jni --parallel "$JOBS"
 
 cp -f "$BUILD_DIR"/libstudyguide_llama_jni.so "$JNI_DIR"/
-cp -f "$BUILD_DIR"/bin/libllama.so.1 "$JNI_DIR"/
-cp -f "$BUILD_DIR"/bin/libggml.so.1 "$JNI_DIR"/
-cp -f "$BUILD_DIR"/bin/libggml-base.so.1 "$JNI_DIR"/
+cp -f "$BUILD_DIR"/bin/libllama.so. "$JNI_DIR"/libllama.so
+cp -f "$BUILD_DIR"/bin/libggml.so. "$JNI_DIR"/libggml.so
+cp -f "$BUILD_DIR"/bin/libggml-base.so. "$JNI_DIR"/libggml-base.so
 cp -f "$BUILD_DIR"/bin/libggml-cpu-*.so "$JNI_DIR"/
 cp -f "$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI_DIR"/
+
+# CMake emits SONAME/DT_NEEDED with a trailing dot when VERSION is empty. Android
+# extracts only lib*.so, so normalize those bytes to a plain NUL-terminated name.
+python3 - "$JNI_DIR" <<'PY'
+from pathlib import Path
+import sys
+jni = Path(sys.argv[1])
+for library in jni.glob('*.so*'):
+    data = library.read_bytes()
+    for name in ('libllama.so', 'libggml.so', 'libggml-base.so'):
+        data = data.replace((name + '.').encode() + b'\0', name.encode() + b'\0\0')
+    library.write_bytes(data)
+PY
+
 if command -v llvm-strip >/dev/null 2>&1; then
     for library in "$JNI_DIR"/*.so*; do llvm-strip --strip-unneeded "$library" || true; done
 fi

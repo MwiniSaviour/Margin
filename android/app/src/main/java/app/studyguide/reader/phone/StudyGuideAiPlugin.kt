@@ -578,20 +578,35 @@ class StudyGuideAiPlugin : Plugin() {
             ?: throw IllegalArgumentException("A search term is required.")
         val maxBytes = call.getDouble("maxBytes")?.toLong() ?: Long.MAX_VALUE
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val results = JSONArray(hfGet("/api/models?search=$encoded&filter=litertlm&limit=12&sort=downloads&blobs=true"))
+        val results = JSONArray(hfGet("/api/models?search=$encoded&filter=litertlm&limit=12&sort=downloads"))
         val models = JSArray()
+        val idPattern = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+        val shaPattern = Regex("^[a-f0-9]{64}$")
+        var lookups = 0
         for (i in 0 until results.length()) {
+            if (lookups >= 8) break
             val item = results.optJSONObject(i) ?: continue
             val id = item.optString("id", "")
-            if (id.isBlank()) continue
-            val siblings = item.optJSONArray("siblings") ?: JSONArray()
+            if (id.isBlank() || !idPattern.matches(id)) continue
+            lookups++
+            val detail = try {
+                JSONObject(hfGet("/api/models/$id?blobs=true"))
+            } catch (error: Exception) {
+                continue
+            }
+            val siblings = detail.optJSONArray("siblings") ?: continue
             var size = 0L
             for (j in 0 until siblings.length()) {
                 val file = siblings.optJSONObject(j) ?: continue
                 val name = file.optString("rfilename", "")
                 if (!(name.endsWith(".litertlm") || name.endsWith(".gguf"))) continue
-                val candidate = file.optJSONObject("lfs")?.optLong("size", 0) ?: 0L
-                if (candidate in 1..maxBytes && (size == 0L || candidate < size)) size = candidate
+                val lfs = file.optJSONObject("lfs") ?: continue
+                if (!shaPattern.matches(lfs.optString("sha256", ""))) continue
+                val candidate = lfs.optLong("size", 0)
+                if (candidate in 1..maxBytes) {
+                    size = candidate
+                    break
+                }
             }
             if (size == 0L) continue
             models.put(JSObject().put("id", id).put("downloads", item.optInt("downloads", 0))

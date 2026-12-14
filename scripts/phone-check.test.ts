@@ -39,6 +39,13 @@ describe("native phone runtime guards", () => {
     const source = pluginSource();
     expect(source.slice(source.indexOf("fun hfSearch("), source.indexOf("fun hfModel("))).toContain("getDouble(\"maxBytes\")");
   });
+
+  it("sizes HF search results from per-model blob lookups, not search siblings", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun hfSearch("), source.indexOf("fun hfModel("));
+    expect(block).toContain("/api/models/$id?blobs=true");
+    expect(block).not.toContain("item.optJSONArray(\"siblings\")");
+  });
 });
 
 describe("models panel", () => {

@@ -318,8 +318,9 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     localRoute: async () => ({ ok: true, names: [] }),
     hfScan: async (query, maxBytes) => {
       if (!plugin.hfSearch) return { ok: false, error: "Model browsing is unavailable here." };
+      const search = !query?.trim() || query.trim() === "chat" ? "qwen" : query;
       try {
-        const result = await plugin.hfSearch(query, Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000);
+        const result = await plugin.hfSearch(search, Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000);
         if (!result.ok) return { ok: false, error: result.error || "Model browsing failed." };
         return { ok: true, models: (result.models ?? []).map(model => ({
           id: model.id, downloads: Number(model.downloads) || 0,

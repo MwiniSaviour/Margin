@@ -191,6 +191,32 @@ describe("mobile AI adapter", () => {
     expect(plugin.hfSearch).toHaveBeenCalledWith("qwen", 1_000_000_000);
   });
 
+  it("normalizes the drawer's default and empty HF queries to qwen and maps results", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, models: [
+        { id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false },
+      ] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    const result = await ai.hfScan("chat", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenCalledWith("qwen", 1_000_000_000);
+    expect(result.models).toEqual([{
+      id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false,
+    }]);
+    await ai.hfScan("", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith("qwen", 1_000_000_000);
+    await ai.hfScan("   ", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith("qwen", 1_000_000_000);
+    await ai.hfScan("llama", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith("llama", 1_000_000_000);
+  });
+
   it("pulls a pinned Hugging Face file into phone storage", async () => {
     const plugin = {
       status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),

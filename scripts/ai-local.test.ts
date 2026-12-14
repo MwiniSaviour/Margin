@@ -71,6 +71,10 @@ describe("ask notices", () => {
   it("keeps notices for genuine transient events", () => {
     expect(source).toContain("Native web search is only available with Gemini");
   });
+
+  it("unloads tracked local models when the app quits", () => {
+    expect(source).toContain("void local.unloadAll()");
+  });
 });
 
 describe("local output budget", () => {
@@ -163,13 +167,13 @@ describe("local context budgets", () => {
     expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
   });
 
-  it("reports when the fixed prompt cannot fit the runtime context", () => {
-    const format = { kind: "exam", mode: "standard", examType: "standard", count: 3 };
+  it("uses compact exam instructions so papers fit a small runtime context", () => {
+    const format = { kind: "exam", mode: "exam", examType: "standard", count: 3 };
     const document = { name: "notes.pdf", text: "[Page 1]\nHello.\n\n", truncated: false, recognized: false, responseFormat: format };
-    const planned = local.planLocalRequest("m", document, [{ role: "user", content: "Generate" }], 1024, 4096);
-    expect(planned.fits).toBe(false);
-    expect(planned.promptTokens).toBeGreaterThan(400);
-    expect(planned.promptTokens + planned.max_tokens).toBeGreaterThan(planned.contextTokens - 128);
+    const planned = local.planLocalRequest("m", document, [{ role: "user", content: "Generate" }], 2048, 4096);
+    expect(planned.fits).toBe(true);
+    expect(planned.promptTokens + planned.max_tokens).toBeLessThanOrEqual(planned.contextTokens);
+    expect(planned.messages[0].content).toContain("Return only one JSON paper object");
   });
 
   it("uses a compact exam prompt with clue guidance for local models", () => {
@@ -239,11 +243,14 @@ describe("local passage and page text", () => {
     expect(JSON.parse(empty.mock.calls[0][1].body).messages[2].content).toContain("selectedPassage");
   });
 
-  it("keeps a bounded evidence pack intact for local requests", () => {
+  it("bounds an evidence pack to the local budget", () => {
     const pack = "[Page 2]\nTerns nest along the coast.\n\n[Page 5]\nMigration follows the shoreline.";
     const selected = { role: "user" as const, content: "Generate a quiz", context: { page: 2, text: "Terns" } };
     const scoped = local.localDocument({ ...document, text: pack, contextPack: true }, [selected], 40);
-    expect(scoped.text).toBe(pack);
+    expect(scoped.text.length).toBeLessThanOrEqual(40);
+    expect(scoped.text).toContain("[Page 2]");
+    expect(scoped.truncated).toBe(true);
+    expect(scoped.localCompact).toBe(true);
     expect(scoped.passageIncluded).toBeUndefined();
   });
 
@@ -299,6 +306,38 @@ describe("local context planning", () => {
     expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
     expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
     expect(JSON.parse(body.messages[1].content).document.text.length).toBeLessThan(long.text.length);
+  });
+
+  it("fits an evidence pack into a small local context instead of failing", async () => {
+    const fetch = vi.fn(async () => reply());
+    const pack = "[Page 2]\n" + "Terns nest along the coast. ".repeat(700);
+    await ask(fetch, { contextTokens: 4096, maxOutputTokens: 4096,
+      document: { ...document, text: pack, contextPack: true } });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.messages[0].content).toContain("offline reading assistant");
+    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+    expect(JSON.parse(body.messages[1].content).document.text.length).toBeLessThan(pack.length);
+  });
+
+  it("unloads tracked Ollama models when asked", async () => {
+    const fetch = vi.fn(async () => reply());
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "qwen2.5:1.5b", document,
+      messages: [{ role: "user", content: "Explain" }] }, () => {}, new AbortController().signal);
+    await runtime.unloadAll();
+    const unload = fetch.mock.calls.find((call: unknown[]) => JSON.parse(String(call[1].body)).keep_alive === 0);
+    expect(unload).toBeTruthy();
+  });
+
+  it("reports Ollama model context length for local model choices", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/api/tags")) return new Response(JSON.stringify({ models: [{ name: "qwen2.5:1.5b", size: 1_000_000 }] }));
+      if (String(url).includes("/api/show")) return new Response(JSON.stringify({ modelinfo: { "llama.context_length": 32768 } }));
+      return reply();
+    });
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const statuses = await runtime.status();
+    expect(statuses[0].models[0].contextTokens).toBe(32768);
   });
 
   it("does not send a context option to a non-Ollama runtime", async () => {

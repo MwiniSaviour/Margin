@@ -53,7 +53,7 @@ function countZipEntries(bytes, limits) {
 // interpretation of the archive can't authorize additional reads. No entry is extracted to a filesystem path.
 async function boundedParts(bytes, limits = DOCX_LIMITS) {
   const count = countZipEntries(bytes, limits);
-  const zip = await JSZip.loadAsync(bytes);
+  const zip = await JSZip.loadAsync(Uint8Array.from(bytes).buffer);
   const entries = Object.values(zip.files);
   if (entries.length !== count) throw invalidZip(); // duplicate or aliased names
   const parts = new Map();

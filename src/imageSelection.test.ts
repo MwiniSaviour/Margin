@@ -5,6 +5,7 @@ import { renderRegion, type ImageTarget } from "./ImageViewer";
 import type { PDFDocumentProxy } from "./pdf";
 import {
   buildImageDocumentText,
+  buildTextPassageDocumentText,
   cropRectForRegion,
   displayRectFor,
   isUsableRegion,
@@ -96,6 +97,24 @@ describe("image context payload", () => {
     expect(messages[0].content).toContain("selected image region");
     expect(messages[0].content).toContain("not the whole page");
     expect(messages[0].content).not.toContain("base64");
+  });
+});
+
+describe("text passage context payload", () => {
+  it("labels the selected text, selected page and surrounding pages", () => {
+    const text = buildTextPassageDocumentText({ pageNumber: 3, text: "preliminary",
+      pageText: "The revised wording was considered preliminary.",
+      surroundingText: "[Page 2]\nEarlier wording.\n\n[Page 4]\nFinal wording." });
+    expect(text).toContain("[Selected text - page 3]\npreliminary");
+    expect(text).toContain("[Page 3 - selected page text]\nThe revised wording was considered preliminary.");
+    expect(text).toContain("[Surrounding page text]\n[Page 2]\nEarlier wording.");
+  });
+
+  it("keeps a bounded payload when page text is very long", () => {
+    const text = buildTextPassageDocumentText({ pageNumber: 3, text: "preliminary",
+      pageText: "word ".repeat(10_000), surroundingText: "[Page 4]\nnext" });
+    expect(text.length).toBeLessThanOrEqual(8_000);
+    expect(text).toContain("[Selected text - page 3]");
   });
 });
 

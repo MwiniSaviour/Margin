@@ -67,7 +67,7 @@ interface AiStatus {
 }
 
 interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
-interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" | "phone" }
+interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" | "phone"; contextTokens?: number }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
 interface SpeechModelStatus {
   kind: "asr" | "tts";

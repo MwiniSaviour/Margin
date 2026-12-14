@@ -28,6 +28,7 @@ import { buildFallbackPaper } from "./examFallback";
 
 import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS, pagesFromDocumentText, spreadDocumentText, type DocText } from "./documentText";
+import { buildTextPassageDocumentText, pageTextFromDocument, surroundingPageText } from "./imageSelection";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
 import { clipboardImages, imagesFromFiles } from "./noteImages";
@@ -622,6 +623,16 @@ export function offlineContextTokensForAsk(
 ): number {
   if (runtimeChoice === "ollama") return fallback;
   return offline?.runtime?.contextTokens ?? offline?.model?.contextTokens ?? fallback;
+}
+
+export function askContextTokens(
+  offline: OfflineRuntimeStatus | null,
+  fallback: number,
+  runtimeChoice: "bundled" | "ollama",
+  localModel?: { contextTokens?: number } | null,
+): number {
+  if (runtimeChoice === "ollama") return localModel?.contextTokens ?? fallback;
+  return offlineContextTokensForAsk(offline, fallback, runtimeChoice);
 }
 
 export function examContextTokensFor(offline: OfflineRuntimeStatus | null, runtimeChoice: "bundled" | "ollama"): number {
@@ -1346,7 +1357,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? examContextTokens : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+      contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokens, runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
@@ -1391,7 +1402,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? examContextTokensFor(offline, runtimeChoice) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+      contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokensFor(offline, runtimeChoice), runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       image: imageCapable ? request.image : undefined,
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
       webSearch: { mode: effectiveWebModeValue, query: "" },
@@ -1660,13 +1671,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const session = ocrSession(pdf);
       const extracted = await documentText(pdf);
       if (preparing.current !== id) return;
-      const currentDocument = turnContext
-        ? {
-            text: documentTextForTurn(extracted.text, turnContext),
-            truncated: extracted.truncated || !!turnContext.text?.trim(),
-            recognized: extracted.recognized || !!session && (session.embedded.has(turnContext.page) || !!session.pages.get(turnContext.page)?.length),
-          }
-        : extracted;
+      let currentDocument: DocText = extracted;
+      if (turnContext) {
+        const selected = contextText(turnContext).trim();
+        const evidence = buildTextPassageDocumentText({ pageNumber: turnContext.page, text: selected,
+          pageText: pageTextFromDocument(extracted.text, turnContext.page),
+          surroundingText: surroundingPageText(extracted.text, turnContext.page) });
+        currentDocument = {
+          text: evidence,
+          truncated: extracted.truncated || !!selected,
+          recognized: extracted.recognized || !!session && (session.embedded.has(turnContext.page) || !!session.pages.get(turnContext.page)?.length),
+          contextPack: true,
+        };
+      }
       const others = course?.documents.filter(item => item.id !== docId) ?? [];
       const singleDocument = !turnContext && others.length === 0;
       const wikiInput = {
@@ -1739,7 +1756,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
         image: imageData || undefined,
         contextTokens: mode === "offline"
-          ? offlineContextTokensForAsk(offline, window.studyGuideDesktop?.platform === "android" ? PHONE_CONTEXT_TOKENS : 4096, runtimeChoice)
+          ? askContextTokens(offline, window.studyGuideDesktop?.platform === "android" ? PHONE_CONTEXT_TOKENS : 4096, runtimeChoice, localModel)
           : undefined,
         maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
         document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}), localCompact: mode === "offline" },

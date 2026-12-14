@@ -60,6 +60,7 @@ const mount = async () => {
       onImportFolder: vi.fn(async () => ({ imported: 0, skipped: 0 })),
       onUpdateCourse: vi.fn(),
       onOpenSettings: vi.fn(),
+      onQuickAdd: vi.fn(),
       onSample: vi.fn(),
       loading: false,
     }));
@@ -71,8 +72,8 @@ describe("library home page", () => {
   it("shows a subscription action after settings without a sidebar", async () => {
     await mount();
     expect(container.querySelector(".welcome-sidebar")).toBeNull();
-    const settings = [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Settings"));
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const settings = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Settings");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     expect(settings).toBeTruthy();
     expect(subscription).toBeTruthy();
     expect(subscription!.className).toContain("link");
@@ -83,7 +84,7 @@ describe("library home page", () => {
 
   it("opens the gold and silver subscription cards", async () => {
     await mount();
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.querySelector(".pay-card-option.silver")).toBeTruthy();
     expect(container.querySelector(".pay-card-option.gold")).toBeTruthy();
@@ -98,7 +99,7 @@ describe("library home page", () => {
 
   it("places the reference field directly below email as a gold strip", async () => {
     await mount();
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     const fields = [...container.querySelectorAll(".pay-field")];
     expect(fields[0].textContent).toContain("Email");
@@ -110,7 +111,7 @@ describe("library home page", () => {
 
   it("returns to the welcome page from the subscription breadcrumb", async () => {
     await mount();
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     const back = [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Back to library"));
     expect(back).toBeTruthy();
@@ -121,7 +122,7 @@ describe("library home page", () => {
   it("warns when offline and disables checkout", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     await mount();
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     const email = container.querySelector('input[type="email"]') as HTMLInputElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -155,7 +156,7 @@ describe("library home page", () => {
     }));
     await mount();
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.textContent).toContain("SUBSCRIPTION STATUS");
     expect(container.textContent).toContain("Expired");
@@ -167,7 +168,7 @@ describe("library home page", () => {
     vi.stubEnv("VITE_PAYMENTS_ENABLED", "1");
     vi.stubEnv("VITE_PAYMENTS_LICENSE_PUBLIC_KEY", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
     await mount();
-    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Subscription");
     await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.textContent).not.toContain("Payments are not available yet");
     expect(container.textContent).toContain("SUBSCRIPTION STATUS");

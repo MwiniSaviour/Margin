@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QuickDiscuss, QUICK_INITIAL_PROMPT, savedAnswerFromTurns, type QuickPassage, type QuickSavePayload } from "./quickDiscuss";
+import { QuickDiscuss, IMAGE_INITIAL_PROMPT, QUICK_INITIAL_PROMPT, savedAnswerFromTurns, type QuickPassage, type QuickSavePayload } from "./quickDiscuss";
 import { appendVisualNote, imageDiscussionNote, mergeStoredVisualNotes, type VisualNote } from "./visualNotes";
 import { createSavedDiscussion, validateSavedDiscussion, type SavedTurn } from "./discussionNotes";
 
@@ -145,7 +145,7 @@ describe("saving an image discussion", () => {
     expect(onSaveDiscussion).toHaveBeenCalledTimes(1);
     const saved = onSaveDiscussion.mock.calls[0][0];
     expect(saved.turns).toEqual([
-      { role: "user", content: "Describe the selected image region, not the whole page, and explain what it shows." },
+      { role: "user", content: IMAGE_INITIAL_PROMPT },
       { role: "assistant", content: ANSWER },
     ]);
     const record = createSavedDiscussion(saved.passage, saved.turns);
@@ -155,7 +155,7 @@ describe("saving an image discussion", () => {
 
   it("restores a saved image history without a second auto-ask", async () => {
     const turns: SavedTurn[] = [
-      { role: "user", content: "Describe the selected image region, not the whole page, and explain what it shows." },
+      { role: "user", content: IMAGE_INITIAL_PROMPT },
       { role: "assistant", content: ANSWER },
       { role: "user", content: "Is it a jellyfish?" },
       { role: "assistant", content: "Yes." },

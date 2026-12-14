@@ -902,7 +902,10 @@ function register(handle, send, { confirmLocal } = {}) {
     local = makeLocal();
     return { ok: true };
   });
-  app.once("before-quit", () => { if (offlineRuntime) void offlineRuntime.stop(); });
+  app.once("before-quit", () => {
+    if (offlineRuntime) void offlineRuntime.stop();
+    void local.unloadAll();
+  });
 
   handle("studyguide:ai-local-status", async (_event, endpoints) => {
     localEndpoints = Array.isArray(endpoints) ? endpoints : [];

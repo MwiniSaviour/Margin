@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
-import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionModel, type AiMode, type AiProvider } from "./ai";
+import { savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMode, savedProvider, savedVisionModel, type AiMode, type AiProvider } from "./ai";
 import { readSetting } from "./preferences";
-import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
+import { buildImageDocumentText, buildTextPassageDocumentText, type ImageSelection } from "./imageSelection";
 import { serializeRange, type SavedPassage, type SavedTurn } from "./discussionNotes";
 import "./imageAssistant.css";
 import { visionFailedMessage, visionUnavailableMessage } from "./visionSuggestion";
@@ -61,8 +61,10 @@ export function savedAnswerFromTurns(turns: QuickTurn[]): string {
     .slice(0, 2000);
 }
 
-export const QUICK_INITIAL_PROMPT = "Explain this passage in plain words.";
-export const IMAGE_INITIAL_PROMPT = "Describe the selected image region, not the whole page, and explain what it shows.";
+export const QUICK_INITIAL_PROMPT = "Explain the selected text in plain words, using the surrounding passage for context.";
+export const IMAGE_INITIAL_PROMPT = "Describe the selected image region, not the whole page, and explain what it means in this passage.";
+const LEGACY_QUICK_OPENING = "Explain this passage in plain words.";
+const LEGACY_IMAGE_OPENING = "Describe the selected image region, not the whole page, and explain what it shows.";
 const MAX_IMAGE_DATA_URL = 8_000_000;
 
 /** Only these online providers can inspect the crop itself; everything else uses a local VLM description. */
@@ -72,14 +74,17 @@ export function canAskWithImage(mode: AiMode, provider: AiProvider | "local" | "
 
 export function buildQuickMessages(passage: QuickPassage, turns: QuickTurn[] = []) {
   const first = passage.image
-    ? { role: "user" as const, content: `${IMAGE_INITIAL_PROMPT}\n[Page ${passage.page} · selected image region]` }
-    : { role: "user" as const, content: `${QUICK_INITIAL_PROMPT}\n[Page ${passage.page}]\n${passage.text}` };
+    ? { role: "user" as const, content: `${IMAGE_INITIAL_PROMPT}\n[Page ${passage.page} — selected image region]` }
+    : { role: "user" as const, content: `${QUICK_INITIAL_PROMPT}\n[Selected text - page ${passage.page}]\n${passage.text}` };
   const history = turns
     .filter(turn => turn.content.trim() && !turn.error)
     .map(turn => ({ role: turn.role, content: turn.content }));
   // Restored chats already asked the opening question; adding it again sends the same prompt twice.
-  const opening = passage.image ? IMAGE_INITIAL_PROMPT : QUICK_INITIAL_PROMPT;
-  const alreadyAsked = history.some(turn => turn.role === "user" && turn.content.startsWith(opening));
+  const openings = passage.image
+    ? [IMAGE_INITIAL_PROMPT, LEGACY_IMAGE_OPENING]
+    : [QUICK_INITIAL_PROMPT, LEGACY_QUICK_OPENING];
+  const alreadyAsked = history.some(turn => turn.role === "user"
+    && openings.some(opening => turn.content.startsWith(opening)));
   return alreadyAsked ? history : [first, ...history];
 }
 
@@ -298,15 +303,20 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       let provider: "local" | "agy" | AiProvider;
       let model = "";
       let baseUrl: string | undefined;
+      let contextTokens: number | undefined;
       if (mode === "offline") {
         const statuses = await ai.localStatus(savedLocalEndpoints());
         if (busyRef.current !== id) return;
-        const found = statuses.filter(status => status.ok)
-          .flatMap(status => status.models.map(modelInfo => ({ ...modelInfo, baseUrl: status.baseUrl })))[0];
+        const available = statuses.filter(status => status.ok)
+          .flatMap(status => status.models.map(modelInfo => ({ ...modelInfo, baseUrl: status.baseUrl })));
+        const saved = savedLocalModel();
+        const found = (saved && available.find(entry => entry.id === saved.id && entry.baseUrl === saved.baseUrl))
+          ?? available[0];
         if (!found) throw new Error("No local model is available.");
         provider = "local";
         model = found.id;
         baseUrl = found.baseUrl;
+        contextTokens = found.contextTokens;
       } else {
         const saved = savedProvider();
         provider = saved === "gemini" && savedGeminiMode() === "agy" ? "agy" : saved;
@@ -350,10 +360,13 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
             surroundingText: passage.surroundingText, description, imageAttached: withImage }),
           truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
       } else {
-        requestDocument = { name: `Passage p. ${passage.page}`, text: `[Page ${passage.page}]\n${passage.text}\n\n`, truncated: false, recognized: false };
+        requestDocument = { name: `Quick discussion p. ${passage.page}`,
+          text: buildTextPassageDocumentText({ pageNumber: passage.page, text: passage.text,
+            pageText: passage.pageText, surroundingText: passage.surroundingText }),
+          truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
       }
-      await ai.ask({ id, provider, model, baseUrl, image,
-        document: requestDocument,
+      await ai.ask({ id, provider, model, baseUrl, image, contextTokens,
+        document: { ...requestDocument, localCompact: mode === "offline" },
         messages: buildQuickMessages(passage, initial ? [] : nextHistory) });
     } catch (error) {
       setMessages(list => {
@@ -379,7 +392,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   const quote = passage.text.replace(/\s+/g, " ").trim();
 
   return <div className="quick-discuss" data-side={placement.side} data-pointer={placement.pointer.edge}
-    role="dialog" aria-label={passage.image ? "Image discussion" : "Passage discussion"}
+    role="dialog" aria-label={passage.image ? "Image discussion" : "Quick discussion"}
     style={{ left: placement.left, width: placement.width, maxHeight: placement.maxHeight,
       ...(placement.top !== undefined ? { top: placement.top } : {}),
       ...(placement.bottom !== undefined ? { bottom: placement.bottom } : {}),
@@ -387,7 +400,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     <header className="quick-discuss-head">
       <span className="quick-discuss-mark" aria-hidden="true"><Icon name="sparkle" size={14} /></span>
       <div className="quick-discuss-heading">
-        <strong>{passage.image ? "Image discussion" : "Passage discussion"}</strong>
+        <strong>{passage.image ? "Image discussion" : "Quick discussion"}</strong>
         <span>Page {passage.page}</span>
       </div>
       <button className="quick-discuss-close" aria-label="Close discussion" title="Close" onClick={onClose}>

@@ -66,6 +66,14 @@ function parseOllamaTags(json) {
     .map(row => ({ id: row.name, name: row.name, bytes: row.size, source: "ollama" }));
 }
 
+function parseOllamaContextLength(json) {
+  const info = json?.modelinfo && typeof json.modelinfo === "object" ? json.modelinfo : {};
+  for (const [key, value] of Object.entries(info)) {
+    if (/context_length$/i.test(key) && Number.isSafeInteger(value) && value >= 1024) return value;
+  }
+  return 0;
+}
+
 function parseLlamaModels(json) {
   const rows = Array.isArray(json?.data) ? json.data : [];
   return rows.filter(row => row && typeof row.id === "string" && /^[\x21-\x7e]{1,256}$/.test(row.id))
@@ -133,7 +141,11 @@ function estimateTokens(messages) {
 function localDocument(document, messages, maxChars) {
   const last = messages[messages.length - 1];
   const original = String(document?.text ?? "");
-  if (document?.contextPack) return document;
+  if (document?.contextPack) {
+    const capped = original.slice(0, maxChars);
+    return { ...document, text: capped, truncated: !!document?.truncated || capped.length < original.length,
+      localCompact: true };
+  }
   const selected = String(last?.context?.text ?? "");
   let full = original;
   let passageIncluded = false;
@@ -147,7 +159,7 @@ function localDocument(document, messages, maxChars) {
   }
   const capped = full.slice(0, maxChars);
   return { ...document, text: capped, truncated: !!document?.truncated || capped.length < full.length,
-    ...(passageIncluded ? { passageIncluded: true } : {}) };
+    localCompact: true, ...(passageIncluded ? { passageIncluded: true } : {}) };
 }
 
 function chatMessages(model, source, messages, maxOutputTokens) {
@@ -210,8 +222,12 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
     }
     resident.set(baseUrl, model);
   };
+  const unloadAll = async () => {
+    for (const [baseUrl, model] of [...resident.entries()]) await unload(baseUrl, model);
+  };
   return {
     endpoints: allowed,
+    unloadAll,
     async status() {
       const results = [];
       for (const endpoint of allowed) {
@@ -224,7 +240,19 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
             throw new Error(`status ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}`);
           }
           const json = await response.json();
-          const models = endpoint.kind === "ollama" ? parseOllamaTags(json) : parseLlamaModels(json);
+          let models = endpoint.kind === "ollama" ? parseOllamaTags(json) : parseLlamaModels(json);
+          if (endpoint.kind === "ollama" && models.length) {
+            models = await Promise.all(models.map(async (model) => {
+              try {
+                const shown = await fetchImpl(endpoint.baseUrl + "/api/show", {
+                  method: "POST", body: JSON.stringify({ name: model.id }), signal: AbortSignal.timeout(3000),
+                });
+                if (!shown.ok) return model;
+                const contextTokens = parseOllamaContextLength(await shown.json());
+                return contextTokens ? { ...model, contextTokens } : model;
+              } catch { return model; }
+            }));
+          }
           results.push({ kind: endpoint.kind, baseUrl: endpoint.baseUrl, ok: true, models });
         } catch (error) {
           results.push({ kind: endpoint.kind, baseUrl: endpoint.baseUrl, ok: false, models: [], error: friendlyProbeError(error) });

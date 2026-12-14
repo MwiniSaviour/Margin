@@ -694,6 +694,7 @@ export function Welcome({
             <button className="link" onClick={onQuickAdd} disabled={loading}
               aria-label="Add document" title="Add document"><Icon name="plus" size={16} /></button>
             <button className="link" onClick={onOpenUrl} disabled={loading} aria-label="Open from URL" title="Open from URL"><Icon name="link" size={14} /></button>
+            <button className="link" onClick={onSample} disabled={loading} aria-label="Sample document" title="Sample document"><Icon name="file" size={14} /></button>
             <button className="link" onClick={onOpenSettings} aria-label="Settings" title="Settings"><Icon name="settings" size={14} /></button>
             <button className="link" aria-label="Subscription" title="Subscription" onClick={() => setWelcomeView("pay")}>
               <Icon name="subscription" size={14} />

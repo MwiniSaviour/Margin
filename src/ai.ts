@@ -109,7 +109,7 @@ export function saveLocalEndpoints(endpoints: LocalEndpoint[]) {
   saveAiPreference("studyguide:ai-local-endpoints", JSON.stringify(endpoints.filter(validLocalEndpoint)));
 }
 
-export interface LocalModelChoice { id: string; name: string; baseUrl: string; bytes: number }
+export interface LocalModelChoice { id: string; name: string; baseUrl: string; bytes: number; contextTokens?: number }
 
 const LOCAL_MODEL_KEY = "studyguide:local-model";
 let localModelRaw: string | null = null;
@@ -117,11 +117,12 @@ let localModelChoice: LocalModelChoice | null = null;
 
 function validLocalModel(value: unknown): value is LocalModelChoice {
   if (!value || typeof value !== "object") return false;
-  const { id, name, baseUrl, bytes } = value as Partial<LocalModelChoice>;
+  const { id, name, baseUrl, bytes, contextTokens } = value as Partial<LocalModelChoice>;
   return typeof id === "string" && id.length > 0 && id.length <= 512
     && typeof name === "string" && name.length > 0 && name.length <= 200
     && typeof baseUrl === "string" && baseUrl.length <= 512
-    && typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0;
+    && typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0
+    && (contextTokens === undefined || (Number.isSafeInteger(contextTokens) && contextTokens >= 1024));
 }
 
 /** Stable snapshot for useSyncExternalStore: the same choice object until the stored string changes. */

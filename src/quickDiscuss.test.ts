@@ -13,11 +13,19 @@ import { restoreRange, serializeRange, type SavedRangeData } from "./discussionN
 describe("passage discussion", () => {
   const passage = { text: "A cell is the smallest unit of life.", page: 3 };
 
-  it("starts with a short explanation request for the passage", () => {
+  it("starts with a context-aware explanation request", () => {
     const messages = buildQuickMessages(passage, []);
     expect(messages).toHaveLength(1);
-    expect(messages[0].content).toContain("[Page 3]");
-    expect(messages[0].content).toMatch(/explain/i);
+    expect(messages[0].content).toContain("[Selected text - page 3]");
+    expect(messages[0].content).toMatch(/surrounding passage/i);
+  });
+
+  it("does not repeat the old opening question in saved chats", () => {
+    const messages = buildQuickMessages(passage, [
+      { role: "user", content: "Explain this passage in plain words.\n[Page 3]\nA cell is the smallest unit of life." },
+      { role: "assistant", content: "It is the basic unit." },
+    ]);
+    expect(messages).toHaveLength(2);
   });
 
   it("keeps the assistant replies and follow-up clarifications in order", () => {
@@ -257,7 +265,7 @@ describe("saving a restored text discussion", () => {
       { role: "assistant", content: "Earlier answer" },
       { role: "user", content: "What about tissue?" },
     ]);
-    expect(messages.filter(message => message.content.startsWith("Explain this passage"))).toHaveLength(1);
+    expect(messages.filter(message => message.content.startsWith("Explain the selected text"))).toHaveLength(1);
     expect(messages.at(-1)).toMatchObject({ role: "user", content: "What about tissue?" });
   });
 });

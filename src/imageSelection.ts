@@ -145,6 +145,33 @@ export interface ImageContextInput {
   imageAttached?: boolean;
 }
 
+const TEXT_PASSAGE_CHARS = 8_000;
+
+export interface TextPassageContextInput {
+  pageNumber: number;
+  text: string;
+  pageText?: string;
+  surroundingText?: string;
+}
+
+/** The document text sent with a text question: the selection, its page, and nearby pages. */
+export function buildTextPassageDocumentText({ pageNumber, text, pageText, surroundingText }: TextPassageContextInput): string {
+  let remaining = TEXT_PASSAGE_CHARS;
+  const section = (label: string, body: string) => {
+    if (remaining <= 0) return "";
+    const clipped = body.trim().slice(0, Math.max(0, remaining - label.length - 2));
+    const value = `${label}\n${clipped || "(No readable text.)"}`;
+    remaining -= value.length + 2;
+    return value;
+  };
+  const sections = [
+    section(`[Selected text - page ${pageNumber}]`, text || "(No selected text.)"),
+    section(`[Page ${pageNumber} - selected page text]`, pageText || "(No extractable text on this page.)"),
+  ];
+  if (surroundingText?.trim()) sections.push(section("[Surrounding page text]", surroundingText));
+  return sections.filter(Boolean).join("\n\n").slice(0, TEXT_PASSAGE_CHARS);
+}
+
 /** The document text sent with an image question: the crop's location, its interpretation and nearby pages. */
 export function buildImageDocumentText({ pageNumber, region, pageText, surroundingText, description, imageAttached }: ImageContextInput): string {
   const area = [

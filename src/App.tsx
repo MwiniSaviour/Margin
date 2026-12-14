@@ -209,8 +209,6 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
         aria-label={open ? "Close editing tools" : "Open editing tools"}
         aria-expanded={open}
         onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
         onClick={() => {
           if (suppressClick.current) { suppressClick.current = false; return; }
           onOpenChange(!open);
@@ -1477,6 +1475,26 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       pageText, surroundingText, pageTruncated, pageRecognized });
   };
 
+  const openTextPassage = async (base: QuickPassage) => {
+    const current = docRef.current;
+    let pageText = "";
+    let surroundingText = "";
+    let pageTruncated = false;
+    let pageRecognized = false;
+    if (current) {
+      try {
+        const text = await documentText(current.pdf);
+        if (docRef.current !== current) return;
+        pageText = pageTextFromDocument(text.text, base.page);
+        surroundingText = surroundingPageText(text.text, base.page);
+        pageTruncated = text.truncated;
+        pageRecognized = text.recognized;
+      } catch { /* no context available */ }
+    }
+    setQuickDiscussion(null);
+    setQuickPassage({ ...base, pageText, surroundingText, pageTruncated, pageRecognized });
+  };
+
   const clearImageAskAttachment = useCallback(() => setImageAskAttachment(null), []);
 
   const captureAndUseImage = async (target: ImageTarget, use: (selection: ImageSelection) => void | Promise<void>) => {
@@ -1793,9 +1811,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           const signal = beginOpen();
           setLoading(true); setError(null); setToast(`Converting ${source.name} to PDF…`);
           try {
-            const converted = /\.docx$/i.test(source.name)
-              ? await convertDocx(source.file, signal)
-              : await window.studyGuideDesktop!.openDocument(source.file);
+            const converted = source.file && window.studyGuideDesktop
+              ? await window.studyGuideDesktop.openDocument(source.file)
+              : await convertDocx(source.file, signal);
             if (signal.aborted) return;
             setToast(null);
             const name = "name" in converted ? converted.name : source.name.replace(/\.docx$/i, ".pdf");
@@ -2397,7 +2415,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                   onAsk={(mark: Mark) => askAbout(mark.text, mark.page + 1)}
                   onDiscussNote={(text, notePage) => {
                     setPinned(null);
-                    setQuickPassage({ text, page: notePage });
+                    void openTextPassage({ text, page: notePage });
                   }}
                   onAskNote={(text, notePage) => askAbout(text, notePage)}
                   onNewNote={() => markupRef.current!.addStandaloneNote(page)}
@@ -2550,7 +2568,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               onQuickDiscuss={() => {
                 setPinned(null);
                 setQuickDiscussion(null);
-                setQuickPassage({ text: selection.text, page: selection.page, range: selection.range,
+                void openTextPassage({ text: selection.text, page: selection.page, range: selection.range,
                   anchor: { left: selection.left, right: selection.right, top: selection.top, bottom: selection.bottom } });
               }}
               onPin={() => setPinned(selection)}
@@ -2586,7 +2604,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               onQuickDiscuss={() => {
                 const anchor = highlightMenu.rect;
                 setQuickDiscussion(null);
-                setQuickPassage({ text: menuMark.text, page: menuMark.page + 1, markId: menuMark.id, anchor });
+                void openTextPassage({ text: menuMark.text, page: menuMark.page + 1, markId: menuMark.id, anchor });
                 setHighlightMenu(null);
               }}
               onRemove={() => removeHighlight(menuMark.id)}

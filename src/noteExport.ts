@@ -34,7 +34,7 @@ export function notesMarkdown(name: string, { note, noteHtml, marks, bookmarkedP
   if (saved.length) {
     lines.push("## Discussions", "");
     for (const discussion of saved) {
-      lines.push(`### ${discussion.passage.image ? "Image discussion" : "Passage discussion"} (p. ${discussion.passage.page})`, "");
+      lines.push(`### ${discussion.passage.image ? "Image discussion" : "Quick discussion"} (p. ${discussion.passage.page})`, "");
       if (discussion.passage.text.trim()) lines.push(`> ${discussion.passage.text.replace(/\s+/g, " ").trim()}`, "");
       for (const turn of discussion.turns) {
         lines.push(`**${turn.role === "user" ? "You" : "Assistant"}:** ${turn.content.trim()}`, "");

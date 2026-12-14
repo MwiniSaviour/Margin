@@ -13,7 +13,10 @@ const FONT_SIZE = 11;
 const LEADING = FONT_SIZE + 4;
 
 export async function convertDocx(blob: Blob, signal: AbortSignal): Promise<Presentation> {
-  const arrayBuffer = await blob.arrayBuffer();
+  const source = new Uint8Array(await blob.arrayBuffer());
+  const copy = new Uint8Array(source.length);
+  copy.set(source);
+  const arrayBuffer = copy.buffer;
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   const { value } = await extractRawText({ arrayBuffer });
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");

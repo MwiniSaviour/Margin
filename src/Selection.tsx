@@ -126,7 +126,7 @@ export function SelectionPopover({ info, stageWidth, colors, current, onHighligh
         <button className="pop-btn" onClick={onAsk} title="Ask AI about this passage">
           <Icon name="sparkle" size={15} /> Ask AI
         </button>
-        <button className="pop-btn" onClick={onQuickDiscuss} title="Discuss this passage here">
+        <button className="pop-btn" onClick={onQuickDiscuss} title="Quick discussion">
           <Icon name="note" size={15} /> Discuss
         </button>
         <button

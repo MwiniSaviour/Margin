@@ -49,6 +49,7 @@ import {
   nextWebNotice,
   OFFLINE_EXAM_CONTEXT_TOKENS,
   offlineContextTokensForAsk,
+  askContextTokens,
   outputBudgetForAsk,
   reviewNotesFrom,
   retryStaleModelOnce,
@@ -908,7 +909,7 @@ describe("Ask AI panel renderer", () => {
   it("sends the exact selected passage instead of an empty document", async () => {
     await mount({ context: { text: "The exact selected passage", page: 2 } });
     await typeAndSend("Explain this");
-    expect(asks[0].document?.text).toContain("[Page 2]\nThe exact selected passage");
+    expect(asks[0].document?.text).toContain("[Selected text - page 2]\nThe exact selected passage");
     expect(asks[0].document?.text).not.toBe("");
   });
 
@@ -916,7 +917,7 @@ describe("Ask AI panel renderer", () => {
     await mount({ context: { text: "", page: 2 }, image: "first" });
     await typeAndSend("Describe this image");
     expect(asks[0].document?.text).toContain("unique second page text");
-    expect(asks[0].document?.text).not.toContain("unique first page text");
+    expect(asks[0].document?.text).toContain("[Surrounding page text]\n[Page 1]\nunique first page text");
   });
 
   it("shows only the current document's saved conversation in chat history", async () => {
@@ -979,6 +980,9 @@ describe("renderer helper transitions", () => {
     expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(2048);
     expect(examContextTokensFor(null, "bundled")).toBe(8192);
     expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "ollama")).toBe(8192);
+    expect(askContextTokens(null, 4096, "ollama", { contextTokens: 32768 })).toBe(32768);
+    expect(askContextTokens(null, 4096, "ollama")).toBe(4096);
+    expect(askContextTokens({ runtime: { contextTokens: 2048 } } as never, 4096, "bundled")).toBe(2048);
   });
 
   it("keeps a page-only image context in history and only keeps the newest context", () => {

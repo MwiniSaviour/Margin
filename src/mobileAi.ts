@@ -163,6 +163,7 @@ export interface MobilePlugin {
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
+  llamaAsk?(request: Record<string, unknown>): Promise<boolean>;
   hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
   hfModel?(id: string): Promise<HfPhoneFile>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
@@ -376,6 +377,24 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     setReadingRate: plugin.setReadingRate ? rate => plugin.setReadingRate!(rate) : undefined,
     ask: request => {
       cancelIdleUnload();
+      if (plugin.llamaAsk && /\.gguf$/i.test(request.model)) {
+        const capped = capMobileAsk(request);
+        const llamaRequest = {
+          id: request.id,
+          ggufPath: request.model,
+          question: capped.messages.at(-1)?.content ?? "",
+          document: capped.document,
+          messages: capped.messages,
+          nCtx: PHONE_CONTEXT_TOKENS,
+          threads: 4,
+          maxTokens: request.maxOutputTokens ?? 2048,
+          moeCacheBytes: 0,
+        };
+        return plugin.llamaAsk(llamaRequest).catch(error => {
+          scheduleIdleUnload();
+          throw error;
+        });
+      }
       return plugin.ask(capMobileAsk(request)).catch(error => {
         scheduleIdleUnload();
         throw error;

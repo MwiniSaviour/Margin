@@ -354,6 +354,25 @@ describe("mobile AI adapter", () => {
     stop();
   });
 
+  it("routes GGUF models through our llama.cpp engine", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      llamaAsk: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    await createMobileAi(plugin).ask({ id: "g1", provider: "local", model: "models/bonsai-2-4B.gguf",
+      document: { name: "d.pdf", text: "hello", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "Explain this" }] });
+    expect(plugin.llamaAsk).toHaveBeenCalledWith(expect.objectContaining({
+      id: "g1", ggufPath: "models/bonsai-2-4B.gguf", question: "Explain this", nCtx: 2048,
+    }));
+    expect(plugin.ask).not.toHaveBeenCalled();
+  });
+
   it("forwards cancellation and vision requests", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);

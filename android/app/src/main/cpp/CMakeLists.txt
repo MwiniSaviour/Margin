@@ -26,4 +26,4 @@ target_compile_options(studyguide_llama_jni PRIVATE -Wno-deprecated-declarations
 target_include_directories(studyguide_llama_jni PRIVATE
     "${LLAMA_CPP_SOURCE}/include"
     "${LLAMA_CPP_SOURCE}/ggml/include")
-target_link_libraries(studyguide_llama_jni PRIVATE llama)
+target_link_libraries(studyguide_llama_jni PRIVATE llama ggml)

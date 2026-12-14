@@ -55,13 +55,14 @@ class LlamaEngine {
         get() = handle != 0L
 
     fun open(modelPath: String, nCtx: Int = LlamaParams.DEFAULT_CONTEXT,
-             threads: Int = LlamaParams.DEFAULT_THREADS) {
+             threads: Int = LlamaParams.DEFAULT_THREADS, moeCacheBytes: Long = 0L) {
         close()
         val path = LlamaParams.modelPath(modelPath)
         val context = LlamaParams.context(nCtx)
         val count = LlamaParams.threads(threads)
+        require(moeCacheBytes >= 0) { "The expert cache must not be negative." }
         System.loadLibrary("studyguide_llama_jni")
-        val opened = nativeOpen(path, context, count)
+        val opened = nativeOpen(path, context, count, moeCacheBytes)
         check(opened > 0L) { "The GGUF model could not be opened." }
         handle = opened
     }
@@ -79,7 +80,7 @@ class LlamaEngine {
         nativeClose(active)
     }
 
-    private external fun nativeOpen(modelPath: String, nCtx: Int, threads: Int): Long
+    private external fun nativeOpen(modelPath: String, nCtx: Int, threads: Int, moeCacheBytes: Long): Long
     private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, callback: Callback)
     private external fun nativeClose(handle: Long)
 }

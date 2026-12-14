@@ -905,11 +905,12 @@ class StudyGuideAiPlugin : Plugin() {
         val nCtx = call.getInt("nCtx") ?: 2048
         val threads = call.getInt("threads") ?: Runtime.getRuntime().availableProcessors().coerceIn(3, 4)
         val maxTokens = call.getInt("maxTokens") ?: 2048
+        val moeCacheBytes = call.getLong("moeCacheBytes") ?: 0L
         executor.execute {
             var resolved = false
             try {
                 synchronized(llama) {
-                    if (!llama.isOpen) llama.open(ggufPath, nCtx, threads)
+                    if (!llama.isOpen) llama.open(ggufPath, nCtx, threads, moeCacheBytes)
                     call.resolve(JSObject().put("ok", true).put("engine", "llama.cpp"))
                     resolved = true
                     llama.generate(prompt, maxTokens, object : LlamaEngine.Callback {

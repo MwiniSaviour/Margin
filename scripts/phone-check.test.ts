@@ -122,6 +122,15 @@ describe("llama.cpp JNI build", () => {
       .toContain("sessions.ask(found.path");
   });
 
+  it("enables lazy PLE placement and a sized expert cache in JNI", () => {
+    const source = jni();
+    expect(source).toContain("LLAMA_LAZY_MODE_ON");
+    expect(source).toContain("per_layer_token_embd");
+    expect(source).toContain("ggml_backend_cpu_buffer_type()");
+    expect(source).toContain("moe_cache_size");
+    expect(cmake()).toContain("target_link_libraries(studyguide_llama_jni PRIVATE llama ggml)");
+  });
+
   it("keeps the Kotlin parameter validator testable without the native library", () => {
     const engine = readFileSync(new URL(
       "../android/app/src/main/java/app/studyguide/reader/phone/LlamaEngine.kt", import.meta.url), "utf8");

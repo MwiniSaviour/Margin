@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include "llama.h"
+#include "ggml.h"
 
 #include <algorithm>
 #include <atomic>
@@ -100,7 +101,8 @@ std::string detokenize(const llama_vocab * vocab, llama_token token) {
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_app_studyguide_reader_phone_LlamaEngine_nativeOpen(JNIEnv * env, jclass,
-                                                        jstring model_path, jint n_ctx, jint threads) {
+                                                        jstring model_path, jint n_ctx, jint threads,
+                                                        jlong moe_cache_bytes) {
     if (model_path == nullptr) {
         throw_java(env, "java/lang/IllegalArgumentException", "A GGUF path is required.");
         return 0;
@@ -111,6 +113,10 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeOpen(JNIEnv * env, jclass,
     }
     if (threads < 1 || threads > 8) {
         throw_java(env, "java/lang/IllegalArgumentException", "Threads must be between 1 and 8.");
+        return 0;
+    }
+    if (moe_cache_bytes < 0) {
+        throw_java(env, "java/lang/IllegalArgumentException", "The expert cache must not be negative.");
         return 0;
     }
 
@@ -127,7 +133,12 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeOpen(JNIEnv * env, jclass,
         llama_model_params model_params = llama_model_default_params();
         model_params.n_gpu_layers = 0;
         model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
-        model_params.lazy_mode = LLAMA_LAZY_MODE_AUTO;
+        model_params.lazy_mode = LLAMA_LAZY_MODE_ON;
+        const llama_model_tensor_buft_override buft_overrides[] = {
+            { "per_layer_token_embd", ggml_backend_cpu_buffer_type() },
+            { nullptr, nullptr },
+        };
+        model_params.tensor_buft_overrides = buft_overrides;
         session.model = llama_model_load_from_file(model_path_copy.c_str(), model_params);
         if (session.model == nullptr) throw std::runtime_error("The GGUF model could not be loaded.");
 
@@ -140,6 +151,7 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeOpen(JNIEnv * env, jclass,
         context_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
         context_params.type_k = GGML_TYPE_Q8_0;
         context_params.type_v = GGML_TYPE_Q8_0;
+        context_params.moe_cache_size = static_cast<size_t>(moe_cache_bytes);
         context_params.no_perf = true;
         session.context = llama_init_from_model(session.model, context_params);
         if (session.context == nullptr) throw std::runtime_error("The model context could not be created.");

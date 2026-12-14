@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -36,6 +38,7 @@ import com.google.ai.edge.litertlm.MessageCallback
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
@@ -102,7 +105,7 @@ class ModelStore(private val context: Context) {
                 sidecars[file.nameWithoutExtension] = json
             } catch (_: Exception) { }
         }
-        return directory.listFiles { file -> file.extension == "gguf" || file.extension == "litertlm" }
+        return directory.listFiles { file -> file.extension.lowercase().let { it == "gguf" || it == "litertlm" } }
             ?.map { file ->
                 val sidecar = sidecars[file.name]
                 if (sidecar != null) {
@@ -330,6 +333,56 @@ private fun promptFrom(document: JSONObject, messages: JSArray): String {
     Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO]),
 ])
 class StudyGuideAiPlugin : Plugin() {
+    companion object {
+        private const val MAX_INCOMING_BYTES = 64 * 1024 * 1024
+
+        private data class IncomingFile(val name: String, val mime: String, val data: ByteArray)
+
+        @Volatile
+        private var pendingIncoming: IncomingFile? = null
+
+        @JvmStatic
+        fun queueIncoming(context: Context, uri: Uri) {
+            val pool = Executors.newSingleThreadExecutor()
+            pool.execute {
+                try {
+                    val resolver = context.contentResolver
+                    var name = "document"
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (index >= 0) name = cursor.getString(index) ?: name
+                        }
+                    }
+                    val mime = resolver.getType(uri) ?: "application/octet-stream"
+                    val output = ByteArrayOutputStream()
+                    resolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (output.size() + count > MAX_INCOMING_BYTES) throw IllegalArgumentException("File is too large to open.")
+                            output.write(buffer, 0, count)
+                        }
+                    } ?: throw IllegalArgumentException("The file could not be read.")
+                    pendingIncoming = IncomingFile(name, mime, output.toByteArray())
+                } catch (_: Exception) {
+                }
+            }
+            pool.shutdown()
+        }
+
+        private fun takeIncoming(): JSObject? {
+            val incoming = pendingIncoming ?: return null
+            pendingIncoming = null
+            val json = JSObject()
+            json.put("name", incoming.name)
+            json.put("mime", incoming.mime)
+            json.put("data", android.util.Base64.encodeToString(incoming.data, android.util.Base64.NO_WRAP))
+            return json
+        }
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
     private val store by lazy { ModelStore(context.applicationContext) }
     private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
@@ -500,6 +553,11 @@ class StudyGuideAiPlugin : Plugin() {
     fun status(call: PluginCall) = post(call) { statusObject() }
 
     @PluginMethod
+    fun takeIncomingFile(call: PluginCall) {
+        call.resolve(takeIncoming() ?: JSObject())
+    }
+
+    @PluginMethod
     fun localStatus(call: PluginCall) = post(call) { statusObject().put("remote", probeRemote(call.getArray("endpoints"))) }
 
     @PluginMethod
@@ -620,7 +678,17 @@ class StudyGuideAiPlugin : Plugin() {
             try {
                 try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 catch (_: SecurityException) { }
-                val name = "imported-${System.currentTimeMillis()}.gguf"
+                var display = "model.gguf"
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0) display = cursor.getString(index) ?: display
+                    }
+                }
+                val name = display.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+                if (!(name.endsWith(".gguf", true) || name.endsWith(".litertlm", true))) {
+                    throw IllegalArgumentException("Choose a .gguf or .litertlm model file.")
+                }
                 val target = File(File(context.filesDir, "models"), name)
                 val temp = File(target.absolutePath + ".part")
                 val input = context.contentResolver.openInputStream(uri)
@@ -637,8 +705,11 @@ class StudyGuideAiPlugin : Plugin() {
                 } }
                 val sha = digest.digest().joinToString("") { "%02x".format(it) }
                 if (!temp.renameTo(target)) { temp.delete(); throw IllegalStateException("Could not save the model.") }
-                val sidecar = JSONObject().put("name", name.removeSuffix(".gguf")).put("kind", "chat")
-                    .put("paramsB", 0.6).put("quant", "unknown").put("sha256", sha)
+                val paramsB = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
+                    .find(name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.6
+                val quant = Regex("-(Q[0-9A-Za-z_]+|int[0-9]+)", RegexOption.IGNORE_CASE).find(name)?.value ?: "unknown"
+                val sidecar = JSONObject().put("name", name.substringBeforeLast('.')).put("kind", "chat")
+                    .put("paramsB", paramsB).put("quant", quant).put("sha256", sha)
                 File(target.absolutePath + ".json").writeText(sidecar.toString())
                 val prepared = sessions.prepare(target.absolutePath)
                 val imported = sessions.models().firstOrNull { it.path == target.absolutePath }

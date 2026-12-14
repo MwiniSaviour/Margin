@@ -22,9 +22,42 @@ describe("native phone runtime guards", () => {
     expect(prepare).toContain("return JSObject().put(\"ok\", false)");
   });
 
+  it("keeps an imported model's display name instead of renaming it", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun onPickModelResult("), source.indexOf("@PluginMethod\n    fun remove"));
+    expect(block).toContain("OpenableColumns.DISPLAY_NAME");
+    expect(block).not.toContain("imported-${System.currentTimeMillis()}");
+  });
+
+  it("matches model extensions case-insensitively", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun list()"), source.indexOf("fun remove("));
+    expect(block).toContain("lowercase()");
+  });
+
   it("honors the size cap when browsing Hugging Face models", () => {
     const source = pluginSource();
     expect(source.slice(source.indexOf("fun hfSearch("), source.indexOf("fun hfModel("))).toContain("getDouble(\"maxBytes\")");
+  });
+});
+
+describe("models panel", () => {
+  const panelSource = () => readFileSync(new URL("../src/AiPanel.tsx", import.meta.url), "utf8");
+
+  it("offers Local and Cloud tabs and keeps provider keys in the panel", () => {
+    const source = panelSource();
+    expect(source).toContain(">Local</button>");
+    expect(source).toContain(">Cloud</button>");
+    expect(source).toContain("aria-label=\"API key\"");
+    expect(source).toContain("aria-label=\"Endpoint address\"");
+  });
+
+  it("has no phone import or local settings buttons left in the setup card", () => {
+    const source = panelSource();
+    expect(source).not.toContain("Add a model from this phone");
+    expect(source).not.toContain("Add from phone");
+    expect(source).not.toContain(">Local settings</button>");
+    expect(source).toContain(">Change</button>");
   });
 });
 

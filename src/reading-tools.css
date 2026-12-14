@@ -1359,6 +1359,22 @@
   flex-direction: column;
   gap: 10px;
 }
+.model-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+.model-tabs button {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.model-tabs button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
 .model-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));

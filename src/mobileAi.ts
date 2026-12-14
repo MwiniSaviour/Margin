@@ -113,6 +113,7 @@ function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
 
 async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntimeStatus> {
   let status: MobilePluginStatus | null = null;
+  let bridgeError = false;
   let models: PhoneRuntimeModel[] = [];
   let active = "";
   let budgetOk = false;
@@ -121,14 +122,15 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
     models = Array.isArray(status?.models) ? status.models : [];
     active = status?.active ?? "";
     budgetOk = status?.budget?.ok === true;
-  } catch { /* The phone bridge may not be ready yet; report no model, not a memory guess. */ }
+  } catch { bridgeError = true; }
   const chosen = models.find(model => (model.id || model.path || model.name) === active) ?? models[0] ?? null;
   const id = chosen ? (chosen.id || chosen.path || chosen.name) : "";
   const unverified = chosen?.verified === false;
   return {
     totalRamBytes: 0,
     selectedModel: id,
-    modelUnavailableReason: !chosen ? "No offline model is installed on this phone."
+    modelUnavailableReason: !chosen ? bridgeError ? "The phone AI runtime is not ready yet."
+      : "Download a model in Models to use Ask AI offline."
       : unverified ? "The detected model could not be verified. Download it again."
         : budgetOk ? "" : "This phone is low on memory; close other apps and try again.",
     model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
@@ -145,6 +147,7 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
 
 export interface MobilePlugin {
   status(): Promise<MobilePluginStatus>;
+  takeIncomingFile?(): Promise<{ name?: string; mime?: string; data?: string } | null>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   ask(request: Parameters<StudyGuideAi["ask"]>[0]): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
@@ -229,7 +232,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         sizeBytes: model.bytes,
         contextTokens: 4096,
         description: "Downloads once, then runs fully offline on this phone.",
-        installed: installed.some(entry => entry.name === model.name),
+        installed: installed.length > 0,
         selected: false,
       }));
     },
@@ -239,7 +242,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
       try {
         const status = await plugin.status();
         if (!Array.isArray(status?.models) || !status.models.length) {
-          return { ok: false, error: "No offline model is installed on this phone." };
+          return { ok: false, error: "Download a model in Models to use Ask AI offline." };
         }
         if (status.models.some(model => model.verified === false)) {
           return { ok: false, error: "The detected model could not be verified. Download it again." };
@@ -252,7 +255,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         return { ok: false, error: "The phone AI runtime is not ready yet." };
       }
     },
-    speechWarm: async () => ({ ok: false, error: "Offline voices are available in the desktop app." }),
+    speechWarm: async () => ({ ok: true }),
     offlineDownload: async (id) => {
       if (!plugin.download) return { ok: false, error: "Model downloads are unavailable in this build." };
       const model = phoneDownloadModel(id);

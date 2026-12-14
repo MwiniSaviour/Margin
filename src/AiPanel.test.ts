@@ -469,7 +469,7 @@ describe("offline runtime setup messaging", () => {
   const noop = () => {};
   const defaults: Props = {
     statuses: [], offline: null, catalog: [], runtimeChoice: "bundled", busy: false, progress: null, error: "",
-    onDownload: noop, onCancel: noop, onRemove: noop, onChooseOllama: noop, onChooseBundled: noop, onSettings: noop,
+    onDownload: noop, onCancel: noop, onRemove: noop, onChooseOllama: noop, onChooseBundled: noop, onChange: noop,
   };
   const offlineStatus = (patch: Partial<NonNullable<Props["offline"]>> = {}): NonNullable<Props["offline"]> => ({
     totalRamBytes: 16_000_000_000,
@@ -584,8 +584,8 @@ describe("offline runtime setup messaging", () => {
 
   it("reports the real reason when no built-in model is available", async () => {
     await renderSetup({ offline: offlineStatus({ model: null,
-      modelUnavailableReason: "No offline model is installed on this phone." }) });
-    expect(text()).toContain("No offline model is installed on this phone.");
+      modelUnavailableReason: "Download a model in Models to use Ask AI offline." }) });
+    expect(text()).toContain("Download a model in Models to use Ask AI offline.");
     expect(text()).not.toContain("does not have enough memory");
   });
 
@@ -595,21 +595,16 @@ describe("offline runtime setup messaging", () => {
     expect(text()).not.toContain("does not have enough memory");
   });
 
-  it("offers a phone file picker when no model is installed", async () => {
-    const onImport = vi.fn();
-    await renderSetup({ offline: offlineStatus({ model: null }), onImport });
-    expect(text()).toContain("Add a model from this phone");
+  it("offers Change instead of phone import or local settings", async () => {
+    const onChange = vi.fn();
+    await renderSetup({ offline: offlineStatus({ model: null }), onChange });
+    expect(text()).not.toContain("Add a model from this phone");
+    expect(text()).not.toContain("Local settings");
+    expect(text()).toContain("Change");
     await act(async () => {
-      [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Add a model from this phone"))?.click();
+      [...container.querySelectorAll("button")].find(item => item.textContent?.includes("Change"))?.click();
     });
-    expect(onImport).toHaveBeenCalledOnce();
-  });
-
-  it("shows a busy state while importing a phone model", async () => {
-    await renderSetup({ offline: offlineStatus({ model: null }), onImport: vi.fn(), importBusy: true });
-    expect(text()).toContain("Preparing model");
-    const button = [...container.querySelectorAll("button")].find(item => item.textContent?.includes("Preparing model"));
-    expect(button?.disabled).toBe(true);
+    expect(onChange).toHaveBeenCalledOnce();
   });
 
   it("offers a one-click download when no model is installed", async () => {
@@ -851,6 +846,20 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { for (const fn of [...listeners]) fn({ id: asks.at(-1)?.id ?? "id-1", type, ...extra }); });
   };
   const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+
+  it("opens the Models panel with Local and Cloud tabs", async () => {
+    await mount();
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[title="Choose a model"]')!.click(); });
+    const tabs = [...document.body.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map(tab => tab.textContent)).toContain("Local");
+    expect(tabs.map(tab => tab.textContent)).toContain("Cloud");
+    await act(async () => { tabs.find(tab => tab.textContent === "Cloud")!.click(); });
+    const select = document.body.querySelector<HTMLSelectElement>('select[aria-label="Cloud provider"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => { setter.call(select, "custom"); select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(document.body.querySelector('input[aria-label="API key"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Endpoint address"]')).not.toBeNull();
+  });
 
   it("clears a web notice when the answer finishes or is stopped", async () => {
     await mount();

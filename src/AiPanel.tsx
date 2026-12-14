@@ -766,7 +766,7 @@ function friendlyLocalError(error?: string) {
   return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
 }
 
-export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onImport, importBusy, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
+export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
   catalog: OfflineCatalogModel[];
@@ -775,13 +775,11 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   progress: { at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null;
   error: string;
   onDownload: (id?: string) => void;
-  onImport?: () => void;
-  importBusy?: boolean;
   onCancel: () => void;
   onRemove: () => void;
   onChooseOllama: () => void;
   onChooseBundled: () => void;
-  onSettings: () => void;
+  onChange: () => void;
 }) {
   const detected = statuses.filter(status => status.ok);
   const models = detected.flatMap(status => status.models.map(model => ({ ...model, baseUrl: status.baseUrl })));
@@ -815,13 +813,6 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
           {catalog.length > 0 && (
             <div className="ai-card-actions">
               <button className="btn primary" onClick={() => onDownload(catalog[0].id)}>Download {catalog[0].name}</button>
-            </div>
-          )}
-          {onImport && (
-            <div className="ai-card-actions">
-              <button className="btn ghost" disabled={importBusy} onClick={onImport}>
-                {importBusy ? "Preparing model…" : "Add a model from this phone"}
-              </button>
             </div>
           )}
         </>
@@ -884,7 +875,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
       </div>
     )}
     <div className="ai-card-actions">
-      <button className="btn ghost" onClick={onSettings}>Local settings</button>
+      <button className="btn ghost" onClick={onChange}>Change</button>
     </div>
   </div>;
 }
@@ -932,7 +923,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [bundledModels, setBundledModels] = useState<BundledCatalogEntry[]>([]);
   const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
@@ -945,6 +935,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [visionPaused, setVisionPaused] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [modelDrawer, setModelDrawer] = useState(false);
+  const [modelTab, setModelTab] = useState<"local" | "cloud">("local");
   const [hfQuery, setHfQuery] = useState("");
   const [hfResults, setHfResults] = useState<HfSearchEntry[]>([]);
   const [hfScannedAt, setHfScannedAt] = useState<number | null>(null);
@@ -1818,25 +1809,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
   };
 
-  const importModel = async () => {
-    if (!ai?.importLocalModel || importing) return;
-    setImporting(true);
-    setOfflineError("");
-    try {
-      const result = await ai.importLocalModel();
-      if (!result.ok) setOfflineError(result.error || "The model could not be imported.");
-      else {
-        await refreshOffline();
-        try { setLocalStatuses(await ai.localStatus(endpoints)); }
-        catch { setLocalStatuses([]); }
-      }
-    } catch (error) {
-      setOfflineError(error instanceof Error ? error.message : "The model could not be imported.");
-    } finally {
-      setImporting(false);
-    }
-  };
-
   const cancelOffline = async () => {
     await ai?.offlineCancel?.();
     setOfflineBusy(false);
@@ -2400,6 +2372,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     else if (provider === "custom") await ai.customEndpoint("save", { baseUrl: cloudBaseUrl.trim(), key: cloudKey.trim() });
     setCloudKey("");
     setCloudBaseUrl("");
+    saveMode("online");
   };
 
   const recommended = suggestModels((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8);
@@ -2470,7 +2443,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
               onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
-            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onImport={ai?.importLocalModel ? () => void importModel() : undefined} importBusy={importing} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
+            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={(id) => void downloadOffline(id)} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onChange={() => setModelDrawer(true)} />
           ) : (
             <p className="ai-checking">Checking offline AI.</p>
           )
@@ -2757,7 +2730,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }} />, document.body)}
       {modelDrawer && createPortal(<Modal title="Models" onClose={() => { setModelDrawer(false); setBrowseOpen(false); }}>
         <div className="model-drawer">
-          <p className="fine">Fixed suggestions · Ollama library IDs</p>
+          <div className="model-tabs" role="tablist" aria-label="Model source">
+            <button role="tab" aria-selected={modelTab === "local"} onClick={() => setModelTab("local")}>Local</button>
+            <button role="tab" aria-selected={modelTab === "cloud"} onClick={() => setModelTab("cloud")}>Cloud</button>
+          </div>
+          {modelTab === "local" ? <>
+          <p className="fine">Suggested models for this device</p>
           <div className="model-grid">
             {recommended.map(entry => (
               <div key={entry.id} className="model-tile">
@@ -2789,11 +2767,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               </button>
             ))}
             <button className="model-tile add" onClick={() => setBrowseOpen(value => !value)}><Icon name="plus" size={18} /><strong>Add a model</strong></button>
-            {ai?.importLocalModel && (
-              <button className="model-tile add" disabled={importing} onClick={() => { setModelDrawer(false); void importModel(); }}>
-                <Icon name="plus" size={18} /><strong>{importing ? "Preparing model…" : "Add from phone"}</strong>
-              </button>
-            )}
           </div>
           {browseOpen && <>
             <div className="model-search">
@@ -2813,7 +2786,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               })}
             </div>
           </>}
-          {mode === "online" && <>
+          </> : <>
             <p className="fine">Cloud provider</p>
             <div className="model-search">
               <select aria-label="Cloud provider" value={provider} onChange={event => changeCloudModel("studyguide:ai-provider", event.target.value)}>

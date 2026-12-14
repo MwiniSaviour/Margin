@@ -92,14 +92,14 @@ describe("mobile AI adapter", () => {
     const { plugin } = pluginStub();
     const status = await createMobileAi(plugin).offlineStatus();
     expect(status.installed).toBe(false);
-    expect(status.modelUnavailableReason).toContain("No offline model");
+    expect(status.modelUnavailableReason).toContain("Download a model in Models");
     expect(status.modelUnavailableReason).not.toContain("enough memory");
   });
 
   it("ensures the phone runtime only when a model is present", async () => {
     const { plugin } = pluginStub();
     const ai = createMobileAi(plugin);
-    expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "No offline model is installed on this phone." });
+    expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "Download a model in Models to use Ask AI offline." });
   });
 
   it("reports a phone-sized context window and engine prepared state", async () => {
@@ -129,6 +129,33 @@ describe("mobile AI adapter", () => {
     } as unknown as MobilePlugin;
     expect(await createMobileAi(plugin).importLocalModel!()).toEqual({ ok: true });
     expect(plugin.pickModel).toHaveBeenCalledOnce();
+  });
+
+  it("does not claim no model when the phone bridge is not ready", async () => {
+    const plugin = {
+      status: vi.fn(async () => { throw new Error("bridge closed"); }),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.modelUnavailableReason).not.toContain("No offline model");
+    expect(status.modelUnavailableReason).toMatch(/not ready/i);
+  });
+
+  it("marks a detected phone model as installed in the catalog", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "A different name", bytes: 500 }], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const catalog = await createMobileAi(plugin).offlineCatalog();
+    expect(catalog[0].installed).toBe(true);
   });
 
   it("reports verification state of a detected phone model", async () => {

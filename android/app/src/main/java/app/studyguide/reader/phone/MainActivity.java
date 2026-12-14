@@ -1,5 +1,7 @@
 package app.studyguide.reader.phone;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;

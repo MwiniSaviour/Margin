@@ -48,6 +48,7 @@ import { pageTextFromDocument, surroundingPageText, type ImageSelection } from "
 import { createSavedDiscussion, restoreRange, type SavedDiscussion, type SavedPassage } from "./discussionNotes";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { IS_MAC, keys } from "./platform";
+import { useOutsideClose } from "./useOutsideClose";
 import { AiPanel, forgetClearedChats, type AiContext } from "./AiPanel";
 import { StudyLibrary } from "./StudyLibrary";
 import {
@@ -144,6 +145,8 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
   const drag = useRef<{ pointerId: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const cleanupDrag = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
+  const dockRef = useRef<HTMLDivElement>(null);
+  useOutsideClose(dockRef, open, () => onOpenChange(false));
   useEffect(() => () => cleanupDrag.current?.(), []);
   const items = [
     ...tools.map(entry => ({
@@ -202,7 +205,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
   };
   const panelSide = position.x > window.innerWidth / 2 ? "side-left" : "side-right";
   return (
-    <div className={`phone-tools-dock${open ? " open" : ""}`} style={{ left: position.x, top: position.y }}>
+    <div ref={dockRef} className={`phone-tools-dock${open ? " open" : ""}`} style={{ left: position.x, top: position.y }}>
       <button
         className="phone-tools-handle"
         type="button"
@@ -226,7 +229,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
               aria-pressed={item.active}
               onClick={() => { item.select(); onOpenChange(false); }}
             >
-              <span className="phone-tools-row-icon"><Icon name={item.icon} size={20} /></span>
+              <span className="phone-tools-row-icon"><Icon name={item.icon} size={16} /></span>
               <span className="phone-tools-row-label">{item.label}</span>
             </button>
           ))}
@@ -437,7 +440,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  const effectiveSidebarWidth = Math.min(sidebarWidth, Math.min(480, Math.max(210, Math.round(windowWidth * 0.3))));
+  const effectiveSidebarWidth = phone
+    ? Math.round(windowWidth * 0.8)
+    : Math.min(sidebarWidth, Math.min(480, Math.max(210, Math.round(windowWidth * 0.3))));
   const effectiveAiWidth = Math.min(aiWidth, Math.min(720, Math.max(300, windowWidth - effectiveSidebarWidth - 480)));
   const [searchOpen, setSearchOpen] = useState(false);
   const [find, setFind] = useState<FindResult>({ current: 0, total: 0, state: null });
@@ -1856,7 +1861,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         case "error": setLoading(false); setToast(null); setError(source.message); tabs.failed(tabKey); break;
       }
     };
-    tabs.bind(tabKey, { open: source => { void open(source); }, flush: async () => {
+    tabs.bind(tabKey, { open: source => { void open(source); }, back: () => backRef.current(), flush: async () => {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       markupRef.current?.sync();
       await markupRef.current?.flush();
@@ -2039,6 +2044,22 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  const backRef = useRef<() => boolean>(() => false);
+  backRef.current = () => {
+    if (tabs.active !== tabKey) return false;
+    if (dialog) { setDialog(null); return true; }
+    if (historyOpen) { setHistoryOpen(false); return true; }
+    if (noteBox) { setNoteBox(null); return true; }
+    if (highlightMenu) { setHighlightMenu(null); return true; }
+    if (quickPassage) { setQuickPassage(null); return true; }
+    if (phoneToolsOpen) { setPhoneToolsOpen(false); return true; }
+    if (searchOpen) { setSearchOpen(false); return true; }
+    if (aiOpen) { setAiOpen(false); return true; }
+    if (phone && sidebar) { setSidebar(false); return true; }
+    if (navigationRef.current?.back) { navigationRef.current.back(); return true; }
+    return false;
+  };
 
   const menuCommandRef = useRef<(command: "print") => void>(() => {});
   menuCommandRef.current = (command) => {
@@ -2269,6 +2290,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       data-sidebar={(sidebar && !!doc && !focus) || undefined}
       data-night={night || undefined}
       data-phone-tools={phoneToolsOpen || undefined}
+      data-dialog={dialog || undefined}
       data-content-edit={contentEditing || undefined}
       data-tool={tool}
       style={{ "--sidebar-w": `${effectiveSidebarWidth}px`, "--ai-w": `${effectiveAiWidth}px` } as CSSProperties}

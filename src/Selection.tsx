@@ -56,11 +56,23 @@ export function useTextSelection(container: HTMLElement | null, enabled: boolean
       });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
-    const down = (e: PointerEvent) => { if (e.button === 0) { pointerDown = true; setInfo(null); } };
-    const up = () => { if (pointerDown) { pointerDown = false; schedule(); } };
+    const down = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && e.button === 0) pointerDown = true;
+      setInfo(null);
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && pointerDown) { pointerDown = false; schedule(); }
+    };
+    const cancel = () => { pointerDown = false; schedule(); };
+    const contextMenu = (e: MouseEvent) => {
+      if (window.matchMedia?.("(pointer: coarse)").matches) e.preventDefault();
+    };
     document.addEventListener("selectionchange", schedule);
     container.addEventListener("pointerdown", down);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("touchend", cancel);
+    container.addEventListener("contextmenu", contextMenu);
     container.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
     schedule();
@@ -69,6 +81,9 @@ export function useTextSelection(container: HTMLElement | null, enabled: boolean
       document.removeEventListener("selectionchange", schedule);
       container.removeEventListener("pointerdown", down);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("touchend", cancel);
+      container.removeEventListener("contextmenu", contextMenu);
       container.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
     };
@@ -101,13 +116,13 @@ interface PopoverProps {
 export function SelectionPopover({ info, stageWidth, colors, current, onHighlight, onAsk, onQuickDiscuss, onPin, onDismiss }: PopoverProps) {
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
   const [note, setNote] = useState("");
-  const width = 30 * colors.length + 290;
+  const width = Math.min(30 * colors.length + 290, Math.max(220, stageWidth - 16));
   return (
     <div
       className="selection-popover"
       role="dialog"
       aria-label="Selected text"
-      style={place(info, width, POPOVER_H, stageWidth)}
+      style={place(info, width, stageWidth <= 480 ? 96 : POPOVER_H, stageWidth)}
       // Keep the text selection alive while clicking buttons (but let the note field take focus).
       onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
     >
@@ -123,11 +138,11 @@ export function SelectionPopover({ info, stageWidth, colors, current, onHighligh
           />
         ))}
         <span className="divider" />
-        <button className="pop-btn" onClick={onAsk} title="Ask AI about this passage">
-          <Icon name="sparkle" size={15} /> Ask AI
+        <button className="pop-btn" onClick={onAsk} title="Ask AI about this passage" aria-label="Ask AI about this passage">
+          <Icon name="sparkle" size={15} /> <span className="pop-label">Ask AI</span>
         </button>
-        <button className="pop-btn" onClick={onQuickDiscuss} title="Quick discussion">
-          <Icon name="note" size={15} /> Discuss
+        <button className="pop-btn" onClick={onQuickDiscuss} title="Discuss this passage here" aria-label="Discuss this passage">
+          <Icon name="note" size={15} /> <span className="pop-label">Discuss</span>
         </button>
         <button
           className="pop-btn icon-only"

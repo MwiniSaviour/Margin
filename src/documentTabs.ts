@@ -1,4 +1,6 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { activeDocument, setActiveDocument } from "./session";
+import { lastReaderError } from "./errorLog";
 import { getRecent } from "./recent";
 
 export type OpenSource =
@@ -13,6 +15,7 @@ export type OpenSource =
 interface Reader {
   open(source: OpenSource): void;
   flush(): Promise<void>;
+  back?(): boolean;
 }
 
 export interface ReaderContext { tabs: DocumentTabs; key: number }
@@ -205,7 +208,24 @@ export class DocumentTabs {
     const index = Math.max(0, selectable.findIndex(tab => tab.key === this.active));
     this.select(selectable[(index + direction + selectable.length) % selectable.length].key, true);
   }
+  private installBackButton() {
+    if (!Capacitor.isNativePlatform()) return;
+    const app = registerPlugin<{ addListener(name: "backButton", callback: () => void): Promise<{ remove(): void }> }>("App");
+    let live = true;
+    let handle: { remove(): void } | null = null;
+    void app.addListener("backButton", () => {
+      try {
+        const tab = this.entry(this.active);
+        if (tab?.reader?.back?.()) return;
+        if (this.entries.some(entry => entry.name && !entry.closing)) this.library();
+      } catch { /* A UI error must never let Back close the app. */ }
+    }).then(listener => { if (live) handle = listener; else void listener.remove(); }).catch(() => {});
+    window.addEventListener("pagehide", () => { live = false; try { handle?.remove(); } catch { /* Bridge may be gone. */ } }, { once: true });
+  }
+
   async start() {
+    this.installBackButton();
+    if (lastReaderError()) setActiveDocument(null);
     const last = activeDocument();
     this.library();
     const initial = this.revision;

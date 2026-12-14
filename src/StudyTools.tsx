@@ -983,7 +983,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         <input type="number" min={1} max={pdf.numPages} value={pageTo} placeholder={String(pdf.numPages)} aria-label="To page"
           onChange={event => setPageTo(event.target.value)} />
       </label>
-      <button type="button" className="link small" onClick={() => { setPageFrom(""); setPageTo(""); }}>Whole document</button>
+      <button type="button" className="link small" onClick={() => { setPageFrom(""); setPageTo(""); }}>all</button>
     </div>
   );
 

@@ -395,7 +395,7 @@ describe("Test surface", () => {
     expect(button("Practice examination")).toBeTruthy();
     expect(pageInput("From page").getAttribute("placeholder")).toBe("1");
     expect(pageInput("To page").getAttribute("placeholder")).toBe("3");
-    expect(button("Whole document")).toBeTruthy();
+    expect(button("all")).toBeTruthy();
     expect(button("Marking criteria")).toBeFalsy();
     expect(button("Make a new quiz")).toBeTruthy();
   });
@@ -431,11 +431,11 @@ describe("Test surface", () => {
     expect(onGenerateTest.mock.calls[0][0].pages).toBeNull();
   });
 
-  it("clears both page fields with the Whole document button", async () => {
+  it("clears both page fields with the all button", async () => {
     await mounting(null);
     await setPageInput("From page", "2");
     await setPageInput("To page", "3");
-    await click(button("Whole document"));
+    await click(button("all"));
     expect(pageInput("From page").value).toBe("");
     expect(pageInput("To page").value).toBe("");
     await click(button("Make a new quiz"));

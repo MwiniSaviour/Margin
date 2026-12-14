@@ -99,12 +99,18 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
             tts.language = Locale.US
         }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = main.post { publish() }
-            override fun onError(utteranceId: String?) = main.post {
-                if (utteranceId == "reading-$index") advance()
+            override fun onStart(utteranceId: String?) {
+                main.post { publish() }
             }
-            override fun onDone(utteranceId: String?) = main.post {
-                if (utteranceId == "reading-$index") advance()
+            override fun onError(utteranceId: String?) {
+                main.post {
+                    if (utteranceId == "reading-$index") advance()
+                }
+            }
+            override fun onDone(utteranceId: String?) {
+                main.post {
+                    if (utteranceId == "reading-$index") advance()
+                }
             }
 
             override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {

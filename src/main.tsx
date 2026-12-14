@@ -3,11 +3,21 @@ import { createRoot } from "react-dom/client";
 import { DocumentTabs, type ReaderFrame } from "./documentTabs";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { takeUpgradeNotes } from "./releaseNotes";
+import { recordReaderError } from "./errorLog";
+import { setActiveDocument } from "./session";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles.css";
 import "./reading-tools.css";
 
 installMobileDesktop();
+
+window.addEventListener("error", event => {
+  if (event.target && event.target !== window) return;
+  recordReaderError(event.error ?? new Error(event.message), "window.onerror");
+});
+window.addEventListener("unhandledrejection", event => {
+  recordReaderError(event.reason, "unhandledrejection");
+});
 
 const savedTheme = localStorage.getItem("studyguide:theme");
 document.documentElement.dataset.theme = ["light", "dark", "porcelain", "midnight"].includes(savedTheme ?? "") ? savedTheme! : "midnight";
@@ -30,7 +40,7 @@ if (reader) {
     const app = createRoot(root);
     frame.disposeReader = () => app.unmount();
     const upgradeNotes = desktop && reader.tabs.active === reader.key ? takeUpgradeNotes() : [];
-    app.render(<ErrorBoundary onError={() => reader.tabs.markReady(reader.key)}><App tabs={reader.tabs} tabKey={reader.key} upgradeNotes={upgradeNotes} /></ErrorBoundary>);
+    app.render(<ErrorBoundary onError={() => { setActiveDocument(null); reader.tabs.markReady(reader.key); }}><App tabs={reader.tabs} tabKey={reader.key} upgradeNotes={upgradeNotes} /></ErrorBoundary>);
   });
 } else {
   void new DocumentTabs(root).start();

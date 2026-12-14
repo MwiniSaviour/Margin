@@ -40,10 +40,14 @@ function formatDuration(minutes: number) {
   return remaining ? `${hours}h ${remaining}m` : `${hours}h`;
 }
 
-function compareWeeks(current: number, previous: number) {
-  if (previous <= 0) return current > 0 ? "New this week" : "No data last week";
+function comparePercent(current: number, previous: number, period: string) {
+  if (previous <= 0) return current > 0 ? "New in this period" : "No data for the previous period";
   const change = Math.round((current / previous - 1) * 100);
-  return `${change > 0 ? "+" : ""}${change}% vs last week`;
+  return `${change > 0 ? "+" : ""}${change}% vs ${period}`;
+}
+
+function compareWeeks(current: number, previous: number) {
+  return comparePercent(current, previous, "previous 7 days");
 }
 
 function UpdateLine({ status }: { status: UpdateStatus }) {
@@ -597,11 +601,11 @@ export function Welcome({
     [studyActivities, courseDocumentIds]);
   const totalDueCards = [...progressByCourse.values()].reduce((sum, progress) => sum + progress.dueCards, 0);
   const maxDailyMinutes = Math.max(...insights.dailyMinutes.map(day => day.minutes), 0);
-  const hasReadingPace = insights.readingPace !== null;
+  const hasReadingSpeed = insights.readingWpm !== null;
   const hasStudyTime = insights.minutesThisWeek > 0;
-  const hasQuizAccuracy = insights.quizAccuracy !== null;
+  const hasTestAccuracy = insights.testAccuracy !== null;
   const hasConsistency = insights.daysThisWeek > 0 || insights.currentStreak > 0;
-  const hasHealth = totalDueCards > 0 || (insights.quizAccuracy !== null && insights.quizAccuracy < 70) || insights.daysThisWeek > 0;
+  const hasHealth = totalDueCards > 0 || (insights.testAccuracy !== null && insights.testAccuracy < 70) || insights.daysThisWeek > 0;
   const firstDueFile = courses.flatMap(course => course.documents).find(document => {
     const saved = studies.get(document.id);
     return saved?.flashcards.some(card => (card.reviews ?? (card.intervalDays > 0 ? 1 : 0)) > 0 &&
@@ -715,17 +719,18 @@ export function Welcome({
         <section className="library-analytics" aria-label="Study insights">
           <div className="library-kpi-grid">
             <article className="library-kpi-card">
-              <span className="library-kpi-label">Reading pace</span>
-              {hasReadingPace ? (
+              <span className="library-kpi-label">{hasReadingSpeed ? "Reading speed · 30 days" : "Reading speed"}</span>
+              {hasReadingSpeed ? (
                 <>
-                  <strong>{Math.round(insights.readingPace!)}<small>pages / hr</small></strong>
-                  <span className="library-kpi-detail" title="Based on focused reading time and pages viewed">
-                    {insights.readingPaceLastWeek === null
-                      ? "Not enough data from last week to compare"
-                      : compareWeeks(insights.readingPace!, insights.readingPaceLastWeek)}
+                  <strong>{insights.readingWpm}<small>wpm</small></strong>
+                  <span className="library-kpi-detail"
+                    title="Measured from actual words read and focused reading time">
+                    {insights.readingWpmPrevious === null
+                      ? `Measured from ${insights.readingWpmSessions} ${insights.readingWpmSessions === 1 ? "session" : "sessions"}`
+                      : comparePercent(insights.readingWpm!, insights.readingWpmPrevious, "previous 30 days")}
                   </span>
                 </>
-              ) : <span className="library-kpi-empty">No data yet</span>}
+              ) : <span className="library-kpi-empty" title="Read for at least a minute; speed updates from actual words read.">Collecting speed</span>}
             </article>
             <article className="library-kpi-card">
               <span className="library-kpi-label">{hasStudyTime ? "Study time · 7 days" : "Study time"}</span>
@@ -737,11 +742,13 @@ export function Welcome({
               ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
             <article className="library-kpi-card">
-              <span className="library-kpi-label">{hasQuizAccuracy ? "Quiz accuracy · 30 days" : "Quiz accuracy"}</span>
-              {hasQuizAccuracy ? (
+              <span className="library-kpi-label">{hasTestAccuracy ? "Test accuracy · 30 days" : "Test accuracy"}</span>
+              {hasTestAccuracy ? (
                 <>
-                  <strong>{insights.quizAccuracy}%</strong>
-                  <span className="library-kpi-detail">Across {insights.quizAttempts} completed {insights.quizAttempts === 1 ? "quiz" : "quizzes"}</span>
+                  <strong>{insights.testAccuracy}%</strong>
+                  <span className="library-kpi-detail">
+                    Across {insights.testAttempts} {insights.testAttempts === 1 ? "test" : "tests"} ({insights.quizAttempts} {insights.quizAttempts === 1 ? "quiz" : "quizzes"}, {insights.examAttempts} {insights.examAttempts === 1 ? "exam" : "exams"})
+                  </span>
                 </>
               ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
@@ -750,7 +757,7 @@ export function Welcome({
               {hasConsistency ? (
                 <>
                   <strong>{insights.daysThisWeek}<small>active {insights.daysThisWeek === 1 ? "day" : "days"}</small></strong>
-                  <span className="library-kpi-detail">{insights.currentStreak ? `${insights.currentStreak}-day current streak` : "No data last week to compare"}</span>
+                  <span className="library-kpi-detail">{insights.currentStreak ? `${insights.currentStreak}-day current streak` : "No current streak"}</span>
                 </>
               ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
@@ -794,10 +801,10 @@ export function Welcome({
                     </button>
                   )}
                 </>
-              ) : insights.quizAccuracy !== null && insights.quizAccuracy < 70 ? (
+              ) : insights.testAccuracy !== null && insights.testAccuracy < 70 ? (
                 <>
                   <h3>Revisit, then retry</h3>
-                  <p>Your recent quiz accuracy is {insights.quizAccuracy}%. Review the source pages you found difficult before taking another quiz.</p>
+                  <p>Your recent test accuracy is {insights.testAccuracy}%. Review the source pages you found difficult before taking another test.</p>
                 </>
               ) : insights.daysThisWeek > 0 ? (
                 <>

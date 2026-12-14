@@ -1,4 +1,5 @@
 import { getStudyRecord, updateStudyRecord } from "./recent";
+import { measuredReadingWpm } from "./readingMetrics";
 import {
   isExamQuestionKind, isExamType, isTestMode,
   type CriterionScore, type ExamPaper, type ExamQuestion, type ExamType, type ScoreResult, type TestMode,
@@ -168,6 +169,12 @@ export interface StudyActivity {
   at: number;
   durationMs: number;
   pages?: number;
+  /** Pages that qualified during this saved reading segment. */
+  pageNumbers?: number[];
+  /** Actual words on the pages that qualified during this segment. */
+  wordsRead?: number;
+  /** Active time on text pages, used as the WPM denominator. */
+  readingMs?: number;
   correct?: number;
   total?: number;
   remembered?: boolean;
@@ -195,11 +202,15 @@ export interface StudyInsights {
   minutesLastWeek: number;
   daysThisWeek: number;
   currentStreak: number;
-  readingPace: number | null;
-  readingPaceLastWeek: number | null;
+  readingWpm: number | null;
+  readingWpmPrevious: number | null;
+  readingWpmSessions: number;
   quizAccuracy: number | null;
   quizAttempts: number;
   examAccuracy: number | null;
+  examAttempts: number;
+  testAccuracy: number | null;
+  testAttempts: number;
   examByType: Record<ExamType, ExamTypeInsight>;
   criterionAverages: Record<string, CriterionAverage>;
   imageScoringCount: number;
@@ -259,12 +270,13 @@ export function studyInsights(activities: StudyActivity[], documentIds: Set<stri
     });
   }
 
-  const readingPaceFor = (events: StudyActivity[]) => {
-    const reading = events.filter(activity => activity.kind === "reading");
-    const duration = reading.reduce((sum, activity) => sum + activity.durationMs, 0);
-    const pages = reading.reduce((sum, activity) => sum + (activity.pages ?? 0), 0);
-    return duration >= 5 * 60_000 && pages >= 3 ? pages / (duration / 3_600_000) : null;
-  };
+  const rateWindow = 30 * 86_400_000;
+  const currentReading = relevant.filter(activity => activity.kind === "reading" &&
+    activity.at >= now - rateWindow && activity.at <= now);
+  const previousReading = relevant.filter(activity => activity.kind === "reading" &&
+    activity.at >= now - rateWindow * 2 && activity.at < now - rateWindow);
+  const currentWpm = measuredReadingWpm(currentReading);
+  const previousWpm = measuredReadingWpm(previousReading);
   const recent = (kind: StudyActivity["kind"]) => relevant.filter(activity => activity.kind === kind &&
     activity.at >= now - 30 * 86_400_000 && activity.total && activity.total > 0);
   const quizEvents = recent("quiz");
@@ -312,11 +324,17 @@ export function studyInsights(activities: StudyActivity[], documentIds: Set<stri
     minutesLastWeek: Math.round(inLastWeek.reduce((sum, activity) => sum + activity.durationMs, 0) / 60_000 * 10) / 10,
     daysThisWeek: days.size,
     currentStreak,
-    readingPace: readingPaceFor(inThisWeek),
-    readingPaceLastWeek: readingPaceFor(inLastWeek),
+    readingWpm: currentWpm.readingWpm,
+    readingWpmPrevious: previousWpm.readingWpm,
+    readingWpmSessions: currentWpm.wpmSessions,
     quizAccuracy: quizTotal ? Math.round(quizCorrect / quizTotal * 100) : null,
     quizAttempts: quizEvents.length,
     examAccuracy: examTotal ? Math.round(examCorrect / examTotal * 100) : null,
+    examAttempts: examEvents.length,
+    testAccuracy: quizTotal + examTotal
+      ? Math.round((quizCorrect + examCorrect) / (quizTotal + examTotal) * 100)
+      : null,
+    testAttempts: quizEvents.length + examEvents.length,
     examByType,
     criterionAverages,
     imageScoringCount,
@@ -630,6 +648,10 @@ function isStudyActivity(value: unknown): value is StudyActivity {
     typeof activity.docId === "string" && Number.isFinite(activity.at) &&
     Number.isFinite(activity.durationMs) && activity.durationMs >= 0 &&
     (activity.pages === undefined || Number.isFinite(activity.pages) && activity.pages >= 0) &&
+    (activity.pageNumbers === undefined || Array.isArray(activity.pageNumbers) &&
+      activity.pageNumbers.every(page => Number.isFinite(page) && page >= 1)) &&
+    (activity.wordsRead === undefined || Number.isFinite(activity.wordsRead) && activity.wordsRead >= 0) &&
+    (activity.readingMs === undefined || Number.isFinite(activity.readingMs) && activity.readingMs >= 0) &&
     (activity.correct === undefined || Number.isFinite(activity.correct)) &&
     (activity.total === undefined || Number.isFinite(activity.total)) &&
     (activity.remembered === undefined || typeof activity.remembered === "boolean") &&

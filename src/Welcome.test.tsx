@@ -195,11 +195,15 @@ describe("library home page", () => {
       minutesLastWeek: 14,
       daysThisWeek: 7,
       currentStreak: 9,
-      readingPace: 20,
-      readingPaceLastWeek: 55,
+      readingWpm: 210,
+      readingWpmPrevious: 190,
+      readingWpmSessions: 4,
       quizAccuracy: 67,
-      quizAttempts: 6,
+      quizAttempts: 4,
       examAccuracy: null,
+      examAttempts: 2,
+      testAccuracy: 72,
+      testAttempts: 6,
       examByType: {},
       criterionAverages: {},
       imageScoringCount: 0,
@@ -207,11 +211,12 @@ describe("library home page", () => {
       dailyMinutes: ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"].map(label => ({ label, minutes: 13 })),
     };
     await mount();
-    expect(container.textContent).toContain("20pages / hr");
-    expect(container.textContent).toMatch(/-?\+?\d+% vs last week/);
+    expect(container.textContent).toContain("210wpm");
+    expect(container.textContent).toContain("vs previous 30 days");
     expect(container.textContent).toContain("1h 32m");
-    expect(container.textContent).toContain("67%");
-    expect(container.textContent).toContain("Across 6 completed quizzes");
+    expect(container.textContent).toContain("vs previous 7 days");
+    expect(container.textContent).toContain("72%");
+    expect(container.textContent).toContain("Across 6 tests (4 quizzes, 2 exams)");
     expect(container.textContent).toContain("9-day current streak");
     expect(container.querySelectorAll(".library-kpi-empty")).toHaveLength(0);
   });

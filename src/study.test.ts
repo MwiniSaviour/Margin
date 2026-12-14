@@ -151,14 +151,21 @@ describe("study material generation", () => {
     });
   });
 
-  it("summarizes measured weekly study time, pace, quiz results, and consistency", () => {
+  it("summarizes measured weekly study time, reading speed, quiz results, and consistency", () => {
     const now = new Date(2025, 0, 15, 12).getTime();
     const atDaysAgo = (days: number) => now - days * 86_400_000;
     const activities = [
-      { id: "read-now", kind: "reading" as const, docId: "pdf-1", at: atDaysAgo(0), durationMs: 3_600_000, pages: 20 },
+      {
+        id: "read-now", kind: "reading" as const, docId: "pdf-1", at: atDaysAgo(0),
+        durationMs: 3_600_000, pages: 20, wordsRead: 12_000, readingMs: 3_600_000,
+      },
       { id: "quiz-yesterday", kind: "quiz" as const, docId: "pdf-1", at: atDaysAgo(1), durationMs: 1_800_000, correct: 8, total: 10 },
       { id: "review-now", kind: "flashcard" as const, docId: "pdf-1", at: atDaysAgo(0), durationMs: 60_000, remembered: true },
       { id: "read-last-week", kind: "reading" as const, docId: "pdf-1", at: atDaysAgo(8), durationMs: 7_200_000, pages: 30 },
+      {
+        id: "read-previous", kind: "reading" as const, docId: "pdf-1", at: atDaysAgo(45),
+        durationMs: 6_000_000, pages: 15, wordsRead: 18_000, readingMs: 6_000_000,
+      },
       { id: "outside-course", kind: "reading" as const, docId: "pdf-2", at: atDaysAgo(0), durationMs: 1_800_000, pages: 50 },
     ];
 
@@ -167,12 +174,24 @@ describe("study material generation", () => {
       minutesLastWeek: 120,
       daysThisWeek: 2,
       currentStreak: 2,
-      readingPace: 20,
-      readingPaceLastWeek: 15,
+      readingWpm: 200,
+      readingWpmPrevious: 180,
+      readingWpmSessions: 1,
       quizAccuracy: 80,
       quizAttempts: 1,
       reviewsThisWeek: 1,
     });
+  });
+
+  it("does not invent dashboard reading speed from legacy page counts", () => {
+    const now = new Date(2025, 0, 15, 12).getTime();
+    const insights = studyInsights([
+      { id: "legacy", kind: "reading" as const, docId: "pdf-1", at: now, durationMs: 600_000, pages: 4 },
+    ], new Set(["pdf-1"]), now);
+
+    expect(insights.readingWpm).toBeNull();
+    expect(insights.readingWpmPrevious).toBeNull();
+    expect(insights.readingWpmSessions).toBe(0);
   });
 
   it("counts a current study streak beyond the seven-day chart window", () => {
@@ -330,6 +349,10 @@ describe("test attempts", () => {
 
     expect(insights.quizAccuracy).toBe(80);
     expect(insights.examAccuracy).toBe(67);
+    expect(insights.testAccuracy).toBe(69);
+    expect(insights.testAttempts).toBe(3);
+    expect(insights.quizAttempts).toBe(1);
+    expect(insights.examAttempts).toBe(2);
     expect(insights.examByType.basic.accuracy).toBe(60);
     expect(insights.examByType.standard.accuracy).toBe(70);
     expect(insights.criterionAverages["coem-content"]).toMatchObject({ average: 70, max: 10, samples: 2 });

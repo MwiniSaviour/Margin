@@ -77,6 +77,7 @@ import { detectSignatureTargets, enableSignatureEditing, placeSignature, remembe
 import { documentText } from "./documentText";
 import { ReadingProgress } from "./ReadingProgress";
 import { DEFAULT_TARGET_WPM, normalizeTargetWpm, pageWordCounts, readingStats, targetMinutes, wordsRemaining } from "./readingTarget";
+import { accrueActiveTime, createActiveTimer, markActiveTime } from "./activeTime";
 import { keepDrawingPointer } from "./drawing";
 import { useOcrSearchRefresh } from "./hooks/ocr";
 import { OcrSession, copyWithText, savedMessage } from "./lib/ocr";
@@ -380,6 +381,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const readingPages = useRef(new Set<number>());
   const [studyActivities, setStudyActivities] = useState<StudyActivity[]>([]);
   const [pageWords, setPageWords] = useState<number[]>([]);
+  const pageWordsRef = useRef<number[]>([]);
+  pageWordsRef.current = pageWords;
   const [targetWpm, setTargetWpm] = useState(() => normalizeTargetWpm(readSetting("studyguide:target-wpm") ?? DEFAULT_TARGET_WPM));
   const [textStatus, setTextStatus] = useState<string | null>(null);
   const [scanLanguages, setScanLanguages] = useState(() => scanLanguagesFrom(readSetting("studyguide:scan-language")));
@@ -552,45 +555,54 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   useEffect(() => {
     if (!doc || !active || aiOpen || !persistRef.current) return;
-    let lastTick = Date.now();
-    let pageTime = 0;
+    const activeTimer = createActiveTimer(Date.now());
     let durationMs = 0;
     let currentPage = pageRef.current;
     const seenPages = new Set<number>();
     let pagesSinceFlush = new Set<number>();
+    const pageMs = new Map<number, number>();
+    let pageMsSinceFlush = new Map<number, number>();
+
+    const bump = () => markActiveTime(activeTimer, Date.now());
     const accountTime = () => {
       const now = Date.now();
-      const elapsed = Math.max(0, now - lastTick);
-      if (document.visibilityState === "visible" && document.hasFocus()) {
-        durationMs += elapsed;
-        pageTime += elapsed;
+      const active = document.visibilityState === "visible" && document.hasFocus();
+      const added = accrueActiveTime(activeTimer, now, active);
+      if (pageRef.current !== currentPage) {
+        currentPage = pageRef.current;
+        markActiveTime(activeTimer, now);
       }
-      lastTick = now;
-      const pageNow = pageRef.current;
-      if (pageNow !== currentPage) {
-        if (pageTime >= 15_000 && !seenPages.has(currentPage)) {
-          seenPages.add(currentPage);
-          pagesSinceFlush.add(currentPage);
-        }
-        currentPage = pageNow;
-        pageTime = 0;
-      } else if (pageTime >= 15_000 && !seenPages.has(currentPage)) {
-        seenPages.add(currentPage);
-        pagesSinceFlush.add(currentPage);
+      if (!added) return;
+      durationMs += added;
+      const page = currentPage;
+      const cumulative = (pageMs.get(page) ?? 0) + added;
+      pageMs.set(page, cumulative);
+      pageMsSinceFlush.set(page, (pageMsSinceFlush.get(page) ?? 0) + added);
+      if (cumulative >= 15_000 && !seenPages.has(page)) {
+        seenPages.add(page);
+        pagesSinceFlush.add(page);
       }
     };
     const saveSegment = () => {
       if (durationMs < 15_000) return;
       const savedDuration = durationMs;
-      const pages = pagesSinceFlush.size;
+      const words = pageWordsRef.current;
+      const newPages = [...pagesSinceFlush];
+      const wordsRead = newPages.reduce((sum, page) => sum + (words[page - 1] ?? 0), 0);
+      const readingMs = [...seenPages].reduce((sum, page) =>
+        sum + ((words[page - 1] ?? 0) > 0 ? pageMsSinceFlush.get(page) ?? 0 : 0), 0);
       durationMs = 0;
       pagesSinceFlush = new Set<number>();
+      pageMsSinceFlush = new Map<number, number>();
       void recordStudyActivity({
         kind: "reading",
         docId: doc.id,
         at: Date.now(),
         durationMs: savedDuration,
-        pages,
+        pages: newPages.length,
+        pageNumbers: newPages,
+        wordsRead,
+        readingMs,
       }).then(() => getStudyActivities())
         .then(activities => setStudyActivities(activities))
         .catch(() => setError("Couldn't save reading activity. Check available storage and try again."));
@@ -602,17 +614,33 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const onVisibilityChange = () => {
       accountTime();
       if (document.visibilityState === "hidden") saveSegment();
+      else bump();
     };
-    const onFocus = () => { lastTick = Date.now(); };
+    const onFocus = () => bump();
+    const container = containerRef.current;
     const interval = window.setInterval(tick, 15_000);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("blur", tick);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("pointerdown", bump, { passive: true });
+    window.addEventListener("pointermove", bump, { passive: true });
+    window.addEventListener("keydown", bump);
+    window.addEventListener("wheel", bump, { passive: true });
+    window.addEventListener("touchstart", bump, { passive: true });
+    window.addEventListener("scroll", bump, { passive: true, capture: true });
+    container?.addEventListener("scroll", bump, { passive: true });
     return () => {
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", tick);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pointerdown", bump);
+      window.removeEventListener("pointermove", bump);
+      window.removeEventListener("keydown", bump);
+      window.removeEventListener("wheel", bump);
+      window.removeEventListener("touchstart", bump);
+      window.removeEventListener("scroll", bump, { capture: true } as EventListenerOptions);
+      container?.removeEventListener("scroll", bump);
       accountTime();
       saveSegment();
     };
@@ -2125,16 +2153,15 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const reading = useMemo(() => doc ? readingStats(studyActivities, doc.id, pageWords) : null,
     [studyActivities, doc?.id, pageWords]);
-  const hasReading = reading?.avgMinutesPerPage != null;
-  const standardMinutesRemaining = useMemo(() => targetMinutes(wordsRemaining(pageWords, page), targetWpm),
-    [pageWords, page, targetWpm]);
-  const averageMinutesPerPage = hasReading ? reading!.avgMinutesPerPage
-    : reading?.avgWordsPerPage ? Math.round(reading.avgWordsPerPage / targetWpm * 10) / 10 : null;
+  const remainingWords = useMemo(() => wordsRemaining(pageWords, page), [pageWords, page]);
+  const standardMinutesRemaining = useMemo(() => targetMinutes(remainingWords, targetWpm),
+    [remainingWords, targetWpm]);
   const readingWpm = reading?.readingWpm ?? null;
-  const remainingPages = Math.max(0, numPages - page);
-  const estimatedMinutesRemaining = remainingPages === 0 ? 0
-    : hasReading ? Math.max(1, Math.round(remainingPages * reading!.avgMinutesPerPage!))
-      : standardMinutesRemaining;
+  const hasReading = readingWpm != null;
+  const effectiveWpm = readingWpm ?? targetWpm;
+  const estimatedMinutesRemaining = targetMinutes(remainingWords, effectiveWpm);
+  const averageMinutesPerPage = reading?.avgMinutesPerPage
+    ?? (reading?.avgTextWordsPerPage ? Math.round(reading.avgTextWordsPerPage / targetWpm * 10) / 10 : null);
 
   return (
     <div
@@ -2317,7 +2344,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           {doc && numPages > 0 && <ReadingProgress page={page} numPages={numPages}
             estimatedMinutes={estimatedMinutesRemaining} avgMinutesPerPage={averageMinutesPerPage}
             readingWpm={readingWpm} targetWpm={targetWpm} standardMinutes={standardMinutesRemaining}
-            baseline={!hasReading} />}
+            baseline={!hasReading} wpmSource={reading?.wpmSource ?? null} />}
           <div ref={containerRef} className="viewer-container" tabIndex={-1}
             data-reading-progress={doc && numPages > 0 || undefined}
             onInput={event => {

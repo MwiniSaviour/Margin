@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { accrueActiveTime, createActiveTimer, markActiveTime } from "./activeTime";
 import { documentText } from "./documentText";
 import type { PDFDocumentProxy } from "./pdf";
 import { Icon } from "./icons";
@@ -313,14 +314,6 @@ export function paperFromAttempt(attempt: TestAttempt, docId: string): ExamPaper
   };
 }
 
-function addActiveTime(duration: { current: number }, lastTick: { current: number }) {
-  const now = Date.now();
-  if (document.visibilityState === "visible" && document.hasFocus()) {
-    duration.current += Math.max(0, now - lastTick.current);
-  }
-  lastTick.current = now;
-}
-
 export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onScoreItem, onContinueInAskAI, imageScoringSupported = false, persist }: Props) {
   const [study, setStudy] = useState<DocumentStudy | null>(null);
   const [error, setError] = useState("");
@@ -360,33 +353,59 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const questions: (StudyQuestion | ExamQuestion)[] = activePaper?.questions ?? (mode === "quiz" ? study?.quiz ?? [] : []);
   const reviewQuestions = reviewAttempt?.questions ?? [];
   const reviewAnswers = reviewAttempt?.answers ?? [];
-  const testDurationMs = useRef(0);
-  const testLastTick = useRef(Date.now());
+  const testTimer = useRef(createActiveTimer(Date.now()));
+  const cardTimer = useRef(createActiveTimer(Date.now()));
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   const timerPausedRef = useRef(false);
   const runningTestRef = useRef(false);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   const partialPaperRef = useRef<ExamPaper | null>(null);
   timerPausedRef.current = timerEndAt === null;
   runningTestRef.current = runningTest;
-  const cardDurationMs = useRef(0);
-  const cardLastTick = useRef(Date.now());
   const legacyRebuilt = useRef(false);
 
   useEffect(() => {
-    if (!runningTest || tab !== "quiz") return;
-    const tick = () => {
-      if (timerPausedRef.current) testLastTick.current = Date.now();
-      else addActiveTime(testDurationMs, testLastTick);
+    const bump = () => {
+      const now = Date.now();
+      if (tabRef.current === "quiz" && runningTestRef.current) markActiveTime(testTimer.current, now);
+      if (tabRef.current === "flashcards") markActiveTime(cardTimer.current, now);
     };
-    const onFocus = () => { testLastTick.current = Date.now(); };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") bump();
+    };
+    window.addEventListener("pointerdown", bump, { passive: true });
+    window.addEventListener("pointermove", bump, { passive: true });
+    window.addEventListener("keydown", bump);
+    window.addEventListener("wheel", bump, { passive: true });
+    window.addEventListener("touchstart", bump, { passive: true });
+    window.addEventListener("scroll", bump, { passive: true, capture: true });
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("pointerdown", bump);
+      window.removeEventListener("pointermove", bump);
+      window.removeEventListener("keydown", bump);
+      window.removeEventListener("wheel", bump);
+      window.removeEventListener("touchstart", bump);
+      window.removeEventListener("scroll", bump, true);
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!runningTest || tab !== "quiz") return;
+    accrueActiveTime(testTimer.current, Date.now(), false);
+    const tick = () => accrueActiveTime(
+      testTimer.current,
+      Date.now(),
+      !timerPausedRef.current && document.visibilityState === "visible" && document.hasFocus(),
+    );
     const interval = window.setInterval(tick, 1_000);
-    window.addEventListener("blur", tick);
-    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener("blur", tick);
-      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", tick);
       tick();
     };
@@ -411,18 +430,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   useEffect(() => {
     if (tab !== "flashcards" || !reviewQueue[0]) return;
-    cardDurationMs.current = 0;
-    cardLastTick.current = Date.now();
-    const tick = () => addActiveTime(cardDurationMs, cardLastTick);
-    const onFocus = () => { cardLastTick.current = Date.now(); };
+    cardTimer.current = createActiveTimer(Date.now());
+    const tick = () => accrueActiveTime(
+      cardTimer.current,
+      Date.now(),
+      document.visibilityState === "visible" && document.hasFocus(),
+    );
     const interval = window.setInterval(tick, 1_000);
-    window.addEventListener("blur", tick);
-    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener("blur", tick);
-      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", tick);
       tick();
     };
@@ -500,12 +517,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const toggleTimer = () => {
     primeAudio();
+    const now = Date.now();
+    markActiveTime(testTimer.current, now);
     if (timerEndAt !== null) {
-      setTimerRemainingMs(Math.max(0, timerEndAt - Date.now()));
+      setTimerRemainingMs(Math.max(0, timerEndAt - now));
       setTimerEndAt(null);
       return;
     }
-    if (timerRemainingMs > 0) setTimerEndAt(Date.now() + timerRemainingMs);
+    if (timerRemainingMs > 0) setTimerEndAt(now + timerRemainingMs);
   };
 
   const setTimerMinutes = (value: number) => {
@@ -698,8 +717,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setReviewing(false);
     setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
-    testDurationMs.current = 0;
-    testLastTick.current = Date.now();
+    testTimer.current = createActiveTimer(Date.now());
     const suggested = suggestedTestDurationSeconds(nextQuestions) * 1000;
     setTimerSuggestedMs(suggested);
     setTimerMinutesState(Math.max(1, Math.ceil(suggested / 60_000)));
@@ -760,8 +778,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const finishTest = async () => {
     if (!runningQuestions.length) return;
     const completedAt = Date.now();
-    addActiveTime(testDurationMs, testLastTick);
-    const durationMs = testDurationMs.current;
+    accrueActiveTime(testTimer.current, completedAt,
+      document.visibilityState === "visible" && document.hasFocus());
+    const durationMs = testTimer.current.totalMs;
     const filled = Array.from({ length: runningQuestions.length }, (_, index) => answers[index] ?? null);
     const scoreResults: ScoreResult[] = [];
     const criterionScores: CriterionScore[] = [];
@@ -911,8 +930,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (!card) return;
     const intervalDays = remembered ? Math.max(1, card.intervalDays ? Math.round(card.intervalDays * 2.5) : 1) : 0;
     const now = Date.now();
-    addActiveTime(cardDurationMs, cardLastTick);
-    const durationMs = cardDurationMs.current;
+    accrueActiveTime(cardTimer.current, now,
+      document.visibilityState === "visible" && document.hasFocus());
+    const durationMs = cardTimer.current.totalMs;
     const nextCard: typeof card = {
       ...card,
       intervalDays,

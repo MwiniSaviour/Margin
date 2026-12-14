@@ -217,6 +217,48 @@ describe("mobile AI adapter", () => {
     expect(plugin.hfSearch).toHaveBeenLastCalledWith("llama", 1_000_000_000);
   });
 
+  it("trims HF queries and treats Chat case-insensitively as the default", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, models: [] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    await ai.hfScan("  Chat  ", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith("qwen", 1_000_000_000);
+    await ai.hfScan("  llama  ", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith("llama", 1_000_000_000);
+  });
+
+  it("surfaces failed HF lookups as a notice without dropping successful models", async () => {
+    const makePlugin = (failedLookups: number) => ({
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, failedLookups, models: [
+        { id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false },
+      ] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin);
+    const result = await createMobileAi(makePlugin(2)).hfScan("qwen", 1_000_000_000);
+    expect(result.ok).toBe(true);
+    expect(result.models).toEqual([{ id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false }]);
+    expect(result.error).toMatch(/2 models couldn't be checked/);
+    const oneFailed = await createMobileAi(makePlugin(1)).hfScan("qwen", 1_000_000_000);
+    expect(oneFailed.ok).toBe(true);
+    expect(oneFailed.models).toHaveLength(1);
+    expect(oneFailed.error).toMatch(/1 model couldn't be checked/);
+    const clean = await createMobileAi(makePlugin(0)).hfScan("qwen", 1_000_000_000);
+    expect(clean.ok).toBe(true);
+    expect(clean.error).toBeUndefined();
+  });
+
   it("pulls a pinned Hugging Face file into phone storage", async () => {
     const plugin = {
       status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),

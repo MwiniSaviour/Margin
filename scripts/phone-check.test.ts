@@ -46,6 +46,13 @@ describe("native phone runtime guards", () => {
     expect(block).toContain("/api/models/$id?blobs=true");
     expect(block).not.toContain("item.optJSONArray(\"siblings\")");
   });
+
+  it("counts failed per-model HF lookups instead of hiding them", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun hfSearch("), source.indexOf("fun hfModel("));
+    expect(block).toContain("failedLookups++");
+    expect(block).toContain(".put(\"failedLookups\", failedLookups)");
+  });
 });
 
 describe("models panel", () => {

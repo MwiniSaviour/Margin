@@ -583,6 +583,7 @@ class StudyGuideAiPlugin : Plugin() {
         val idPattern = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
         val shaPattern = Regex("^[a-f0-9]{64}$")
         var lookups = 0
+        var failedLookups = 0
         for (i in 0 until results.length()) {
             if (lookups >= 8) break
             val item = results.optJSONObject(i) ?: continue
@@ -592,6 +593,7 @@ class StudyGuideAiPlugin : Plugin() {
             val detail = try {
                 JSONObject(hfGet("/api/models/$id?blobs=true"))
             } catch (error: Exception) {
+                failedLookups++
                 continue
             }
             val siblings = detail.optJSONArray("siblings") ?: continue
@@ -612,7 +614,7 @@ class StudyGuideAiPlugin : Plugin() {
             models.put(JSObject().put("id", id).put("downloads", item.optInt("downloads", 0))
                 .put("size", size).put("ollamaCompatible", false))
         }
-        JSObject().put("ok", true).put("models", models)
+        JSObject().put("ok", true).put("models", models).put("failedLookups", failedLookups)
     }
 
     @PluginMethod

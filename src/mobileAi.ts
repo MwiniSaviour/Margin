@@ -153,7 +153,7 @@ export interface MobilePlugin {
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
-  hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string }>;
+  hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
   hfModel?(id: string): Promise<HfPhoneFile>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
   remove?(path: string): Promise<boolean>;
@@ -318,14 +318,22 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     localRoute: async () => ({ ok: true, names: [] }),
     hfScan: async (query, maxBytes) => {
       if (!plugin.hfSearch) return { ok: false, error: "Model browsing is unavailable here." };
-      const search = !query?.trim() || query.trim() === "chat" ? "qwen" : query;
+      const trimmed = query?.trim() ?? "";
+      const search = !trimmed || trimmed.toLowerCase() === "chat" ? "qwen" : trimmed;
       try {
         const result = await plugin.hfSearch(search, Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000);
         if (!result.ok) return { ok: false, error: result.error || "Model browsing failed." };
-        return { ok: true, models: (result.models ?? []).map(model => ({
-          id: model.id, downloads: Number(model.downloads) || 0,
-          size: Number(model.size) || 0, ollamaCompatible: false,
-        })) };
+        const failedLookups = Number(result.failedLookups) || 0;
+        return {
+          ok: true,
+          models: (result.models ?? []).map(model => ({
+            id: model.id, downloads: Number(model.downloads) || 0,
+            size: Number(model.size) || 0, ollamaCompatible: false,
+          })),
+          ...(failedLookups > 0
+            ? { error: `${failedLookups} model${failedLookups === 1 ? "" : "s"} couldn't be checked.` }
+            : {}),
+        };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : "Model browsing failed." };
       }

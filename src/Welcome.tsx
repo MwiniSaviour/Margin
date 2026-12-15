@@ -418,8 +418,10 @@ export function Welcome({
   const [studyActivities, setStudyActivities] = useState<StudyActivity[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [courseName, setCourseName] = useState("");
+  const [courseError, setCourseError] = useState("");
   const [creating, setCreating] = useState(false);
   const newCourseFileRef = useRef<HTMLInputElement>(null);
+  const courseNameRef = useRef<HTMLInputElement>(null);
   const pendingCourseId = useRef<string | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [error, setError] = useState("");
@@ -518,6 +520,21 @@ export function Welcome({
     await persistCourses(current => current.map(course => course.id === courseId ? update(course) : course));
   };
 
+  const openCreateCourse = () => {
+    setCourseError("");
+    setCreating(true);
+  };
+
+  const requireCourseName = () => {
+    if (courseName.trim()) {
+      setCourseError("");
+      return true;
+    }
+    setCourseError("Enter a course name first.");
+    courseNameRef.current?.focus();
+    return false;
+  };
+
   const createCourse = async (name: string) => {
     const clean = name.trim();
     if (!clean) return null;
@@ -525,11 +542,13 @@ export function Welcome({
     if (!await persistCourses(current => [...current, { id, name: clean, documents: [], links: [] }])) return null;
     setExpanded(id);
     setCourseName("");
+    setCourseError("");
     setCreating(false);
     return id;
   };
 
   const createCourseWithFiles = async () => {
+    if (!requireCourseName()) return;
     const id = await createCourse(courseName);
     if (!id) return;
     pendingCourseId.current = id;
@@ -537,6 +556,7 @@ export function Welcome({
   };
 
   const createCourseWithFolder = async () => {
+    if (!requireCourseName()) return;
     const id = await createCourse(courseName);
     if (!id) return;
     try {
@@ -550,6 +570,7 @@ export function Welcome({
   };
 
   const createCourseWithUrl = async () => {
+    if (!requireCourseName()) return;
     const id = await createCourse(courseName);
     if (id) onImportUrlToCourse(id);
   };
@@ -645,7 +666,7 @@ export function Welcome({
       <span className="library-empty-icon"><Icon name="book" size={23} /></span>
       <h3>Start with a course</h3>
       <p>Create a course, then add its readings. studyGuide will keep quizzes, flashcards, and your reading progress together.</p>
-      <button className="library-create-button" onClick={() => setCreating(true)}>
+      <button className="library-create-button" onClick={openCreateCourse}>
         <Icon name="plus" size={16} /> Create your first course
       </button>
     </section>
@@ -655,11 +676,12 @@ export function Welcome({
     <div className="welcome library-welcome" data-platform={window.studyGuideDesktop?.platform}>
       <div className="welcome-inner library-inner">
         {creating && (
-          <Modal title="Create course" onClose={() => { setCreating(false); setCourseName(""); }}>
-            <form className="create-course-form" onSubmit={event => { event.preventDefault(); void createCourse(courseName); }}>
+          <Modal title="Create course" onClose={() => { setCreating(false); setCourseName(""); setCourseError(""); }}>
+            <form className="create-course-form" onSubmit={event => { event.preventDefault(); if (requireCourseName()) void createCourse(courseName); }}>
               <label htmlFor="new-course-name">Course name</label>
-              <input id="new-course-name" autoFocus maxLength={80} placeholder="e.g. Human biology"
-                value={courseName} onChange={event => setCourseName(event.target.value)} />
+              <input id="new-course-name" ref={courseNameRef} autoFocus maxLength={80} placeholder="e.g. Human biology"
+                value={courseName} onChange={event => { setCourseName(event.target.value); setCourseError(""); }} />
+              {courseError && <p className="library-error" role="alert">{courseError}</p>}
               <input ref={newCourseFileRef} type="file" multiple hidden accept={window.studyGuideDesktop
                 ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
                 onChange={event => {
@@ -675,7 +697,7 @@ export function Welcome({
               </div>
               <div className="create-course-actions">
                 <button className="library-create-button" type="submit" disabled={!courseName.trim()}>Create course</button>
-                <button className="link" type="button" onClick={() => { setCreating(false); setCourseName(""); }}>Cancel</button>
+                <button className="link" type="button" onClick={() => { setCreating(false); setCourseName(""); setCourseError(""); }}>Cancel</button>
               </div>
             </form>
           </Modal>
@@ -709,7 +731,7 @@ export function Welcome({
             <h1>Your study overview</h1>
           </div>
           <div className="library-hero-actions">
-            <button className="library-create-button" onClick={() => setCreating(true)}>
+            <button className="library-create-button" onClick={openCreateCourse}>
               <Icon name="plus" size={16} /> Create course
             </button>
             <button className="library-secondary-button" onClick={() => setWelcomeView("courses")}>
@@ -874,7 +896,7 @@ export function Welcome({
                 <h1 id="my-courses-title">Your course library</h1>
                 <span>{courses.length} {courses.length === 1 ? "course" : "courses"}</span>
               </div>
-              <button className="library-create-button" onClick={() => setCreating(true)}>
+              <button className="library-create-button" onClick={openCreateCourse}>
                 <Icon name="plus" size={16} /> Create course
               </button>
             </div>

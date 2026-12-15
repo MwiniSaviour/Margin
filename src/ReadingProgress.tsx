@@ -29,7 +29,7 @@ export function ReadingProgress({ page, numPages, estimatedMinutes, avgMinutesPe
       <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="rate" />
       <span className="reading-progress-rate" data-progress="rate"
         title={readingWpm === null ? "Start reading to measure your rate." : estimated}>
-        Your rate {readingWpm === null ? "—" : `~${readingWpm} wpm`}
+        {wpmSource === "legacy" ? "Estimated rate" : "Your rate"} {readingWpm === null ? "—" : `~${readingWpm} wpm`}
       </span>
       <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="target" />
       <span className="reading-progress-target" data-progress="target">Target {targetWpm} wpm</span>

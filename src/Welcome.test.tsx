@@ -234,6 +234,16 @@ describe("library home page", () => {
     expect(dialog?.textContent).toContain("From URL");
   });
 
+  it("explains that a course name is needed before importing files", async () => {
+    await mount();
+    const create = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Create course");
+    await act(async () => { (create as HTMLButtonElement).click(); });
+    const files = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Files");
+    await act(async () => { (files as HTMLButtonElement).click(); });
+
+    expect(container.textContent).toContain("Enter a course name first");
+  });
+
   it("opens the My Course page with the course grid", async () => {
     await mount();
     const button = [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === "My Course");

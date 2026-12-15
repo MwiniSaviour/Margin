@@ -41,6 +41,7 @@ import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode
+import com.google.ai.edge.litertlm.ThinkingConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -195,6 +196,13 @@ class ModelSessionManager(private val context: Context, private val store: Model
         const val MAX_CONTEXT_TOKENS = 8192
         const val RUNTIME_VERSION = "0.20.1"
         const val PROBE_TIMEOUT_SECONDS = 30L
+        const val MIN_MAX_OUTPUT_TOKENS = 32
+        const val MAX_MAX_OUTPUT_TOKENS = 4096
+        const val DEFAULT_MAX_OUTPUT_TOKENS = 512
+        const val MEMORY_PREFLIGHT_CONTEXT_TOKENS = 2048
+        const val MEMORY_PREFLIGHT_THRESHOLD_BYTES = 1_400_000_000L
+        const val MEMORY_ERROR = "The phone ran out of memory while loading the model. Close other apps and try again."
+        const val MEMORY_PREFLIGHT_ERROR = "Not enough free memory for a larger paper. Close other apps and try again."
     }
 
     private val engineLock = Any()
@@ -205,6 +213,10 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private var activeContextTokens = MAX_NUM_TOKENS
     private val turn = AtomicReference<Conversation?>(null)
 
+    @Volatile private var engineInitMillis: Long = 0
+    @Volatile private var lastDecodeTps: Double = 0.0
+    @Volatile private var lastOutputTokens: Int = 0
+
     private fun key(path: String) = File(path).nameWithoutExtension.take(40)
 
     private fun cacheDir(path: String, backend: String): File {
@@ -214,7 +226,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     }
 
     private val cpuThreads: Int
-        get() = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        get() = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
 
     private fun backend(path: String) = prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
 
@@ -223,6 +235,12 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     fun timeToFirstTokenSeconds(path: String): Double? =
         prefs.getFloat("ttft:${key(path)}", 0f).takeIf { it > 0 }?.toDouble()
+
+    fun engineInitMs(): Long = engineInitMillis
+
+    fun lastDecodeTokensPerSecond(): Double = lastDecodeTps
+
+    fun lastOutputTokenCount(): Int = lastOutputTokens
 
     private fun backendObject(name: String) = when (name) {
         "gpu" -> Backend.GPU()
@@ -306,7 +324,16 @@ class ModelSessionManager(private val context: Context, private val store: Model
             null,
             SpeculativeDecodingConfig(mode),
         )
-        return Engine(config).also { it.initialize() }
+        val started = System.nanoTime()
+        val created = Engine(config)
+        try {
+            created.initialize()
+        } catch (error: Throwable) {
+            closeQuietly(created)
+            throw error
+        }
+        engineInitMillis = (System.nanoTime() - started) / 1_000_000
+        return created
     }
 
     private data class EngineHandle(val engine: Engine, val mode: SpeculativeDecodingMode)
@@ -321,7 +348,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
         if (mode == SpeculativeDecodingMode.ADAPTIVE) {
             try {
                 return EngineHandle(buildEngine(path, backend, vision, mode, contextTokens), mode)
-            } catch (_: Exception) {
+            } catch (error: Throwable) {
+                if (isMemoryError(error)) throw error
                 prefs.edit().putString("speculative:${key(path)}", "off").apply()
             }
         }
@@ -340,7 +368,10 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     @OptIn(ExperimentalApi::class)
     private fun probe(current: Engine, backend: String): ProbeResult = try {
-        val conversation = current.createConversation(ConversationConfig(maxOutputToken = 32))
+        val conversation = current.createConversation(ConversationConfig(
+            maxOutputToken = 32,
+            thinkingConfig = ThinkingConfig(enableThinking = false),
+        ))
         val latch = CountDownLatch(1)
         val sawText = AtomicBoolean(false)
         var callbackError: String? = null
@@ -370,27 +401,63 @@ class ModelSessionManager(private val context: Context, private val store: Model
             else -> null
         }
         ProbeResult(done && sawText.get(), rate, decodeRate, firstToken, failure, !done, backend)
-    } catch (error: Exception) {
-        ProbeResult(false, 0.0, error = error.message, backend = backend)
+    } catch (error: Throwable) {
+        recoverFromMemoryError(error)
+        ProbeResult(false, 0.0, error = errorText(error), backend = backend)
+    }
+
+    private fun isMemoryError(error: Throwable): Boolean = error is OutOfMemoryError
+
+    private fun errorText(error: Throwable): String =
+        if (isMemoryError(error)) MEMORY_ERROR else error.message ?: "Phone inference failed."
+
+    private fun recoverFromMemoryError(error: Throwable) {
+        if (!isMemoryError(error)) return
+        synchronized(engineLock) {
+            try { turn.getAndSet(null)?.close() } catch (_: Throwable) { }
+            closeQuietly(engine)
+            engine = null
+            activePath = null
+            activeContextTokens = MAX_NUM_TOKENS
+        }
     }
 
     private fun closeQuietly(engine: Engine?) {
-        try { engine?.close() } catch (_: Exception) { }
+        try { engine?.close() } catch (_: Throwable) { }
+    }
+
+    private fun memoryAvailableBytes(): Long {
+        val info = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(info)
+        return info.availMem
+    }
+
+    private fun checkMemoryForContext(contextTokens: Int) {
+        if (contextTokens <= MEMORY_PREFLIGHT_CONTEXT_TOKENS) return
+        if (memoryAvailableBytes() < MEMORY_PREFLIGHT_THRESHOLD_BYTES) {
+            throw IllegalStateException(MEMORY_PREFLIGHT_ERROR)
+        }
     }
 
     private fun open(path: String, vision: Boolean = false, contextTokens: Int = MAX_NUM_TOKENS): Engine = synchronized(engineLock) {
         val chosen = backend(path)
         val bounded = contextTokens.coerceIn(MIN_CONTEXT_TOKENS, MAX_CONTEXT_TOKENS)
+        checkMemoryForContext(bounded)
         if (activePath != path || activeBackend != chosen || activeContextTokens != bounded || engine == null) {
-            turn.get()?.close()
-            turn.set(null)
-            closeQuietly(engine)
-            engine = null
-            val handle = buildWithFallback(path, chosen, vision, speculativeMode(path, chosen), bounded)
-            engine = handle.engine
-            activePath = path
-            activeBackend = chosen
-            activeContextTokens = bounded
+            try {
+                turn.get()?.close()
+                turn.set(null)
+                closeQuietly(engine)
+                engine = null
+                val handle = buildWithFallback(path, chosen, vision, speculativeMode(path, chosen), bounded)
+                engine = handle.engine
+                activePath = path
+                activeBackend = chosen
+                activeContextTokens = bounded
+            } catch (error: Throwable) {
+                recoverFromMemoryError(error)
+                throw error
+            }
         }
         engine!!
     }
@@ -404,6 +471,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
         }
         val failures = JSONArray()
         val sha = modelSha(path)
+        var memoryFailure: String? = null
         for (candidate in candidates) {
             val opened = mutableListOf<Engine>()
             var chosenMode = SpeculativeDecodingMode.OFF
@@ -412,6 +480,10 @@ class ModelSessionManager(private val context: Context, private val store: Model
                 val desired = speculativeMode(path, candidate)
                 var handle = buildWithFallback(path, candidate, false, desired).also { opened.add(it.engine) }
                 result = probe(handle.engine, candidate)
+                if (result.error == MEMORY_ERROR) {
+                    memoryFailure = MEMORY_ERROR
+                    break
+                }
                 if (desired == SpeculativeDecodingMode.ADAPTIVE && handle.mode == SpeculativeDecodingMode.ADAPTIVE) {
                     val off = buildWithFallback(path, candidate, false, SpeculativeDecodingMode.OFF).also { opened.add(it.engine) }
                     val offResult = probe(off.engine, candidate)
@@ -426,8 +498,13 @@ class ModelSessionManager(private val context: Context, private val store: Model
                     }
                 }
                 chosenMode = handle.mode
-            } catch (error: Exception) {
-                result = ProbeResult(false, 0.0, error = error.message, backend = candidate)
+            } catch (error: Throwable) {
+                recoverFromMemoryError(error)
+                result = ProbeResult(false, 0.0, error = errorText(error), backend = candidate)
+                if (isMemoryError(error)) {
+                    memoryFailure = MEMORY_ERROR
+                    break
+                }
             } finally {
                 opened.distinct().forEach { closeQuietly(it) }
             }
@@ -462,34 +539,87 @@ class ModelSessionManager(private val context: Context, private val store: Model
             }
         }
         prefs.edit().putString("probeFailures:${key(path)}", failures.toString()).apply()
-        return JSObject().put("ok", false).put("error", "The model could not be prepared on this phone.")
+        return JSObject().put("ok", false).put("error", memoryFailure ?: "The model could not be prepared on this phone.")
     }
 
-    fun ask(modelPath: String, prompt: String, contextTokens: Int = MAX_NUM_TOKENS, emit: (String, Boolean) -> Unit) {
-        val conversation = open(modelPath, false, contextTokens).createConversation(ConversationConfig())
-        turn.set(conversation)
-        conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
-            override fun onMessage(message: Message) {
-                val text = message.toString()
-                if (text.isNotEmpty()) emit(text, false)
-            }
-            override fun onDone() { emit("", true); turn.compareAndSet(conversation, null); conversation.close() }
-            override fun onError(error: Throwable) { emit("error: ${error.message}", true); turn.compareAndSet(conversation, null); conversation.close() }
-        })
+    @OptIn(ExperimentalApi::class)
+    private fun captureBenchmark(conversation: Conversation) {
+        try {
+            val benchmark = conversation.getBenchmarkInfo()
+            val tps = benchmark.lastDecodeTokensPerSecond
+            if (tps > 0 && !tps.isNaN() && !tps.isInfinite()) lastDecodeTps = tps
+            val tokens = benchmark.lastDecodeTokenCount
+            if (tokens > 0) lastOutputTokens = tokens
+        } catch (_: Throwable) { }
+    }
+
+    @OptIn(ExperimentalApi::class)
+    fun ask(
+        modelPath: String,
+        prompt: String,
+        contextTokens: Int = MAX_NUM_TOKENS,
+        maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS,
+        emit: (String, Boolean) -> Unit,
+    ) {
+        val boundedContext = contextTokens.coerceIn(MIN_CONTEXT_TOKENS, MAX_CONTEXT_TOKENS)
+        val boundedOutput = maxOutputTokens
+            .coerceIn(MIN_MAX_OUTPUT_TOKENS, MAX_MAX_OUTPUT_TOKENS)
+            .coerceAtMost((boundedContext - 256).coerceAtLeast(MIN_MAX_OUTPUT_TOKENS))
+        try {
+            val conversation = open(modelPath, false, boundedContext).createConversation(ConversationConfig(
+                maxOutputToken = boundedOutput,
+                thinkingConfig = ThinkingConfig(enableThinking = false),
+            ))
+            turn.set(conversation)
+            conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
+                override fun onMessage(message: Message) {
+                    val text = message.toString()
+                    if (text.isNotEmpty()) emit(text, false)
+                }
+                override fun onDone() {
+                    captureBenchmark(conversation)
+                    emit("", true)
+                    turn.compareAndSet(conversation, null)
+                    conversation.close()
+                }
+                override fun onError(error: Throwable) {
+                    recoverFromMemoryError(error)
+                    emit("error: ${errorText(error)}", true)
+                    turn.compareAndSet(conversation, null)
+                    conversation.close()
+                }
+            })
+        } catch (error: Throwable) {
+            recoverFromMemoryError(error)
+            emit("error: ${errorText(error)}", true)
+        }
     }
 
     fun describe(modelPath: String, imagePath: String, prompt: String, emit: (String, Boolean) -> Unit) {
-        val conversation = open(modelPath, true).createConversation(ConversationConfig())
-        turn.set(conversation)
-        val contents = Contents.of(Content.ImageFile(imagePath), Content.Text(prompt))
-        conversation.sendMessageAsync(Message.Companion.user(contents), object : MessageCallback {
-            override fun onMessage(message: Message) {
-                val text = message.toString()
-                if (text.isNotEmpty()) emit(text, false)
-            }
-            override fun onDone() { emit("", true); turn.compareAndSet(conversation, null); conversation.close() }
-            override fun onError(error: Throwable) { emit("error: ${error.message}", true); turn.compareAndSet(conversation, null); conversation.close() }
-        })
+        try {
+            val conversation = open(modelPath, true).createConversation(ConversationConfig(
+                maxOutputToken = DEFAULT_MAX_OUTPUT_TOKENS,
+                thinkingConfig = ThinkingConfig(enableThinking = false),
+            ))
+            turn.set(conversation)
+            val contents = Contents.of(Content.ImageFile(imagePath), Content.Text(prompt))
+            conversation.sendMessageAsync(Message.Companion.user(contents), object : MessageCallback {
+                override fun onMessage(message: Message) {
+                    val text = message.toString()
+                    if (text.isNotEmpty()) emit(text, false)
+                }
+                override fun onDone() { emit("", true); turn.compareAndSet(conversation, null); conversation.close() }
+                override fun onError(error: Throwable) {
+                    recoverFromMemoryError(error)
+                    emit("error: ${errorText(error)}", true)
+                    turn.compareAndSet(conversation, null)
+                    conversation.close()
+                }
+            })
+        } catch (error: Throwable) {
+            recoverFromMemoryError(error)
+            emit("error: ${errorText(error)}", true)
+        }
     }
 
     @Synchronized
@@ -624,8 +754,13 @@ class StudyGuideAiPlugin : Plugin() {
             try {
                 val result = block()
                 activity?.runOnUiThread { call.resolve(result) }
-            } catch (error: Exception) {
-                activity?.runOnUiThread { call.reject(error.message ?: "Phone inference failed.") }
+            } catch (error: Throwable) {
+                val outOfMemory = error is OutOfMemoryError
+                if (outOfMemory) {
+                    try { sessions.unload() } catch (_: Throwable) { }
+                }
+                val message = if (outOfMemory) ModelSessionManager.MEMORY_ERROR else error.message ?: "Phone inference failed."
+                activity?.runOnUiThread { call.reject(message) }
             }
         }
     }
@@ -655,6 +790,9 @@ class StudyGuideAiPlugin : Plugin() {
             .put("backend", chosen?.let { sessions.backendName(it.path) } ?: "cpu")
             .put("maxNumTokens", ModelSessionManager.MAX_NUM_TOKENS)
             .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
+        sessions.engineInitMs().takeIf { it > 0 }?.let { status.put("engineInitMs", it) }
+        sessions.lastDecodeTokensPerSecond().takeIf { it > 0 && !it.isNaN() && !it.isInfinite() }?.let { status.put("lastDecodeTps", it) }
+        sessions.lastOutputTokenCount().takeIf { it > 0 }?.let { status.put("lastOutputTokens", it) }
         if (chosen != null) {
             sessions.decodeTokensPerSecond(chosen.path)?.let { status.put("decodeTokensPerSecond", it) }
             sessions.timeToFirstTokenSeconds(chosen.path)?.let { status.put("timeToFirstTokenSeconds", it) }
@@ -1000,16 +1138,23 @@ class StudyGuideAiPlugin : Plugin() {
             call.reject("Context must be between ${ModelSessionManager.MIN_CONTEXT_TOKENS} and ${ModelSessionManager.MAX_CONTEXT_TOKENS} tokens.")
             return
         }
+        val maxOutputTokens = (call.getInt("maxOutputTokens") ?: ModelSessionManager.DEFAULT_MAX_OUTPUT_TOKENS)
+            .coerceIn(ModelSessionManager.MIN_MAX_OUTPUT_TOKENS, ModelSessionManager.MAX_MAX_OUTPUT_TOKENS)
         val document = call.getObject("document") ?: JSObject()
         val messages = call.getArray("messages") ?: JSArray()
         executor.execute {
             try {
                 call.resolve(JSObject().put("ok", true))
-                sessions.ask(found.path, promptFrom(document, messages), contextTokens) { text, done ->
-                    if (done) emit(id, "done") else emit(id, "delta", text)
+                sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens) { text, done ->
+                    when {
+                        !done -> emit(id, "delta", text)
+                        text.startsWith("error: ") -> emit(id, "error", message = text.removePrefix("error: "))
+                        else -> emit(id, "done")
+                    }
                 }
-            } catch (error: Exception) {
-                emit(id, "error", message = error.message ?: "Inference failed.")
+            } catch (error: Throwable) {
+                val message = if (error is OutOfMemoryError) ModelSessionManager.MEMORY_ERROR else error.message ?: "Inference failed."
+                emit(id, "error", message = message)
             }
         }
     }
@@ -1093,8 +1238,13 @@ class StudyGuideAiPlugin : Plugin() {
                         }
                     }
                 }
-            } catch (error: Exception) {
-                activity?.runOnUiThread { call.reject(error.message ?: "Vision failed.") }
+            } catch (error: Throwable) {
+                if (error is OutOfMemoryError) {
+                    try { sessions.unload() } catch (_: Throwable) { }
+                    activity?.runOnUiThread { call.reject(ModelSessionManager.MEMORY_ERROR) }
+                } else {
+                    activity?.runOnUiThread { call.reject(error.message ?: "Vision failed.") }
+                }
             } finally {
                 temp.delete()
             }

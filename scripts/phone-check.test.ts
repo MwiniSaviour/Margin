@@ -253,7 +253,7 @@ describe("LiteRT prepare freshness and probe diagnostics", () => {
     expect(block).toContain("data class ProbeFailure");
     expect(block).toContain("error.message");
     expect(block).toContain("timedOut");
-    expect(block).toContain("ProbeResult(false, 0.0, error = error.message, backend = candidate)");
+    expect(block).toContain("ProbeResult(false, 0.0, error = errorText(error), backend = candidate)");
     expect(block).toContain("putString(\"probeFailures:${key(path)}\"");
     const report = status();
     for (const field of ["probeFailures", "probeError", "probeTimedOut", "probeBackend"]) {
@@ -261,9 +261,9 @@ describe("LiteRT prepare freshness and probe diagnostics", () => {
     }
   });
 
-  it("bounds LiteRT CPU threads to 1..4 so small phones do not request three", () => {
+  it("bounds LiteRT CPU threads to the measured 2..6 fastest range", () => {
     const block = manager();
-    expect(block).toContain("availableProcessors().coerceIn(1, 4)");
+    expect(block).toContain("availableProcessors().coerceIn(2, 6)");
     expect(block).not.toContain("coerceIn(3, 4)");
   });
 
@@ -285,7 +285,79 @@ describe("LiteRT prepare freshness and probe diagnostics", () => {
     const block = source.slice(source.indexOf("fun ask(call: PluginCall)"), source.indexOf("fun llamaAsk("));
     expect(block).toContain("call.getInt(\"contextTokens\") ?: ModelSessionManager.MAX_NUM_TOKENS");
     expect(block).toContain("ModelSessionManager.MIN_CONTEXT_TOKENS..ModelSessionManager.MAX_CONTEXT_TOKENS");
-    expect(block).toContain("sessions.ask(found.path, promptFrom(document, messages), contextTokens)");
+    expect(block).toContain("sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens)");
+  });
+});
+
+describe("LiteRT thinking, output budget and crash safety", () => {
+  const source = () => pluginSource();
+  const between = (start: string, end: string) => {
+    const text = source();
+    const from = text.indexOf(start);
+    expect(from).toBeGreaterThanOrEqual(0);
+    const to = text.indexOf(end, from);
+    expect(to).toBeGreaterThan(from);
+    return text.slice(from, to);
+  };
+
+  it("disables thinking in probe, ask and describe so the answer is not hidden behind a plan", () => {
+    expect(source()).toContain("import com.google.ai.edge.litertlm.ThinkingConfig");
+    const probe = between("private fun probe(", "private fun isMemoryError(");
+    expect(probe).toContain("ConversationConfig(");
+    expect(probe).toContain("maxOutputToken = 32");
+    expect(probe).toContain("thinkingConfig = ThinkingConfig(enableThinking = false)");
+    const ask = between("fun ask(\n", "fun describe(");
+    expect(ask).toContain("thinkingConfig = ThinkingConfig(enableThinking = false)");
+    expect(ask).not.toContain("ConversationConfig()");
+    const describe = between("fun describe(", "@Synchronized");
+    expect(describe).toContain("thinkingConfig = ThinkingConfig(enableThinking = false)");
+    expect(describe).not.toContain("ConversationConfig()");
+  });
+
+  it("plumbs a bounded maxOutputTokens from the plugin into the session", () => {
+    const plugin = between("fun ask(call: PluginCall)", "fun llamaAsk(");
+    expect(plugin).toContain('call.getInt("maxOutputTokens") ?: ModelSessionManager.DEFAULT_MAX_OUTPUT_TOKENS');
+    expect(plugin).toContain("coerceIn(ModelSessionManager.MIN_MAX_OUTPUT_TOKENS, ModelSessionManager.MAX_MAX_OUTPUT_TOKENS)");
+    expect(plugin).toContain("sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens)");
+    const manager = between("fun ask(\n", "fun describe(");
+    expect(manager).toContain("maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS");
+    expect(source()).toContain("MIN_MAX_OUTPUT_TOKENS = 32");
+    expect(source()).toContain("MAX_MAX_OUTPUT_TOKENS = 4096");
+    expect(source()).toContain("DEFAULT_MAX_OUTPUT_TOKENS = 512");
+    expect(manager).toContain("(boundedContext - 256).coerceAtLeast(MIN_MAX_OUTPUT_TOKENS)");
+    expect(manager).toContain("coerceAtMost");
+  });
+
+  it("catches Throwable and recovers the engine on out-of-memory instead of crashing", () => {
+    const text = source();
+    expect((text.match(/catch \(error: Throwable\)/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    expect(text).toContain("error is OutOfMemoryError");
+    expect(text).toContain("try { sessions.unload() } catch (_: Throwable) { }");
+    const recover = between("private fun recoverFromMemoryError(", "private fun closeQuietly(");
+    expect(recover).toContain("if (!isMemoryError(error)) return");
+    expect(recover).toContain("engine = null");
+    expect(recover).toContain("activePath = null");
+    expect(recover).toContain("activeContextTokens = MAX_NUM_TOKENS");
+    expect(text).toContain("MEMORY_ERROR");
+  });
+
+  it("refuses a large context below the free-memory floor before touching the engine", () => {
+    const preflight = between("private fun memoryAvailableBytes(", "private fun open(");
+    expect(preflight).toContain("ActivityManager.MemoryInfo()");
+    expect(preflight).toContain("info.availMem");
+    expect(preflight).toContain("MEMORY_PREFLIGHT_CONTEXT_TOKENS");
+    expect(preflight).toContain("if (contextTokens <= MEMORY_PREFLIGHT_CONTEXT_TOKENS) return");
+    expect(preflight).toContain("MEMORY_PREFLIGHT_THRESHOLD_BYTES");
+    expect(preflight).toContain("throw IllegalStateException(MEMORY_PREFLIGHT_ERROR)");
+    const open = between("private fun open(", "fun prepare(");
+    expect(open).toContain("checkMemoryForContext(bounded)");
+  });
+
+  it("reports measured engine init, decode rate and output tokens in status", () => {
+    const status = between("private fun statusObject()", "private val remoteConnection");
+    for (const field of ["engineInitMs", "lastDecodeTps", "lastOutputTokens"]) {
+      expect(status).toContain(`"${field}"`);
+    }
   });
 });
 

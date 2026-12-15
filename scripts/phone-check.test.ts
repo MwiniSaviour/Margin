@@ -196,6 +196,71 @@ describe("models panel", () => {
   });
 });
 
+describe("LiteRT prepare freshness and probe diagnostics", () => {
+  const manager = () => {
+    const source = pluginSource();
+    return source.slice(source.indexOf("class ModelSessionManager"), source.indexOf("private fun promptFrom("));
+  };
+  const status = () => {
+    const source = pluginSource();
+    return source.slice(source.indexOf("private fun statusObject()"), source.indexOf("private val remoteConnection"));
+  };
+
+  it("persists the exact LiteRT dependency version and model SHA on prepare", () => {
+    const gradle = readFileSync(new URL("../android/app/build.gradle", import.meta.url), "utf8");
+    const version = gradle.match(/litertlm-android:([0-9][0-9.]*)/)?.[1];
+    expect(version).toBe("0.20.1");
+    const block = manager();
+    expect(block).toContain(`RUNTIME_VERSION = "${version}"`);
+    expect(block).toContain("putString(\"runtimeVersion:${key(path)}\", RUNTIME_VERSION)");
+    expect(block).toContain("putString(\"modelSha:${key(path)}\", sha)");
+  });
+
+  it("re-prepares when version, SHA or cache is missing or changed", () => {
+    const block = manager();
+    expect(block).toContain("fun needsPrepare(");
+    expect(block).toContain("getString(\"runtimeVersion:${key(path)}\", null) != RUNTIME_VERSION");
+    expect(block).toContain("fun cacheExists(");
+    expect(block).toContain("fun prepareIfNeeded(");
+    expect(block).toContain("if (!needsPrepare(path))");
+    expect(block).toContain("return prepare(path");
+  });
+
+  it("reports prepare freshness in status so offlineEnsure can show a busy state", () => {
+    const block = status();
+    expect(block).toContain("sessions.needsPrepare(chosen.path)");
+    expect(block).toContain(".put(\"needsPrepare\", needsPrepare)");
+    expect(block).toContain(".put(\"prepared\", chosen != null && !needsPrepare)");
+  });
+
+  it("exposes a native offlineEnsure that prepares through the single-thread executor", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun offlineEnsure(call: PluginCall)"), source.indexOf("fun pickModel(call: PluginCall)"));
+    expect(block).toContain("post(call)");
+    expect(block).toContain("sessions.prepareIfNeeded(path)");
+    expect(block).toContain("statusObject()");
+  });
+
+  it("records the probe exception, timeout and backend and reports them in status", () => {
+    const block = manager();
+    expect(block).toContain("data class ProbeFailure");
+    expect(block).toContain("error.message");
+    expect(block).toContain("timedOut");
+    expect(block).toContain("ProbeResult(false, 0.0, error = error.message, backend = candidate)");
+    expect(block).toContain("putString(\"probeFailures:${key(path)}\"");
+    const report = status();
+    for (const field of ["probeFailures", "probeError", "probeTimedOut", "probeBackend"]) {
+      expect(report).toContain(`"${field}"`);
+    }
+  });
+
+  it("bounds LiteRT CPU threads to 1..4 so small phones do not request three", () => {
+    const block = manager();
+    expect(block).toContain("availableProcessors().coerceIn(1, 4)");
+    expect(block).not.toContain("coerceIn(3, 4)");
+  });
+});
+
 describe("phone verification command", () => {
   it("runs the phone AI suite and the Kotlin compiler", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));

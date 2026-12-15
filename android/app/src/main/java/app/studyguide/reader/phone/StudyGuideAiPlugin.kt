@@ -89,6 +89,8 @@ class ModelStore(private val context: Context) {
     private val directory: File
         get() = File(context.filesDir, "models").apply { mkdirs() }
 
+    fun checksumOf(path: String): String = checksum(File(path))
+
     private fun checksum(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -187,7 +189,11 @@ class ModelStore(private val context: Context) {
 }
 
 class ModelSessionManager(private val context: Context, private val store: ModelStore) {
-    companion object { const val MAX_NUM_TOKENS = 2048 }
+    companion object {
+        const val MAX_NUM_TOKENS = 2048
+        const val RUNTIME_VERSION = "0.20.1"
+        const val PROBE_TIMEOUT_SECONDS = 30L
+    }
 
     private val engineLock = Any()
     private val prefs = context.getSharedPreferences("studyguide-litert", Context.MODE_PRIVATE)
@@ -205,7 +211,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     }
 
     private val cpuThreads: Int
-        get() = Runtime.getRuntime().availableProcessors().coerceIn(3, 4)
+        get() = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
 
     private fun backend(path: String) = prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
 
@@ -223,7 +229,46 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     fun prepared(path: String) = prefs.getBoolean("prepared:${key(path)}", false)
 
+    private fun cacheExists(path: String, backend: String): Boolean =
+        File(File(context.cacheDir, "litert"), "${key(path)}-$backend").exists()
+
+    private fun modelSha(path: String): String =
+        store.list().firstOrNull { it.path == path }?.sha256?.takeIf { it.isNotEmpty() }
+            ?: try { store.checksumOf(path) } catch (_: Exception) { "" }
+
+    fun needsPrepare(path: String): Boolean {
+        if (!prepared(path)) return true
+        if (prefs.getString("runtimeVersion:${key(path)}", null) != RUNTIME_VERSION) return true
+        val installedSha = store.list().firstOrNull { it.path == path }?.sha256
+        if (!installedSha.isNullOrEmpty() && prefs.getString("modelSha:${key(path)}", null) != installedSha) return true
+        return !cacheExists(path, backend(path))
+    }
+
+    fun prepareIfNeeded(path: String): JSObject {
+        if (!needsPrepare(path)) return JSObject().put("ok", true).put("prepared", true).put("skipped", true)
+        return prepare(path)
+    }
+
     fun backendName(path: String) = backend(path)
+
+    data class ProbeFailure(val backend: String, val error: String?, val timedOut: Boolean)
+
+    fun probeFailures(path: String): List<ProbeFailure> {
+        val raw = prefs.getString("probeFailures:${key(path)}", null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { index ->
+                val entry = array.getJSONObject(index)
+                ProbeFailure(
+                    entry.optString("backend", "cpu"),
+                    entry.optString("error", "").takeIf { it.isNotEmpty() },
+                    entry.optBoolean("timedOut", false),
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     private fun bundleHasDrafter(path: String): Boolean = try {
         val info = ModelInfo.from(path)
@@ -273,13 +318,17 @@ class ModelSessionManager(private val context: Context, private val store: Model
         val tokensPerSecond: Double,
         val decodeTokensPerSecond: Double = 0.0,
         val timeToFirstTokenSeconds: Double = 0.0,
+        val error: String? = null,
+        val timedOut: Boolean = false,
+        val backend: String = "cpu",
     )
 
     @OptIn(ExperimentalApi::class)
-    private fun probe(current: Engine): ProbeResult = try {
+    private fun probe(current: Engine, backend: String): ProbeResult = try {
         val conversation = current.createConversation(ConversationConfig(maxOutputToken = 32))
         val latch = CountDownLatch(1)
         val sawText = AtomicBoolean(false)
+        var callbackError: String? = null
         var chunks = 0
         val start = System.nanoTime()
         conversation.sendMessageAsync(Message.Companion.user("Reply with OK."), object : MessageCallback {
@@ -287,18 +336,27 @@ class ModelSessionManager(private val context: Context, private val store: Model
                 if (message.toString().isNotBlank()) { sawText.set(true); chunks++ }
             }
             override fun onDone() { latch.countDown() }
-            override fun onError(error: Throwable) { latch.countDown() }
+            override fun onError(error: Throwable) {
+                callbackError = error.message ?: "The probe failed."
+                latch.countDown()
+            }
         })
-        val done = latch.await(30, TimeUnit.SECONDS)
+        val done = latch.await(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val seconds = (System.nanoTime() - start) / 1_000_000_000.0
         val rate = if (chunks > 0 && seconds > 0) chunks / seconds else 0.0
         val benchmark = try { conversation.getBenchmarkInfo() } catch (_: Exception) { null }
         val decodeRate = benchmark?.lastDecodeTokensPerSecond?.takeIf { it > 0 && !it.isNaN() && !it.isInfinite() } ?: 0.0
         val firstToken = benchmark?.timeToFirstTokenInSecond?.takeIf { it > 0 && !it.isNaN() && !it.isInfinite() } ?: 0.0
         conversation.close()
-        ProbeResult(done && sawText.get(), rate, decodeRate, firstToken)
-    } catch (_: Exception) {
-        ProbeResult(false, 0.0)
+        val failure = when {
+            !done -> "The probe did not finish in time."
+            callbackError != null -> callbackError
+            !sawText.get() -> "The probe produced no text."
+            else -> null
+        }
+        ProbeResult(done && sawText.get(), rate, decodeRate, firstToken, failure, !done, backend)
+    } catch (error: Exception) {
+        ProbeResult(false, 0.0, error = error.message, backend = backend)
     }
 
     private fun closeQuietly(engine: Engine?) {
@@ -327,17 +385,19 @@ class ModelSessionManager(private val context: Context, private val store: Model
             "cpu" -> listOf("cpu")
             else -> listOf("gpu", "npu", "cpu")
         }
+        val failures = JSONArray()
+        val sha = modelSha(path)
         for (candidate in candidates) {
             val opened = mutableListOf<Engine>()
             var chosenMode = SpeculativeDecodingMode.OFF
-            var result = ProbeResult(false, 0.0)
+            var result = ProbeResult(false, 0.0, backend = candidate)
             try {
                 val desired = speculativeMode(path, candidate)
                 var handle = buildWithFallback(path, candidate, false, desired).also { opened.add(it.engine) }
-                result = probe(handle.engine)
+                result = probe(handle.engine, candidate)
                 if (desired == SpeculativeDecodingMode.ADAPTIVE && handle.mode == SpeculativeDecodingMode.ADAPTIVE) {
                     val off = buildWithFallback(path, candidate, false, SpeculativeDecodingMode.OFF).also { opened.add(it.engine) }
-                    val offResult = probe(off.engine)
+                    val offResult = probe(off.engine, candidate)
                     val measuredRegression = if (result.decodeTokensPerSecond > 0 && offResult.decodeTokensPerSecond > 0) {
                         offResult.decodeTokensPerSecond > result.decodeTokensPerSecond
                     } else {
@@ -349,10 +409,15 @@ class ModelSessionManager(private val context: Context, private val store: Model
                     }
                 }
                 chosenMode = handle.mode
-            } catch (_: Exception) {
-                result = ProbeResult(false, 0.0)
+            } catch (error: Exception) {
+                result = ProbeResult(false, 0.0, error = error.message, backend = candidate)
             } finally {
                 opened.distinct().forEach { closeQuietly(it) }
+            }
+            if (!result.answered) {
+                failures.put(JSONObject().put("backend", result.backend)
+                    .put("error", result.error ?: "")
+                    .put("timedOut", result.timedOut))
             }
             if (result.answered) {
                 synchronized(engineLock) {
@@ -366,8 +431,11 @@ class ModelSessionManager(private val context: Context, private val store: Model
                     .putString("backend:${key(path)}", candidate)
                     .putString("speculative:${key(path)}", if (chosenMode == SpeculativeDecodingMode.ADAPTIVE) "auto" else "off")
                     .putBoolean("prepared:${key(path)}", true)
+                    .putString("runtimeVersion:${key(path)}", RUNTIME_VERSION)
+                    .putString("modelSha:${key(path)}", sha)
                     .putFloat("decodeTps:${key(path)}", result.decodeTokensPerSecond.toFloat())
                     .putFloat("ttft:${key(path)}", result.timeToFirstTokenSeconds.toFloat())
+                    .putString("probeFailures:${key(path)}", failures.toString())
                     .apply()
                 candidates.filter { it != candidate }.forEach { File(File(context.cacheDir, "litert"), "${key(path)}-$it").deleteRecursively() }
                 return JSObject().put("ok", true).put("backend", candidate).put("prepared", true)
@@ -375,6 +443,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
                     .put("maxNumTokens", MAX_NUM_TOKENS)
             }
         }
+        prefs.edit().putString("probeFailures:${key(path)}", failures.toString()).apply()
         return JSObject().put("ok", false).put("error", "The model could not be prepared on this phone.")
     }
 
@@ -558,16 +627,31 @@ class StudyGuideAiPlugin : Plugin() {
         val available = info.availMem
         val chosen = installed.firstOrNull { it.path == sessions.active() } ?: installed.firstOrNull()
         val fits = chosen == null || chosen.bytes + 400L * 1024 * 1024 <= available
+        val needsPrepare = chosen != null && sessions.needsPrepare(chosen.path)
         val status = JSObject()
             .put("models", models)
             .put("active", sessions.active())
-            .put("prepared", chosen != null && sessions.prepared(chosen.path))
+            .put("prepared", chosen != null && !needsPrepare)
+            .put("needsPrepare", needsPrepare)
             .put("backend", chosen?.let { sessions.backendName(it.path) } ?: "cpu")
             .put("maxNumTokens", ModelSessionManager.MAX_NUM_TOKENS)
             .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
         if (chosen != null) {
             sessions.decodeTokensPerSecond(chosen.path)?.let { status.put("decodeTokensPerSecond", it) }
             sessions.timeToFirstTokenSeconds(chosen.path)?.let { status.put("timeToFirstTokenSeconds", it) }
+            val failures = sessions.probeFailures(chosen.path)
+            val probe = JSArray()
+            failures.forEach { failure ->
+                probe.put(JSObject().put("backend", failure.backend)
+                    .put("error", failure.error ?: "")
+                    .put("timedOut", failure.timedOut))
+            }
+            status.put("probeFailures", probe)
+            failures.lastOrNull()?.let { failure ->
+                status.put("probeBackend", failure.backend)
+                    .put("probeError", failure.error ?: "")
+                    .put("probeTimedOut", failure.timedOut)
+            }
         }
         return status
     }
@@ -781,6 +865,21 @@ class StudyGuideAiPlugin : Plugin() {
     fun prepare(call: PluginCall) = post(call) {
         val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
         sessions.prepare(path, call.getString("backend") ?: "auto")
+    }
+
+    @PluginMethod
+    fun offlineEnsure(call: PluginCall) = post(call) {
+        val path = call.getString("path")
+            ?: sessions.models().firstOrNull()?.path
+            ?: throw IllegalArgumentException("Download a model in Models to use Ask AI offline.")
+        if (sessions.models().none { it.path == path }) {
+            throw IllegalArgumentException("That model is not on this device.")
+        }
+        val prepared = sessions.prepareIfNeeded(path)
+        if (prepared.optBoolean("ok") == false) {
+            throw IllegalStateException(prepared.optString("error", "The model could not be prepared on this phone."))
+        }
+        statusObject()
     }
 
     @PluginMethod

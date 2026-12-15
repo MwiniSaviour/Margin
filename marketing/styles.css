@@ -415,10 +415,6 @@ body[data-stage="ascent"] .rail-dot {
   background: var(--white);
 }
 
-.guide-links li:last-child {
-  grid-column: 1 / -1;
-}
-
 .guide-links a {
   display: flex;
   flex-direction: column;
@@ -1562,10 +1558,6 @@ body[data-stage="ascent"] .rail-dot {
 @media (max-width: 720px) {
   .guide-links {
     grid-template-columns: 1fr;
-  }
-
-  .guide-links li:last-child {
-    grid-column: auto;
   }
 
   .guide-links a {

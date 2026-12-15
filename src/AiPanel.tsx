@@ -2014,6 +2014,25 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
   };
 
+  const importModels = async () => {
+    if (!ai?.importLocalModel) return;
+    setOfflineBusy(true);
+    setOfflineError("");
+    try {
+      const result = await ai.importLocalModel();
+      if (!result.ok) setOfflineError(result.error || "The model could not be imported.");
+      else {
+        setRuntimeChoice("bundled");
+        writeSetting("studyguide:offline-runtime", "bundled");
+      }
+    } catch (error) {
+      setOfflineError(error instanceof Error ? error.message : "The model could not be imported.");
+    } finally {
+      setOfflineBusy(false);
+      await refreshOffline();
+    }
+  };
+
   const cancelOffline = async () => {
     await ai?.offlineCancel?.();
     setOfflineBusy(false);
@@ -2982,7 +3001,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             <div className="model-search">
               <input aria-label="Search models" placeholder="Search models" value={hfQuery} onChange={event => setHfQuery(event.target.value)} />
               <button className="btn ghost" disabled={hfBusy} onClick={() => void scanModels()}>{hfBusy ? "Scanning…" : "Scan for models"}</button>
+              <button className="btn ghost" disabled={offlineBusy} onClick={() => void importModels()}>Import model files</button>
             </div>
+            <p className="fine">Import one or more .gguf or .litertlm files. They stay on this phone.</p>
             {hfScannedAt && <p className="fine">live · {new Date(hfScannedAt).toLocaleTimeString()}</p>}
             {hfScannedAt && hfResults.length === 0 && <p className="fine">No models found — try another search.</p>}
             <div className="model-results">

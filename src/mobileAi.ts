@@ -178,6 +178,7 @@ export interface MobilePlugin {
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
+  selectModel?(path: string): Promise<MobilePluginStatus>;
   llamaAsk?(request: Record<string, unknown>): Promise<{ ok: boolean; engine?: string; error?: string }>;
   hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
   hfModel?(id: string): Promise<HfPhoneFile>;
@@ -252,17 +253,42 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
       let installed: PhoneRuntimeModel[] = [];
       try { installed = (await plugin.status())?.models ?? []; }
       catch { /* A bridge that is not ready yet simply has no installed models. */ }
-      return PHONE_DOWNLOAD_MODELS.map(model => ({
+      const catalog = PHONE_DOWNLOAD_MODELS.map(model => ({
         id: model.id,
         name: model.name,
         sizeBytes: model.bytes,
         contextTokens: 4096,
         description: "Downloads once, then runs fully offline on this phone.",
-        installed: installed.length > 0,
+        installed: installed.some(entry => /qwen3-0\.6b/i.test(entry.path ?? entry.name) && /\.litertlm$/i.test(entry.path ?? "")),
         selected: false,
       }));
+      const seen = new Set(catalog.map(model => model.id));
+      for (const model of installed) {
+        const id = model.id || model.path || model.name;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const gguf = /\.gguf$/i.test(id);
+        catalog.unshift({
+          id,
+          name: model.name || id,
+          sizeBytes: Number(model.bytes) || 0,
+          contextTokens: gguf ? PHONE_CONTEXT_TOKENS : 4096,
+          description: gguf ? "GGUF · runs on the built-in llama.cpp engine." : "Already on this phone.",
+          installed: true,
+          selected: false,
+        });
+      }
+      return catalog;
     },
-    offlineSelect: async () => ({ ok: true }),
+    offlineSelect: async id => {
+      if (!plugin.selectModel) return { ok: true };
+      try {
+        await plugin.selectModel(id);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "That model couldn't be selected." };
+      }
+    },
     offlineStatus: () => mobileOfflineStatus(plugin),
     offlineEnsure: async () => {
       if (plugin.offlineEnsure) {

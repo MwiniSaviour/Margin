@@ -4,12 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -675,6 +678,34 @@ class ModelSessionManager(private val context: Context, private val store: Model
     fun active(): String = activePath ?: ""
 }
 
+private fun quantFromName(name: String): String =
+    Regex("-((?:Q[0-9A-Za-z_]+)|(?:int[0-9]+))", RegexOption.IGNORE_CASE)
+        .find(name)?.groupValues?.getOrNull(1) ?: "unknown"
+
+private fun systemPrompt(document: JSONObject, modelName: String): String {
+    val text = document.optString("text", "")
+    val thinking = if (modelName.contains("qwen3", ignoreCase = true)) "\n\n/no_think" else ""
+    return "You are the reading assistant in studyGuide. Answer the latest question from the document " +
+        "in plain language, using only what the document says. Keep the answer short and clear.\n\n" +
+        "[Document ${document.optString("name", "document")}]\n${text.take(1_500_000)}$thinking"
+}
+
+private fun chatPrompt(modelName: String, document: JSONObject, messages: JSArray, llama: LlamaEngine): String? {
+    val roles = ArrayList<String>()
+    val contents = ArrayList<String>()
+    for (i in 0 until messages.length()) {
+        val message = messages.optJSONObject(i) ?: continue
+        val role = message.optString("role", "user")
+        if (role != "user" && role != "assistant") continue
+        val content = message.optString("content", "")
+        if (content.isEmpty()) continue
+        roles.add(role)
+        contents.add(content)
+    }
+    if (roles.isEmpty()) return null
+    return llama.formatPrompt(systemPrompt(document, modelName), roles.toTypedArray(), contents.toTypedArray())
+}
+
 private fun promptFrom(document: JSONObject, messages: JSArray): String {
     val text = document.optString("text", "")
     val history = StringBuilder()
@@ -745,6 +776,11 @@ class StudyGuideAiPlugin : Plugin() {
     private val store by lazy { ModelStore(context.applicationContext) }
     private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
     private val llama by lazy { LlamaEngine() }
+    private val selectionPrefs by lazy {
+        context.getSharedPreferences("studyguide-selected-model", Context.MODE_PRIVATE)
+    }
+
+    private fun selectedModelPath(): String = selectionPrefs.getString("path", "") ?: ""
     private var textToSpeech: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
     private val readingReceiver = object : BroadcastReceiver() {
@@ -810,6 +846,40 @@ class StudyGuideAiPlugin : Plugin() {
         activity?.runOnUiThread { notifyListeners("aiEvent", event, true) }
     }
 
+    private val debugLogLock = Any()
+    private var debugLogUri: Uri? = null
+
+    private fun llamaLog(line: String) {
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        synchronized(debugLogLock) {
+            try {
+                val resolver = context.contentResolver
+                var target = debugLogUri
+                    ?: context.getSharedPreferences("studyguide-llama-debug", Context.MODE_PRIVATE)
+                        .getString("uri", null)?.let(Uri::parse)
+                if (target == null) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, "studyGuide-llama.log")
+                        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (target != null) {
+                        debugLogUri = target
+                        context.getSharedPreferences("studyguide-llama-debug", Context.MODE_PRIVATE)
+                            .edit().putString("uri", target.toString()).apply()
+                    }
+                }
+                val uri = target ?: return
+                resolver.openOutputStream(uri, "wa")?.use { output ->
+                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+                        .format(java.util.Date())
+                    output.write("$stamp $line\n".toByteArray(Charsets.UTF_8))
+                }
+            } catch (_: Throwable) { }
+        }
+    }
+
     private fun statusObject(): JSObject {
         val models = JSArray()
         val installed = sessions.models()
@@ -817,15 +887,19 @@ class StudyGuideAiPlugin : Plugin() {
         val info = ActivityManager.MemoryInfo()
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(info)
         val available = info.availMem
-        val chosen = installed.firstOrNull { it.path == sessions.active() } ?: installed.firstOrNull()
+        val selected = selectedModelPath()
+        val chosen = installed.firstOrNull { it.path == selected }
+            ?: installed.firstOrNull { it.path == sessions.active() }
+            ?: installed.firstOrNull()
+        val isGguf = chosen?.path?.endsWith(".gguf", ignoreCase = true) == true
         val fits = chosen == null || chosen.bytes + 400L * 1024 * 1024 <= available
-        val needsPrepare = chosen != null && sessions.needsPrepare(chosen.path)
+        val needsPrepare = chosen != null && !isGguf && sessions.needsPrepare(chosen.path)
         val status = JSObject()
             .put("models", models)
-            .put("active", sessions.active())
-            .put("prepared", chosen != null && !needsPrepare)
+            .put("active", chosen?.path ?: "")
+            .put("prepared", chosen != null && (isGguf || !needsPrepare))
             .put("needsPrepare", needsPrepare)
-            .put("backend", chosen?.let { sessions.backendName(it.path) } ?: "cpu")
+            .put("backend", if (isGguf) "llama.cpp" else chosen?.let { sessions.backendName(it.path) } ?: "cpu")
             .put("maxNumTokens", ModelSessionManager.MAX_NUM_TOKENS)
             .put("budget", JSObject().put("ok", fits).put("availableBytes", available))
         sessions.engineInitMs().takeIf { it > 0 }?.let { status.put("engineInitMs", it) }
@@ -1033,7 +1107,7 @@ class StudyGuideAiPlugin : Plugin() {
         val lfs = file.getJSONObject("lfs")
         val params = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
             .find(fileName)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.6
-        val quant = Regex("-(Q[0-9A-Za-z_]+|int[0-9]+)", RegexOption.IGNORE_CASE).find(fileName)?.value ?: "unknown"
+        val quant = quantFromName(fileName)
         JSObject().put("ok", true).put("url", "https://huggingface.co/$id/resolve/main/$fileName")
             .put("sha256", lfs.getString("sha256")).put("bytes", lfs.optLong("size", 0))
             .put("paramsB", params).put("quant", quant).put("name", fileName.substringBeforeLast('.'))
@@ -1052,29 +1126,54 @@ class StudyGuideAiPlugin : Plugin() {
             call.getString("quant") ?: "unknown",
             call.getString("sha256") ?: throw IllegalArgumentException("A checksum is required."),
         ) { percent -> activity?.runOnUiThread { notifyListeners("downloadProgress", JSObject().put("percent", percent), true) } }
-        val prepared = sessions.prepare(info.path)
+        val prepared = if (info.path.endsWith(".gguf", ignoreCase = true)) true
+            else sessions.prepare(info.path).optBoolean("ok", false)
         statusObject().put("downloaded", info.toJson()).put("prepared", prepared)
     }
 
     @PluginMethod
     fun prepare(call: PluginCall) = post(call) {
         val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
-        sessions.prepare(path, call.getString("backend") ?: "auto")
+        if (path.endsWith(".gguf", ignoreCase = true)) {
+            JSObject().put("ok", true).put("prepared", true).put("backend", "llama.cpp")
+        } else {
+            sessions.prepare(path, call.getString("backend") ?: "auto")
+        }
+    }
+
+    @PluginMethod
+    fun selectModel(call: PluginCall) = postStatus(call) {
+        val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
+        val found = sessions.models().firstOrNull { it.path == path }
+            ?: throw IllegalArgumentException("That model is not on this device.")
+        selectionPrefs.edit().putString("path", found.path).apply()
+        statusObject()
     }
 
     @PluginMethod
     fun offlineEnsure(call: PluginCall) = post(call) {
-        val path = call.getString("path")
+        val path = call.getString("path")?.takeIf { it.isNotEmpty() }
+            ?: selectedModelPath().takeIf { it.isNotEmpty() }
             ?: sessions.models().firstOrNull()?.path
             ?: throw IllegalArgumentException("Download a model in Models to use Ask AI offline.")
         if (sessions.models().none { it.path == path }) {
             throw IllegalArgumentException("That model is not on this device.")
         }
-        val prepared = sessions.prepareIfNeeded(path)
-        if (prepared.optBoolean("ok") == false) {
-            throw IllegalStateException(prepared.optString("error", "The model could not be prepared on this phone."))
+        if (path.endsWith(".gguf", ignoreCase = true)) {
+            synchronized(llama) {
+                if (!llama.isOpenFor(path)) {
+                    llama.open(path, ModelSessionManager.MAX_NUM_TOKENS,
+                        Runtime.getRuntime().availableProcessors().coerceIn(1, 4), 0L)
+                }
+            }
+            statusObject()
+        } else {
+            val prepared = sessions.prepareIfNeeded(path)
+            if (prepared.optBoolean("ok") == false) {
+                throw IllegalStateException(prepared.optString("error", "The model could not be prepared on this phone."))
+            }
+            statusObject()
         }
-        statusObject()
     }
 
     @PluginMethod
@@ -1082,6 +1181,7 @@ class StudyGuideAiPlugin : Plugin() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         startActivityForResult(call, intent, "onPickModelResult")
@@ -1093,57 +1193,75 @@ class StudyGuideAiPlugin : Plugin() {
             activity?.runOnUiThread { call.reject("No model was selected.") }
             return
         }
-        val uri = result.data?.data
-        if (uri == null) {
+        val data = result.data
+        val uris = ArrayList<Uri>()
+        data?.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) uris.add(clip.getItemAt(index).uri)
+        }
+        val single = data?.data
+        if (single != null && uris.none { it == single }) uris.add(single)
+        if (uris.isEmpty()) {
             activity?.runOnUiThread { call.reject("No model was selected.") }
             return
         }
         executor.execute {
-            try {
-                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                catch (_: SecurityException) { }
-                var display = "model.gguf"
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (index >= 0) display = cursor.getString(index) ?: display
+            val imported = JSArray()
+            val errors = ArrayList<String>()
+            var prepared = false
+            for (uri in uris) {
+                try {
+                    try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    catch (_: SecurityException) { }
+                    var display = "model.gguf"
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (index >= 0) display = cursor.getString(index) ?: display
+                        }
                     }
-                }
-                val name = display.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
-                if (!(name.endsWith(".gguf", true) || name.endsWith(".litertlm", true))) {
-                    throw IllegalArgumentException("Choose a .gguf or .litertlm model file.")
-                }
-                val target = File(File(context.filesDir, "models"), name)
-                val temp = File(target.absolutePath + ".part")
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: throw IllegalStateException("The selected file could not be opened.")
-                val digest = MessageDigest.getInstance("SHA-256")
-                input.use { source -> FileOutputStream(temp).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val count = source.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        digest.update(buffer, 0, count)
+                    val name = display.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+                    if (!(name.endsWith(".gguf", true) || name.endsWith(".litertlm", true))) {
+                        throw IllegalArgumentException("Choose a .gguf or .litertlm model file.")
                     }
-                } }
-                val sha = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!temp.renameTo(target)) { temp.delete(); throw IllegalStateException("Could not save the model.") }
-                val paramsB = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
-                    .find(name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.6
-                val quant = Regex("-(Q[0-9A-Za-z_]+|int[0-9]+)", RegexOption.IGNORE_CASE).find(name)?.value ?: "unknown"
-                val sidecar = JSONObject().put("name", name.substringBeforeLast('.')).put("kind", "chat")
-                    .put("paramsB", paramsB).put("quant", quant).put("sha256", sha)
-                File(target.absolutePath + ".json").writeText(sidecar.toString())
-                store.rememberDigest(target.absolutePath, sha)
-                val prepared = sessions.prepare(target.absolutePath)
-                val imported = sessions.models().firstOrNull { it.path == target.absolutePath }
+                    val folder = File(context.filesDir, "models").apply { mkdirs() }
+                    val target = File(folder, name)
+                    val temp = File(target.absolutePath + ".part")
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("The selected file could not be opened.")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    input.use { source -> FileOutputStream(temp).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
+                        }
+                    } }
+                    val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!temp.renameTo(target)) { temp.delete(); throw IllegalStateException("Could not save the model.") }
+                    val paramsB = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
+                        .find(name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.6
+                    val sidecar = JSONObject().put("name", name.substringBeforeLast('.')).put("kind", "chat")
+                        .put("paramsB", paramsB).put("quant", quantFromName(name)).put("sha256", sha)
+                    File(target.absolutePath + ".json").writeText(sidecar.toString())
+                    store.rememberDigest(target.absolutePath, sha)
+                    if (!name.endsWith(".gguf", ignoreCase = true)) {
+                        val prep = sessions.prepare(target.absolutePath)
+                        if (prep.optBoolean("ok", true)) prepared = true
+                    }
+                    sessions.models().firstOrNull { it.path == target.absolutePath }?.let { imported.put(it.toJson()) }
+                } catch (error: Exception) {
+                    errors.add("${uri.lastPathSegment ?: "model"}: ${error.message ?: "could not import"}")
+                }
+            }
+            if (imported.length() == 0) {
+                activity?.runOnUiThread { call.reject(errors.firstOrNull() ?: "The model could not be imported.") }
+            } else {
                 activity?.runOnUiThread {
-                    call.resolve(statusObject().put("imported", imported?.toJson() ?: JSObject())
-                        .put("prepared", prepared))
+                    call.resolve(statusObject().put("imported", imported).put("prepared", prepared)
+                        .put("errors", errors.joinToString("; ")))
                 }
-            } catch (error: Exception) {
-                activity?.runOnUiThread { call.reject(error.message ?: "The model could not be imported.") }
             }
         }
     }
@@ -1159,6 +1277,7 @@ class StudyGuideAiPlugin : Plugin() {
         val id = call.getString("id") ?: run { call.reject("An id is required."); return }
         val model = call.getString("model") ?: run { call.reject("Choose a model first."); return }
         val remote = loopbackBaseUrl(call.getString("baseUrl"))
+        llamaLog("ask model=$model remote=${remote ?: "phone"}")
         if (remote != null && remote != "phone") {
             val document = call.getObject("document") ?: JSObject()
             val messages = call.getArray("messages") ?: JSArray()
@@ -1183,6 +1302,7 @@ class StudyGuideAiPlugin : Plugin() {
         val messages = call.getArray("messages") ?: JSArray()
         executor.execute {
             try {
+                llamaLog("litert start path=${found.path} ctx=$contextTokens max=$maxOutputTokens")
                 call.resolve(JSObject().put("ok", true))
                 sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens) { text, done ->
                     when {
@@ -1207,32 +1327,49 @@ class StudyGuideAiPlugin : Plugin() {
         if (installed == null || !ggufPath.endsWith(".gguf", true)) {
             call.reject("Choose an imported GGUF model first."); return
         }
-        if (installed.quant != "unknown" && !installed.quant.equals("Q4_K_M", true)) {
+        val quant = installed.quant.trimStart('-')
+        if (quant != "unknown" && !quant.equals("Q4_K_M", true)) {
             call.reject("The llama.cpp engine expects a Q4_K_M GGUF model."); return
         }
         val document = call.getObject("document") ?: JSObject()
         val messages = call.getArray("messages") ?: JSArray()
-        val prompt = promptFrom(document, messages)
         val nCtx = (call.getInt("nCtx") ?: 2048).coerceAtMost(ModelSessionManager.MAX_NUM_TOKENS)
         val threads = call.getInt("threads") ?: Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
         val maxTokens = call.getInt("maxTokens") ?: 2048
         val moeCacheBytes = call.getLong("moeCacheBytes") ?: 0L
+        llamaLog("llamaAsk path=$ggufPath name=${installed.name} quant=$quant ctx=$nCtx threads=$threads max=$maxTokens")
         executor.execute {
             var resolved = false
             try {
                 synchronized(llama) {
-                    if (!llama.isOpen) llama.open(ggufPath, nCtx, threads, moeCacheBytes)
+                    if (!llama.isOpenFor(ggufPath)) {
+                        llamaLog("open start")
+                        llama.open(ggufPath, nCtx, threads, moeCacheBytes)
+                        llamaLog("open done")
+                    }
+                    val templated = try { chatPrompt(installed.name, document, messages, llama) }
+                    catch (error: Throwable) { llamaLog("template failed ${error.message}"); null }
+                    val prompt = templated ?: promptFrom(document, messages)
+                    llamaLog("prompt chars=${prompt.length} templated=${templated != null}")
                     call.resolve(JSObject().put("ok", true).put("engine", "llama.cpp"))
                     resolved = true
                     llama.generate(prompt, maxTokens, object : LlamaEngine.Callback {
-                        override fun onDelta(text: String) { emit(id, "delta", text) }
-                        override fun onDone() { emit(id, "done") }
-                        override fun onError(message: String) { emit(id, "error", message = message) }
+                        private var first = true
+                        override fun onDelta(text: String) {
+                            if (first) { first = false; llamaLog("first delta ${text.length} chars") }
+                            emit(id, "delta", text)
+                        }
+                        override fun onDone() { llamaLog("done"); emit(id, "done") }
+                        override fun onError(message: String) { llamaLog("native error $message"); emit(id, "error", message = message) }
                     })
+                    llamaLog("generate returned")
                 }
-            } catch (error: Exception) {
-                if (!resolved) activity?.runOnUiThread { call.reject(error.message ?: "llama.cpp inference failed.") }
-                emit(id, "error", message = error.message ?: "llama.cpp inference failed.")
+            } catch (error: Throwable) {
+                val message = if (error is OutOfMemoryError) ModelSessionManager.MEMORY_ERROR
+                    else error.message ?: "llama.cpp inference failed."
+                llamaLog("error $message")
+                if (!resolved) activity?.runOnUiThread { call.reject(message) }
+                emit(id, "error", message = message)
             }
         }
     }

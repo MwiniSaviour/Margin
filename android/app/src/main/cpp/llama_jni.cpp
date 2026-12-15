@@ -84,6 +84,15 @@ std::vector<llama_token> tokenize(const llama_vocab * vocab, const std::string &
     return tokens;
 }
 
+std::string jstring_to_string(JNIEnv * env, jstring value) {
+    if (value == nullptr) return std::string();
+    const char * text = env->GetStringUTFChars(value, nullptr);
+    if (text == nullptr) return std::string();
+    std::string out(text);
+    env->ReleaseStringUTFChars(value, text);
+    return out;
+}
+
 std::string detokenize(const llama_vocab * vocab, llama_token token) {
     std::vector<char> buffer(256);
     while (true) {
@@ -194,6 +203,59 @@ Java_app_studyguide_reader_phone_LlamaEngine_nativeOpen(JNIEnv * env, jclass,
     std::lock_guard<std::mutex> guard(sessions_mutex);
     sessions.emplace(handle, std::move(session));
     return handle;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_studyguide_reader_phone_LlamaEngine_nativeFormatPrompt(JNIEnv * env, jclass,
+                                                                jlong handle, jstring system,
+                                                                jobjectArray roles, jobjectArray contents) {
+    const llama_model * model = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(sessions_mutex);
+        const auto found = sessions.find(handle);
+        if (found == sessions.end()) {
+            throw_java(env, "java/lang/IllegalStateException", "This model is not open.");
+            return nullptr;
+        }
+        model = found->second.model;
+    }
+    if (model == nullptr) return nullptr;
+    const char * tmpl = llama_model_chat_template(model, nullptr);
+    if (tmpl == nullptr || tmpl[0] == '\0') return nullptr;
+
+    std::vector<std::string> role_store;
+    std::vector<std::string> content_store;
+    const std::string system_text = jstring_to_string(env, system);
+    if (!system_text.empty()) {
+        role_store.emplace_back("system");
+        content_store.push_back(system_text);
+    }
+    const jsize count = roles == nullptr ? 0 : env->GetArrayLength(roles);
+    for (jsize index = 0; index < count; ++index) {
+        auto role = static_cast<jstring>(env->GetObjectArrayElement(roles, index));
+        auto content = contents == nullptr ? nullptr
+            : static_cast<jstring>(env->GetObjectArrayElement(contents, index));
+        role_store.push_back(jstring_to_string(env, role));
+        content_store.push_back(jstring_to_string(env, content));
+        if (role != nullptr) env->DeleteLocalRef(role);
+        if (content != nullptr) env->DeleteLocalRef(content);
+    }
+
+    std::vector<llama_chat_message> chat;
+    chat.reserve(role_store.size());
+    for (size_t index = 0; index < role_store.size(); ++index) {
+        chat.push_back({ role_store[index].c_str(), content_store[index].c_str() });
+    }
+
+    const int32_t needed = llama_chat_apply_template(
+        tmpl, chat.data(), chat.size(), true, nullptr, 0);
+    if (needed <= 0) return nullptr;
+    std::string formatted(static_cast<size_t>(needed) + 1, '\0');
+    const int32_t written = llama_chat_apply_template(
+        tmpl, chat.data(), chat.size(), true, formatted.data(), needed + 1);
+    if (written <= 0) return nullptr;
+    formatted.resize(static_cast<size_t>(written));
+    return env->NewStringUTF(formatted.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL

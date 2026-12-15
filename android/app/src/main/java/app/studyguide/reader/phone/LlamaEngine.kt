@@ -51,8 +51,13 @@ class LlamaEngine {
     @Volatile
     private var handle: Long = 0L
 
+    @Volatile
+    private var modelPath: String = ""
+
     val isOpen: Boolean
         get() = handle != 0L
+
+    fun isOpenFor(path: String): Boolean = handle != 0L && modelPath == path
 
     fun open(modelPath: String, nCtx: Int = LlamaParams.DEFAULT_CONTEXT,
              threads: Int = LlamaParams.DEFAULT_THREADS, moeCacheBytes: Long = 0L) {
@@ -65,6 +70,14 @@ class LlamaEngine {
         val opened = nativeOpen(path, context, count, moeCacheBytes)
         check(opened > 0L) { "The GGUF model could not be opened." }
         handle = opened
+        this.modelPath = path
+    }
+
+    fun formatPrompt(system: String, roles: Array<String>, contents: Array<String>): String? {
+        val active = handle
+        if (active == 0L) return null
+        if (roles.size != contents.size) return null
+        return nativeFormatPrompt(active, system, roles, contents)
     }
 
     fun generate(prompt: String, maxTokens: Int = LlamaParams.MAX_TOKENS, callback: Callback) {
@@ -82,12 +95,14 @@ class LlamaEngine {
         val active = handle
         if (active == 0L) return
         handle = 0L
+        modelPath = ""
         nativeClose(active)
     }
 
     private external fun nativeCancel(handle: Long)
 
     private external fun nativeOpen(modelPath: String, nCtx: Int, threads: Int, moeCacheBytes: Long): Long
+    private external fun nativeFormatPrompt(handle: Long, system: String, roles: Array<String>, contents: Array<String>): String?
     private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, callback: Callback)
     private external fun nativeClose(handle: Long)
 }

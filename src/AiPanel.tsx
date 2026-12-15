@@ -916,12 +916,33 @@ export function measuredPerformanceLine(offline: OfflineRuntimeStatus | null): s
   return `Probe (32 tokens): ${parts.join(" · ")}`;
 }
 
-export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {
+function shortProbeReason(error?: string): string {
+  const line = (error ?? "").split("\n")[0].trim();
+  const plain = line.replace(/^[A-Za-z][\w.$]*(?:Exception|Error):\s*/, "").trim();
+  return plain.length > 120 ? `${plain.slice(0, 117)}…` : plain;
+}
+
+/** One plain-language line explaining a backend probe fallback; never a raw exception dump. */
+export function probeFallbackLine(offline: OfflineRuntimeStatus | null): string {
+  if (!offline) return "";
+  const failure = offline.probeError || offline.probeTimedOut || offline.probeBackend
+    ? { backend: offline.probeBackend ?? "", error: offline.probeError ?? "", timedOut: offline.probeTimedOut === true }
+    : offline.probeFailures?.at(-1);
+  if (!failure || (!failure.error && !failure.timedOut)) return "";
+  const reason = shortProbeReason(failure.error) || (failure.timedOut ? "it timed out" : "the check failed");
+  const backend = (failure.backend ?? "").trim();
+  if (backend && backend.toLowerCase() !== "cpu") return `${backend.toUpperCase()} was unavailable: ${reason}. Using CPU.`;
+  return `The offline engine had a problem: ${reason}.`;
+}
+
+export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, preparing = false, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
   catalog: OfflineCatalogModel[];
   runtimeChoice: "bundled" | "ollama";
   busy: boolean;
+  /** Native offlineEnsure is preparing the cached engine; show a busy state without a cancel button. */
+  preparing?: boolean;
   progress: { at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null;
   error: string;
   onDownload: (id?: string) => void;
@@ -937,6 +958,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
     ? statuses.filter(status => !status.ok && status.error && status.kind === "ollama") : [];
   const model = offline?.model;
   const measured = measuredPerformanceLine(offline);
+  const probeLine = probeFallbackLine(offline);
   const failedSetup = offline?.modelState === "error" || offline?.modelState === "damaged";
   const resuming = offline?.modelState === "resuming" || progress?.phase === "resume";
   const partial = !resuming && !progress && !failedSetup && !offline?.installed
@@ -945,7 +967,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   const total = progress?.total || model?.sizeBytes || 0;
   const at = progress?.at ?? (verifying ? total : resuming || partial ? offline?.partialBytes ?? 0 : 0);
   const percent = total ? Math.min(100, Math.round(at / total * 100)) : 0;
-  const inProgress = busy || resuming || verifying || offline?.modelState === "downloading";
+  const inProgress = busy || preparing || resuming || verifying || offline?.modelState === "downloading";
   const showProgress = inProgress || !!progress;
   const hasBytes = !!progress && total > 0;
   const hasPartial = (resuming || partial) && total > 0 && (offline?.partialBytes ?? 0) > 0;
@@ -953,6 +975,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   const progressText = verifying ? "Verifying the model…"
     : resuming ? `Resuming download… ${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
       : !indeterminate ? `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
+      : preparing ? "Preparing offline AI…"
       : "Preparing model…";
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
@@ -1002,6 +1025,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
           </div>
         </>
       )}
+      {probeLine && <p className="fine">{probeLine}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {!error && progress?.error && <p className="fine">{progress.error}</p>}
       {offline?.runtimeError && <p className="form-error" role="alert">{offline.runtimeError}</p>}
@@ -1080,6 +1104,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [bundledModels, setBundledModels] = useState<BundledCatalogEntry[]>([]);
   const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
+  const [offlineEnsuring, setOfflineEnsuring] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
@@ -1287,9 +1312,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => {
     if (!ai?.offlineEnsure || mode !== "offline" || runtimeChoice !== "bundled" || !offline?.installed) return;
     let current = true;
+    setOfflineEnsuring(true);
     void ai.offlineEnsure().then(result => {
-      if (current && !result.ok && result.error) setSetupError(result.error);
-    }).catch(() => { /* The ask path reports its own runtime error. */ });
+      if (!current) return;
+      if (!result.ok && result.error) setSetupError(result.error);
+      void ai.offlineStatus?.().then(value => { if (current) setOffline(value); }).catch(() => {});
+    }).catch(() => { /* The ask path reports its own runtime error. */ })
+      .finally(() => { if (current) setOfflineEnsuring(false); });
     return () => { current = false; };
   }, [ai, mode, runtimeChoice, offline?.installed]);
   useEffect(() => {
@@ -1378,7 +1407,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     custom: cloudProviderConnected(status, "custom", "custom", geminiMode),
   };
   const phoneRuntime = availableLocal.some(entry => entry.baseUrl === "phone");
-  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!(offline?.installed || (phoneRuntime && localModel));
+  const offlineReady = runtimeChoice === "ollama" ? !!localModel
+    : !!(offline?.installed && !offline.needsPrepare || (phoneRuntime && localModel));
   const ready = loaded && (mode === "offline" ? offlineReady : cloudProviderConnected(status, provider, askProvider, geminiMode));
   useEffect(() => {
     setSetupError(null);
@@ -2606,7 +2636,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
               onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
-            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={(id) => void downloadOffline(id)} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onChange={() => setModelDrawer(true)} />
+            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} preparing={offlineEnsuring} progress={offlineProgress} error={offlineError} onDownload={(id) => void downloadOffline(id)} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onChange={() => setModelDrawer(true)} />
           ) : (
             <p className="ai-checking">Checking offline AI.</p>
           )

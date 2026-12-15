@@ -98,8 +98,16 @@ interface OfflineRuntimeStatus {
   selectedModel?: string;
   modelUnavailableReason?: string;
   prepared?: boolean;
+  /** True when the cached engine is missing or stale and needs preparing again. */
+  needsPrepare?: boolean;
   verified?: boolean;
   backend?: string;
+  /** Backend whose probe failed before the engine fell back to CPU. */
+  probeBackend?: string;
+  /** Short reason the preferred backend could not be used. */
+  probeError?: string;
+  probeTimedOut?: boolean;
+  probeFailures?: { backend: string; error?: string; timedOut?: boolean }[];
   /** Measured during prepare(); absent until the runtime has reported a decode rate. */
   decodeTokensPerSecond?: number;
   /** Time to the first streamed token measured during prepare(), in seconds. */

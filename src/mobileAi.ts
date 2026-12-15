@@ -14,10 +14,15 @@ export interface MobilePluginStatus {
   active: string;
   budget: { ok: boolean };
   prepared?: boolean;
+  needsPrepare?: boolean;
   backend?: string;
   maxNumTokens?: number;
   decodeTokensPerSecond?: number;
   timeToFirstTokenSeconds?: number;
+  probeBackend?: string;
+  probeError?: string;
+  probeTimedOut?: boolean;
+  probeFailures?: { backend: string; error?: string; timedOut?: boolean }[];
   remote?: LocalRuntimeStatus[];
 }
 
@@ -146,6 +151,15 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
     prepared: status?.prepared === true,
     verified: chosen?.verified === true,
     backend: status?.backend || "cpu",
+    ...(status?.needsPrepare !== undefined ? { needsPrepare: status.needsPrepare === true } : {}),
+    ...(status?.probeBackend ? { probeBackend: status.probeBackend } : {}),
+    ...(status?.probeError ? { probeError: status.probeError } : {}),
+    ...(status?.probeTimedOut !== undefined ? { probeTimedOut: status.probeTimedOut === true } : {}),
+    ...(Array.isArray(status?.probeFailures) ? { probeFailures: status.probeFailures.map(failure => ({
+      backend: String(failure?.backend ?? ""),
+      ...(failure?.error ? { error: String(failure.error) } : {}),
+      timedOut: failure?.timedOut === true,
+    })) } : {}),
     ...(decodeTokensPerSecond !== undefined ? { decodeTokensPerSecond } : {}),
     ...(timeToFirstTokenSeconds !== undefined ? { timeToFirstTokenSeconds } : {}),
     installed: !!chosen,
@@ -157,6 +171,7 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
 
 export interface MobilePlugin {
   status(): Promise<MobilePluginStatus>;
+  offlineEnsure?(): Promise<{ ok: boolean; error?: string; backend?: string; prepared?: boolean }>;
   takeIncomingFile?(): Promise<{ name?: string; mime?: string; data?: string } | null>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   ask(request: Parameters<StudyGuideAi["ask"]>[0]): Promise<boolean>;
@@ -250,6 +265,15 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     offlineSelect: async () => ({ ok: true }),
     offlineStatus: () => mobileOfflineStatus(plugin),
     offlineEnsure: async () => {
+      if (plugin.offlineEnsure) {
+        try {
+          const result = await plugin.offlineEnsure();
+          if (!result.ok) return { ok: false, error: result.error || "The phone AI runtime is not ready yet." };
+          return { ok: true };
+        } catch {
+          return { ok: false, error: "The phone AI runtime is not ready yet." };
+        }
+      }
       try {
         const status = await plugin.status();
         if (!Array.isArray(status?.models) || !status.models.length) {

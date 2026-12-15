@@ -103,6 +103,72 @@ describe("mobile AI adapter", () => {
     expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "Download a model in Models to use Ask AI offline." });
   });
 
+  it("calls the native offlineEnsure first and trusts its result", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      offlineEnsure: vi.fn(async () => ({ ok: true, prepared: true, backend: "cpu" })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    expect(await ai.offlineEnsure!()).toEqual({ ok: true });
+    expect(plugin.offlineEnsure).toHaveBeenCalledOnce();
+    expect(plugin.status).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a native offlineEnsure failure instead of running the status fallback", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "", budget: { ok: true } })),
+      offlineEnsure: vi.fn(async () => ({ ok: false, error: "That model is not on this device." })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "That model is not on this device." });
+    expect(plugin.offlineEnsure).toHaveBeenCalledOnce();
+    expect(plugin.status).not.toHaveBeenCalled();
+  });
+
+  it("maps a thrown native offlineEnsure failure to a friendly message", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      offlineEnsure: vi.fn(async () => { throw new Error("java.lang.IllegalStateException: boom\n\tat Foo.kt:12"); }),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    expect(await createMobileAi(plugin).offlineEnsure!())
+      .toEqual({ ok: false, error: "The phone AI runtime is not ready yet." });
+  });
+
+  it("carries prepare freshness and probe details through offline status", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: false, needsPrepare: true, backend: "cpu", maxNumTokens: 2048,
+        probeBackend: "gpu", probeError: "gpu not supported", probeTimedOut: false,
+        probeFailures: [{ backend: "gpu", error: "gpu not supported", timedOut: false }] })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.needsPrepare).toBe(true);
+    expect(status.probeBackend).toBe("gpu");
+    expect(status.probeError).toBe("gpu not supported");
+    expect(status.probeTimedOut).toBe(false);
+    expect(status.probeFailures).toEqual([{ backend: "gpu", error: "gpu not supported", timedOut: false }]);
+  });
+
   it("reports a phone-sized context window and engine prepared state", async () => {
     const plugin = {
       status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",

@@ -882,6 +882,34 @@ describe("offline runtime setup messaging", () => {
     expect(bar.style.opacity).toBe("1");
     expect(text()).toContain("Verifying the model");
   });
+
+  it("shows a busy preparing state while offline ensure is pending", async () => {
+    await renderSetup({
+      preparing: true,
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu", prepared: false, needsPrepare: true }),
+    });
+    expect(container.querySelector(".local-progress")).not.toBeNull();
+    expect(text()).toContain("Preparing offline AI");
+  });
+
+  it("explains a GPU probe fallback in plain language without an exception dump", async () => {
+    await renderSetup({
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu",
+        probeBackend: "gpu", probeError: "java.lang.IllegalStateException: GPU not supported\n\tat LiteRt.kt:42",
+        probeTimedOut: false }),
+    });
+    expect(text()).toContain("GPU was unavailable: GPU not supported. Using CPU.");
+    expect(text()).not.toContain("java.lang.IllegalStateException");
+    expect(text()).not.toContain("LiteRt.kt:42");
+  });
+
+  it("explains a timed-out probe without a raw exception message", async () => {
+    await renderSetup({
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu",
+        probeBackend: "gpu", probeError: "", probeTimedOut: true }),
+    });
+    expect(text()).toContain("GPU was unavailable: it timed out. Using CPU.");
+  });
 });
 
 describe("bounded provider context", () => {
@@ -1157,6 +1185,30 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { finishDownload(); await Promise.resolve(); });
     expect(buttons()).not.toContain("Cancel");
     expect(container.textContent).toContain("Download Small model");
+  });
+
+  it("shows a preparing state in the setup card while native offline ensure is pending", async () => {
+    let finishEnsure!: (value: { ok: boolean }) => void;
+    const ensuring = new Promise<{ ok: boolean }>(resolve => { finishEnsure = resolve; });
+    const installed = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "q", name: "Qwen", sizeBytes: 500_000_000, contextTokens: 2048, license: "" },
+      installed: true, modelState: "ready", prepared: false, needsPrepare: true, backend: "cpu",
+      runtime: { state: "ready", baseUrl: "phone", token: "", modelPath: "q", contextTokens: 2048, error: "" },
+    };
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [],
+      offlineStatus: async () => installed,
+      offlineCatalog: async () => [],
+      offlineEnsure: () => ensuring,
+      onOfflineProgress: () => () => {},
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    await mount();
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("Preparing offline AI");
+    await act(async () => { finishEnsure({ ok: true }); await Promise.resolve(); });
+    expect(container.textContent).not.toContain("Preparing offline AI");
   });
 
   it("opens the Models panel with Local and Cloud tabs", async () => {

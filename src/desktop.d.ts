@@ -24,7 +24,10 @@ interface StudyGuideDesktop {
   openDocument(file: File): Promise<{ name: string; data: Uint8Array; note?: string; notes?: SlideNote[] }>;
   saveDocument(pathToken: string, data: Uint8Array): Promise<{ ok: boolean; error?: string }>;
 
-  pickCourseFolder(): Promise<{ name: string; files: { name: string; path: string; data: Uint8Array }[] } | null>;
+  pickCourseFolder(): Promise<{
+    name: string;
+    files: { name: string; path: string; data: Uint8Array; notes?: SlideNote[]; converted?: boolean }[];
+  } | null>;
   ready(): Promise<boolean>;
   /** Null when the user declines to open an address on their computer or local network, or the request is stopped. */
   fetchPdf(url: string, id: string): Promise<{ name: string; data: Uint8Array } | null>;

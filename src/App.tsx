@@ -82,6 +82,7 @@ import { ReadingProgress } from "./ReadingProgress";
 import { DEFAULT_TARGET_WPM, normalizeTargetWpm, pageWordCounts, readingStats, targetMinutes, wordsRemaining } from "./readingTarget";
 import { accrueActiveTime, createActiveTimer, markActiveTime } from "./activeTime";
 import { keepDrawingPointer } from "./drawing";
+import { sourceForFile } from "./openSource";
 import { useOcrSearchRefresh } from "./hooks/ocr";
 import { OcrSession, copyWithText, savedMessage } from "./lib/ocr";
 import { restoreForOpen } from "./lib/ocr/session/restore";
@@ -1041,19 +1042,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, [beginOpen, openBytes, tabs, tabKey]);
 
   const openFiles = useCallback((files: ArrayLike<File>, courseId?: string) => {
-    tabs.open(Array.from(files, (file): OpenSource => {
-      if (/\.docx$/i.test(file.name)) return { kind: "word", name: file.name, file, courseId };
-      if (window.studyGuideDesktop && /\.doc$/i.test(file.name))
-        return { kind: "word", name: file.name, file, courseId };
-      if (/\.pptx$/i.test(file.name)) return { kind: "presentation", name: file.name, blob: file, courseId };
-      if (/\.ppt$/i.test(file.name))
-        return { kind: "error", name: file.name, message: "Legacy .ppt needs the desktop app, or save it as .pptx." };
-      if (/\.doc$/i.test(file.name))
-        return { kind: "error", name: file.name, message: "Legacy .doc needs the desktop app, or save it as .docx." };
-      if (file.type && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name))
-        return { kind: "error", name: file.name, message: `“${file.name}” isn't a PDF or presentation.` };
-      return { kind: "blob", name: file.name, blob: file, courseId };
-    }));
+    tabs.open(Array.from(files, file => sourceForFile(file, !!window.studyGuideDesktop, courseId)));
   }, [tabs]);
 
   useEffect(() => {
@@ -2186,13 +2175,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const signal = new AbortController().signal;
     for (const item of files) {
       try {
-        const presentation = /\.pptx$/i.test(item.name);
+        const presentation = !item.converted && /\.pptx$/i.test(item.name);
         const converted = presentation ? await convertPptx(item.file, signal) : null;
+        const notes = converted?.notes ?? item.notes ?? [];
         const data = converted?.data ?? await readPdfBlob(item.file, signal);
         const id = await contentKey(data);
         const pdf = await loadPdf(data, signal);
         const name = presentation ? item.name.replace(/\.pptx$/i, ".pdf") : item.name;
-        if (converted?.notes.length) { rememberNotes(pdf, converted.notes); await saveNotes(id, converted.notes); }
+        if (notes.length) { rememberNotes(pdf, notes); await saveNotes(id, notes); }
         if (!await saveCourseFile({ id, name, size: data.byteLength, pages: pdf.numPages, addedAt: Date.now(), data: new Blob([new Uint8Array(data)], { type: "application/pdf" }) })) continue;
         ids.set(item.path, id);
         documents.push({ id, name });

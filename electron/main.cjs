@@ -668,6 +668,7 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
     // Course folders are read here so the page only receives the PDF bytes it will actually import.
+    // Presentations are converted on this side: renderer-created File objects have no disk path.
 
     handle("studyguide:pick-course-folder", async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "Choose a course folder" });
@@ -681,10 +682,25 @@ if (!app.requestSingleInstanceLock()) {
           const full = path.join(dir, entry.name);
           const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
           if (entry.isDirectory()) { await walk(full, relative); continue; }
-          if (!entry.isFile() || !/\.(pdf|pptx)$/i.test(entry.name)) continue;
+          if (!entry.isFile() || !/\.(pdf|pptx?)$/i.test(entry.name)) continue;
           const stat = await fs.promises.stat(full);
           if (stat.size > MAX_RECENT_FILE_BYTES || bytes + stat.size > 200 * 1024 * 1024 || files.length >= 200) continue;
           bytes += stat.size;
+          if (/\.pptx?$/i.test(entry.name)) {
+            try {
+              const converted = await openWord(full, msg => logConvert(`${full}: ${msg}`));
+              files.push({
+                name: converted.name,
+                path: relative,
+                data: converted.data,
+                notes: converted.notes ?? [],
+                converted: true,
+              });
+            } catch (error) {
+              logConvert(`${full}: folder import could not convert the presentation: ${error.userMessage ?? error.message}`);
+            }
+            continue;
+          }
           files.push({ name: entry.name, path: relative, data: await fs.promises.readFile(full) });
         }
       };

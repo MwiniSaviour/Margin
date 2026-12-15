@@ -6,6 +6,9 @@ export interface FolderFile {
   name: string;
   path: string;
   file: File;
+  /** Notes from a native PowerPoint conversion; present only for converted files. */
+  notes?: SlideNote[];
+  converted?: boolean;
 }
 
 export interface FolderSelection {
@@ -16,7 +19,7 @@ export interface FolderSelection {
 
 export type FolderNode =
   | { kind: "folder"; id: string; name: string; path: string; children: FolderNode[] }
-  | { kind: "file"; id: string; name: string; path: string; file: File };
+  | { kind: "file"; id: string; name: string; path: string; file: File; notes?: SlideNote[]; converted?: boolean };
 
 export interface FolderSource {
   pick(): Promise<{ name: string; files: FolderFile[] } | null>;
@@ -33,7 +36,8 @@ export function buildFolderTree(files: FolderFile[]): FolderNode[] {
   const roots: FolderNode[] = [];
   for (const item of files) {
     const parts = item.path.split("/").filter(Boolean);
-    const name = parts.pop() ?? item.name;
+    parts.pop();
+    const name = item.name;
     let level = roots;
     let prefix = "";
     for (const part of parts) {
@@ -45,7 +49,15 @@ export function buildFolderTree(files: FolderFile[]): FolderNode[] {
       }
       level = folder.children;
     }
-    level.push({ kind: "file", id: `file:${item.path}`, name, path: item.path, file: item.file });
+    level.push({
+      kind: "file",
+      id: `file:${item.path}`,
+      name,
+      path: item.path,
+      file: item.file,
+      notes: item.notes,
+      converted: item.converted,
+    });
   }
   const sort = (nodes: FolderNode[]): FolderNode[] => nodes
     .map(node => node.kind === "folder" ? { ...node, children: sort(node.children) } : node)
@@ -61,7 +73,9 @@ async function desktopSource(): Promise<{ name: string; files: FolderFile[] } | 
     files: picked.files.map(item => ({
       name: item.name,
       path: item.path,
-      file: new File([new Uint8Array(item.data)], item.name, { type: /\.pptx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : "application/pdf" }),
+      file: new File([new Uint8Array(item.data)], item.name, { type: "application/pdf" }),
+      notes: item.notes,
+      converted: item.converted,
     })),
   };
 }
@@ -100,7 +114,9 @@ function browserSource(): Promise<{ name: string; files: FolderFile[] } | null> 
 }
 
 export function folderFiles(nodes: FolderNode[]): FolderFile[] {
-  return nodes.flatMap(node => node.kind === "file" ? [{ name: node.name, path: node.path, file: node.file }] : folderFiles(node.children));
+  return nodes.flatMap(node => node.kind === "file"
+    ? [{ name: node.name, path: node.path, file: node.file, notes: node.notes, converted: node.converted }]
+    : folderFiles(node.children));
 }
 
 export async function pickCourseFolder(): Promise<FolderSelection | null> {

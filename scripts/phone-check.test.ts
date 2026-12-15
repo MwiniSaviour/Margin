@@ -302,21 +302,19 @@ describe("LiteRT thinking, output budget and crash safety", () => {
 
   it("disables thinking in probe, ask and describe so the answer is not hidden behind a plan", () => {
     expect(source()).toContain("import com.google.ai.edge.litertlm.ThinkingConfig");
-    const noThink = 'thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),';
-    const extra = 'extraContext = mapOf("enable_thinking" to false),';
+    const noThink = 'thinkingConfig = ThinkingConfig(enableThinking = false),';
     const probe = between("private fun probe(", "private fun isMemoryError(");
     expect(probe).toContain("ConversationConfig(");
     expect(probe).toContain("maxOutputToken = 32");
     expect(probe).toContain(noThink);
-    expect(probe).toContain(extra);
     const ask = between("fun ask(\n", "fun describe(");
     expect(ask).toContain(noThink);
-    expect(ask).toContain(extra);
     expect(ask).not.toContain("ConversationConfig()");
     const describe = between("fun describe(", "@Synchronized");
     expect(describe).toContain(noThink);
-    expect(describe).toContain(extra);
     expect(describe).not.toContain("ConversationConfig()");
+    expect(source()).not.toContain("thinkingTokenBudget");
+    expect(source()).not.toContain("extraContext");
   });
 
   it("reuses a persisted checksum for an unchanged model instead of rehashing it on every status poll", () => {

@@ -402,8 +402,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private fun probe(current: Engine, backend: String): ProbeResult = try {
         val conversation = current.createConversation(ConversationConfig(
             maxOutputToken = 32,
-            thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
-            extraContext = mapOf("enable_thinking" to false),
+            thinkingConfig = ThinkingConfig(enableThinking = false),
         ))
         val latch = CountDownLatch(1)
         val sawText = AtomicBoolean(false)
@@ -602,8 +601,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
         try {
             val conversation = open(modelPath, false, boundedContext).createConversation(ConversationConfig(
                 maxOutputToken = boundedOutput,
-                thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
-                extraContext = mapOf("enable_thinking" to false),
+                thinkingConfig = ThinkingConfig(enableThinking = false),
             ))
             turn.set(conversation)
             conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
@@ -634,8 +632,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
         try {
             val conversation = open(modelPath, true).createConversation(ConversationConfig(
                 maxOutputToken = DEFAULT_MAX_OUTPUT_TOKENS,
-                thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
-                extraContext = mapOf("enable_thinking" to false),
+                thinkingConfig = ThinkingConfig(enableThinking = false),
             ))
             turn.set(conversation)
             val contents = Contents.of(Content.ImageFile(imagePath), Content.Text(prompt))

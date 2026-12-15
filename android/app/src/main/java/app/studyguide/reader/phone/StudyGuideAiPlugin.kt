@@ -90,7 +90,36 @@ class ModelStore(private val context: Context) {
     private val directory: File
         get() = File(context.filesDir, "models").apply { mkdirs() }
 
-    fun checksumOf(path: String): String = checksum(File(path))
+    private val digestPrefs by lazy {
+        context.applicationContext.getSharedPreferences("studyguide-model-digests", Context.MODE_PRIVATE)
+    }
+
+    private fun digestKey(file: File) = "digest:${file.name}"
+
+    fun checksumOf(path: String): String = cachedChecksum(File(path))
+
+    private fun cachedChecksum(file: File): String {
+        val size = file.length()
+        val modified = file.lastModified()
+        val cached = digestPrefs.getString(digestKey(file), null)
+        if (cached != null) {
+            try {
+                val json = JSONObject(cached)
+                val sha = json.optString("sha256", "")
+                if (sha.length == 64 && json.optLong("size", -1) == size && json.optLong("modified", -1) == modified) return sha
+            } catch (_: Exception) { }
+        }
+        val digest = checksum(file)
+        digestPrefs.edit().putString(digestKey(file), JSONObject()
+            .put("sha256", digest).put("size", size).put("modified", modified).toString()).apply()
+        return digest
+    }
+
+    fun rememberDigest(path: String, sha256: String) {
+        val file = File(path)
+        digestPrefs.edit().putString(digestKey(file), JSONObject()
+            .put("sha256", sha256).put("size", file.length()).put("modified", file.lastModified()).toString()).apply()
+    }
 
     private fun checksum(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -119,7 +148,7 @@ class ModelStore(private val context: Context) {
                 val sidecar = sidecars[file.name]
                 if (sidecar != null) {
                     val expected = sidecar.optString("sha256", "")
-                    val verified = expected.isNotEmpty() && expected == checksum(file)
+                    val verified = expected.isNotEmpty() && expected == cachedChecksum(file)
                     PhoneModelInfo(file.absolutePath,
                         sidecar.optString("name", file.nameWithoutExtension),
                         sidecar.optString("kind", "chat"),
@@ -141,6 +170,7 @@ class ModelStore(private val context: Context) {
         val model = File(path)
         if (!model.exists() || model.parentFile != directory) return false
         File(directory, model.name + ".json").delete()
+        digestPrefs.edit().remove(digestKey(model)).apply()
         return model.delete()
     }
 
@@ -185,6 +215,7 @@ class ModelStore(private val context: Context) {
             .put("name", name).put("kind", kind).put("paramsB", paramsB)
             .put("quant", quant).put("sha256", expectedSha256)
         File(directory, file.name + ".json").writeText(sidecar.toString())
+        rememberDigest(file.absolutePath, expectedSha256)
         return PhoneModelInfo(file.absolutePath, name, kind, paramsB, quant, file.length(), expectedSha256, true)
     }
 }
@@ -209,7 +240,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private val engineLock = Any()
     private val prefs = context.getSharedPreferences("studyguide-litert", Context.MODE_PRIVATE)
     private var engine: Engine? = null
-    private var activePath: String? = null
+    @Volatile private var activePath: String? = null
     private var activeBackend = "cpu"
     private var activeContextTokens = MAX_NUM_TOKENS
     private val turn = AtomicReference<Conversation?>(null)
@@ -371,7 +402,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private fun probe(current: Engine, backend: String): ProbeResult = try {
         val conversation = current.createConversation(ConversationConfig(
             maxOutputToken = 32,
-            thinkingConfig = ThinkingConfig(enableThinking = false),
+            thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
+            extraContext = mapOf("enable_thinking" to false),
         ))
         val latch = CountDownLatch(1)
         val sawText = AtomicBoolean(false)
@@ -570,7 +602,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
         try {
             val conversation = open(modelPath, false, boundedContext).createConversation(ConversationConfig(
                 maxOutputToken = boundedOutput,
-                thinkingConfig = ThinkingConfig(enableThinking = false),
+                thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
+                extraContext = mapOf("enable_thinking" to false),
             ))
             turn.set(conversation)
             conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
@@ -601,7 +634,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
         try {
             val conversation = open(modelPath, true).createConversation(ConversationConfig(
                 maxOutputToken = DEFAULT_MAX_OUTPUT_TOKENS,
-                thinkingConfig = ThinkingConfig(enableThinking = false),
+                thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
+                extraContext = mapOf("enable_thinking" to false),
             ))
             turn.set(conversation)
             val contents = Contents.of(Content.ImageFile(imagePath), Content.Text(prompt))
@@ -641,7 +675,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     fun models() = store.list()
 
-    fun active(): String = synchronized(engineLock) { activePath ?: "" }
+    fun active(): String = activePath ?: ""
 }
 
 private fun promptFrom(document: JSONObject, messages: JSArray): String {
@@ -710,6 +744,7 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val statusExecutor = Executors.newSingleThreadExecutor()
     private val store by lazy { ModelStore(context.applicationContext) }
     private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
     private val llama by lazy { LlamaEngine() }
@@ -751,8 +786,12 @@ class StudyGuideAiPlugin : Plugin() {
         super.handleOnDestroy()
     }
 
-    private fun post(call: PluginCall, block: () -> JSObject) {
-        executor.execute {
+    private fun post(call: PluginCall, block: () -> JSObject) = postOn(executor, call, block)
+
+    private fun postStatus(call: PluginCall, block: () -> JSObject) = postOn(statusExecutor, call, block)
+
+    private fun postOn(target: java.util.concurrent.ExecutorService, call: PluginCall, block: () -> JSObject) {
+        target.execute {
             try {
                 val result = block()
                 activity?.runOnUiThread { call.resolve(result) }
@@ -906,7 +945,7 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun status(call: PluginCall) = post(call) { statusObject() }
+    fun status(call: PluginCall) = postStatus(call) { statusObject() }
 
     @PluginMethod
     fun takeIncomingFile(call: PluginCall) {
@@ -914,10 +953,10 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun localStatus(call: PluginCall) = post(call) { statusObject().put("remote", probeRemote(call.getArray("endpoints"))) }
+    fun localStatus(call: PluginCall) = postStatus(call) { statusObject().put("remote", probeRemote(call.getArray("endpoints"))) }
 
     @PluginMethod
-    fun models(call: PluginCall) = post(call) { statusObject() }
+    fun models(call: PluginCall) = postStatus(call) { statusObject() }
 
     private fun hfGet(path: String): String {
         val connection = URL("https://huggingface.co$path").openConnection() as HttpURLConnection
@@ -1099,6 +1138,7 @@ class StudyGuideAiPlugin : Plugin() {
                 val sidecar = JSONObject().put("name", name.substringBeforeLast('.')).put("kind", "chat")
                     .put("paramsB", paramsB).put("quant", quant).put("sha256", sha)
                 File(target.absolutePath + ".json").writeText(sidecar.toString())
+                store.rememberDigest(target.absolutePath, sha)
                 val prepared = sessions.prepare(target.absolutePath)
                 val imported = sessions.models().firstOrNull { it.path == target.absolutePath }
                 activity?.runOnUiThread {

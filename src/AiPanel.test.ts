@@ -1214,6 +1214,34 @@ describe("Ask AI panel renderer", () => {
     expect(container.textContent).not.toContain("Preparing offline AI");
   });
 
+  it("falls back to the built-in runtime when the saved Ollama runtime is no longer reachable", async () => {
+    const installed = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "q", name: "Qwen", sizeBytes: 500_000_000, contextTokens: 2048, license: "" },
+      installed: true, modelState: "ready", prepared: true, needsPrepare: false, backend: "cpu",
+      runtime: { state: "ready", baseUrl: "phone", token: "", modelPath: "q", contextTokens: 2048, error: "" },
+    };
+    (window as unknown as { studyGuideDesktop: { platform?: string } }).studyGuideDesktop.platform = "android";
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [
+        { kind: "llama-server", baseUrl: "phone", ok: true, models: [{ id: "q", name: "Qwen", bytes: 500_000_000, source: "phone" }] },
+        { kind: "ollama", baseUrl: "http://127.0.0.1:11434", ok: false, models: [] },
+      ],
+      offlineStatus: async () => installed,
+      offlineCatalog: async () => [],
+      offlineEnsure: async () => ({ ok: true }),
+      onOfflineProgress: () => () => {},
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    localStorage.setItem("studyguide:offline-runtime", "ollama");
+    localStorage.setItem("studyguide:local-model", JSON.stringify({
+      id: "bonsai-2:4B", name: "bonsai-2:4B", baseUrl: "http://127.0.0.1:11434", bytes: 0,
+    }));
+    await mount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(localStorage.getItem("studyguide:offline-runtime")).toBe("bundled");
+  });
+
   it("generates a bundled offline exam with a request-driven context instead of the 2048 chat window", async () => {
     const installed = {
       totalRamBytes: 16_000_000_000,

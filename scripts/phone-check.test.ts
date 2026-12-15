@@ -302,16 +302,40 @@ describe("LiteRT thinking, output budget and crash safety", () => {
 
   it("disables thinking in probe, ask and describe so the answer is not hidden behind a plan", () => {
     expect(source()).toContain("import com.google.ai.edge.litertlm.ThinkingConfig");
+    const noThink = 'thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),';
+    const extra = 'extraContext = mapOf("enable_thinking" to false),';
     const probe = between("private fun probe(", "private fun isMemoryError(");
     expect(probe).toContain("ConversationConfig(");
     expect(probe).toContain("maxOutputToken = 32");
-    expect(probe).toContain("thinkingConfig = ThinkingConfig(enableThinking = false)");
+    expect(probe).toContain(noThink);
+    expect(probe).toContain(extra);
     const ask = between("fun ask(\n", "fun describe(");
-    expect(ask).toContain("thinkingConfig = ThinkingConfig(enableThinking = false)");
+    expect(ask).toContain(noThink);
+    expect(ask).toContain(extra);
     expect(ask).not.toContain("ConversationConfig()");
     const describe = between("fun describe(", "@Synchronized");
-    expect(describe).toContain("thinkingConfig = ThinkingConfig(enableThinking = false)");
+    expect(describe).toContain(noThink);
+    expect(describe).toContain(extra);
     expect(describe).not.toContain("ConversationConfig()");
+  });
+
+  it("reuses a persisted checksum for an unchanged model instead of rehashing it on every status poll", () => {
+    const text = source();
+    const store = text.slice(text.indexOf("class ModelStore("), text.indexOf("class ModelSessionManager("));
+    expect(store).toContain("cachedChecksum(file)");
+    expect(store).toContain("file.length()");
+    expect(store).toContain("file.lastModified()");
+    expect(store).toContain("studyguide-model-digests");
+    expect(store).not.toContain("expected.isNotEmpty() && expected == checksum(file)");
+  });
+
+  it("serves status and local runtime probes without queueing behind inference or prepare", () => {
+    const text = source();
+    expect(text).toContain("private val statusExecutor = Executors.newSingleThreadExecutor()");
+    expect(text).toContain("fun status(call: PluginCall) = postStatus(call)");
+    expect(text).toContain('fun localStatus(call: PluginCall) = postStatus(call)');
+    expect(text).toContain("fun models(call: PluginCall) = postStatus(call)");
+    expect(text).toContain("fun active(): String = activePath ?: \"\"");
   });
 
   it("fails accelerator probes quickly instead of stalling startup for 90 seconds", () => {

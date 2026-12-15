@@ -2039,6 +2039,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     writeSetting("studyguide:offline-runtime", "bundled");
   };
 
+  useEffect(() => {
+    const platform = window.studyGuideDesktop?.platform;
+    if (platform !== "android" && platform !== "ios") return;
+    if (mode !== "offline" || runtimeChoice !== "ollama" || localStatuses.length === 0) return;
+    if (localStatuses.some(entry => entry.ok && entry.baseUrl !== "phone")) return;
+    setRuntimeChoice("bundled");
+    writeSetting("studyguide:offline-runtime", "bundled");
+  }, [mode, runtimeChoice, localStatuses]);
+
   const selectBundled = async (id: string) => {
     if (!ai?.offlineSelect) return;
     if (runtimeChoice === "bundled" && offline?.installed && (offline as { selectedModel?: string }).selectedModel === id) {

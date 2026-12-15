@@ -9,12 +9,14 @@
       gtag('js', new Date());
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>studyGuide — Offline AI for Learning</title>
+    <title>studyGuide by Scalmint — Offline AI Study Guide & Learning Assistant</title>
     <meta
       name="description"
-      content="studyGuide is an offline AI learning assistant that turns documents, notes, flashcards, and tests into one study system. Download the installer."
+      content="studyGuide is an offline AI study guide and learning assistant by Scalmint. Organize PDFs, notes, flashcards, and practice tests in one private study app."
     />
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large" />
+    <meta name="application-name" content="studyGuide" />
+    <meta name="author" content="Scalmint" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="assets/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="assets/favicon.png" />
@@ -22,19 +24,21 @@
     <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="AI-readable summary of studyGuide" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="studyGuide" />
-    <meta property="og:title" content="studyGuide — Offline AI for Learning" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:site_name" content="studyGuide by Scalmint" />
+    <meta property="og:title" content="studyGuide by Scalmint — Offline AI Study Guide & Learning Assistant" />
     <meta
       property="og:description"
-      content="An offline AI learning assistant that turns documents, notes, flashcards, and tests into one study system."
+      content="An offline AI study guide that organizes PDFs, notes, flashcards, and practice tests in one private study system."
     />
     <meta property="og:url" content="https://study.scalmint.com/" />
     <meta property="og:image" content="https://study.scalmint.com/assets/reader-close.webp" />
+    <meta property="og:image:alt" content="studyGuide offline AI study guide and learning assistant" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="studyGuide — Offline AI for Learning" />
+    <meta name="twitter:title" content="studyGuide by Scalmint — Offline AI Study Guide & Learning Assistant" />
     <meta
       name="twitter:description"
-      content="An offline AI learning assistant that turns documents, notes, flashcards, and tests into one study system."
+      content="An offline AI study guide that organizes PDFs, notes, flashcards, and practice tests in one private study system."
     />
     <meta name="twitter:image" content="https://study.scalmint.com/assets/reader-close.webp" />
     <link rel="preload" href="assets/fonts/bodoni-moda-latin.woff2" as="font" type="font/woff2" crossorigin />
@@ -50,13 +54,34 @@
             "@type": "Organization",
             "@id": "https://study.scalmint.com/#organization",
             "name": "Scalmint",
-            "email": "support@scalmint.com"
+            "url": "https://study.scalmint.com/",
+            "logo": "https://study.scalmint.com/assets/favicon.png",
+            "email": "support@scalmint.com",
+            "address": {
+              "@type": "PostalAddress",
+              "addressLocality": "Wa",
+              "addressCountry": "GH"
+            },
+            "sameAs": [
+              "https://x.com/NewtonMwi82427",
+              "https://www.linkedin.com/in/saviour-l78",
+              "https://github.com/MwiniSaviour/Saviour_Portfolio",
+              "https://www.instagram.com/mwininewton",
+              "https://web.facebook.com/profile.php?id=61593517587443"
+            ],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "email": "support@scalmint.com",
+              "availableLanguage": "English"
+            }
           },
           {
             "@type": "WebSite",
             "@id": "https://study.scalmint.com/#website",
             "url": "https://study.scalmint.com/",
             "name": "studyGuide",
+            "alternateName": ["studyGuide by Scalmint", "studyGuide offline AI study guide"],
             "inLanguage": "en",
             "publisher": { "@id": "https://study.scalmint.com/#organization" }
           },
@@ -64,16 +89,30 @@
             "@type": "SoftwareApplication",
             "@id": "https://study.scalmint.com/#software",
             "name": "studyGuide",
+            "alternateName": "studyGuide by Scalmint",
             "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Windows, macOS, Linux",
             "url": "https://study.scalmint.com/",
-            "description": "studyGuide is an offline AI learning assistant that organizes documents, notes, flashcards, and tests into one study system.",
+            "screenshot": "https://study.scalmint.com/assets/product-courses.webp",
+            "description": "studyGuide is an offline AI study guide and learning assistant that turns PDFs, notes, flashcards, and practice tests into one private study system.",
             "featureList": [
-              "Offline AI assistance",
+              "Offline AI study assistant",
+              "Offline AI study guide",
+              "PDF study assistant",
               "Document organization",
               "Notes",
               "Flashcards",
-              "Tests"
+              "Practice tests",
+              "Exam preparation",
+              "Offline AI assistance"
             ],
+            "offers": {
+              "@type": "AggregateOffer",
+              "priceCurrency": "GHS",
+              "lowPrice": "30",
+              "highPrice": "50",
+              "offerCount": 2
+            },
             "publisher": { "@id": "https://study.scalmint.com/#organization" }
           },
           {
@@ -82,26 +121,42 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Is studyGuide an offline AI learning assistant?",
+                "name": "Is studyGuide an offline AI study guide?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. studyGuide is designed to provide AI-supported learning offline."
+                  "text": "Yes. studyGuide is an offline AI study guide and learning assistant designed to provide AI-supported learning without a live internet connection."
                 }
               },
               {
                 "@type": "Question",
-                "name": "What study material does studyGuide organize?",
+                "name": "Can studyGuide turn PDFs into notes, flashcards, and tests?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "studyGuide brings documents, notes, flashcards, and tests into one study system."
+                  "text": "studyGuide is built to organize PDFs, notes, flashcards, and practice tests in one study system, so the material you read can become what you review and test yourself on."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Where can I download the studyGuide installer?",
+                "name": "Does studyGuide work without internet?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Use the Get the installer button on this page. The installer is hosted here at study.scalmint.com, so you do not need to open Git."
+                  "text": "Yes. studyGuide is offline by default: the assistant, your notes, and your study loop stay available on your device when the connection drops."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is studyGuide good for exam preparation?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "studyGuide is designed for exam preparation by keeping study material, AI explanations, flashcards, and practice tests together so you can move from reading to recall and back to the source."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Do I need GitHub to install studyGuide?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. Use the Get the installer button on this page. The installer is hosted at study.scalmint.com, so you do not need to open Git or GitHub."
                 }
               },
               {
@@ -134,6 +189,7 @@
         <a href="#why">Why</a>
         <a href="#product">Product</a>
         <a href="#ai">AI</a>
+        <a href="learn.html">Guides</a>
         <a href="#how">How it works</a>
         <a href="#support">Support</a>
         <a href="#updates">Updates</a>
@@ -151,7 +207,7 @@
         <div class="hero-copy reveal">
           <h1 id="hero-title">A quiet mind for a mountain of material.</h1>
           <p class="hero-lede">
-            Offline AI brings your documents, notes, flashcards, and tests into one study system.
+            studyGuide is the offline AI study guide that brings your documents, notes, flashcards, and tests into one study system.
           </p>
           <div class="hero-actions">
             <a class="button button--primary" href="downloads/studyguide-installer.exe" download>
@@ -421,6 +477,48 @@
         </div>
       </section>
 
+      <section class="section guides" id="guides" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="guides-title">
+        <div class="reveal">
+          <h2 id="guides-title">Study guides for the way you learn.</h2>
+          <p>
+            Practical guides on AI study assistants, offline learning, PDF study workflows, flashcards, practice tests,
+            and exam preparation. <a href="learn.html">Browse every guide</a>.
+          </p>
+          <ul class="guide-links">
+            <li>
+              <a href="ai-study-guide.html">
+                <strong>AI study guide</strong>
+                <span>How an AI study guide turns your own material into explanations, recall practice, and a study plan.</span>
+              </a>
+            </li>
+            <li>
+              <a href="offline-ai-study-guide.html">
+                <strong>Offline AI study assistant</strong>
+                <span>Why offline AI matters for privacy, focus, and studying when the connection drops.</span>
+              </a>
+            </li>
+            <li>
+              <a href="pdf-study-assistant.html">
+                <strong>PDF study assistant</strong>
+                <span>How to study a PDF with AI without losing the source, the structure, or your notes.</span>
+              </a>
+            </li>
+            <li>
+              <a href="flashcards-and-practice-tests.html">
+                <strong>Flashcards and practice tests</strong>
+                <span>Turn notes and readings into active recall questions and realistic practice tests.</span>
+              </a>
+            </li>
+            <li>
+              <a href="study-guide-for-students.html">
+                <strong>Study guide for students</strong>
+                <span>A practical exam preparation system for organizing material and remembering more.</span>
+              </a>
+            </li>
+          </ul>
+        </div>
+      </section>
+
       <section class="section pricing" id="pricing" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="pricing-title">
         <div class="pricing-head reveal">
           <h2 id="pricing-title">One license. Every device.</h2>
@@ -444,23 +542,55 @@
           <div class="faq-list">
             <details>
               <summary>
-                Is studyGuide an offline AI learning assistant?
+                Is studyGuide an offline AI study guide?
                 <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M3 8h10" />
                   <path class="faq-icon-vertical" d="M8 3v10" />
                 </svg>
               </summary>
-              <p>Yes. It is designed to provide AI-supported learning offline.</p>
+              <p>
+                Yes. studyGuide is an offline AI study guide and learning assistant designed to provide AI-supported
+                learning without a live internet connection.
+              </p>
             </details>
             <details>
               <summary>
-                What study material does it organize?
+                Can studyGuide turn PDFs into notes, flashcards, and tests?
                 <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M3 8h10" />
                   <path class="faq-icon-vertical" d="M8 3v10" />
                 </svg>
               </summary>
-              <p>Documents, notes, flashcards, and tests live in one study system.</p>
+              <p>
+                studyGuide is built to organize PDFs, notes, flashcards, and practice tests in one study system, so the
+                material you read can become what you review and test yourself on.
+              </p>
+            </details>
+            <details>
+              <summary>
+                Does studyGuide work without internet?
+                <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 8h10" />
+                  <path class="faq-icon-vertical" d="M8 3v10" />
+                </svg>
+              </summary>
+              <p>
+                Yes. studyGuide is offline by default: the assistant, your notes, and your study loop stay available on
+                your device when the connection drops.
+              </p>
+            </details>
+            <details>
+              <summary>
+                Is studyGuide good for exam preparation?
+                <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 8h10" />
+                  <path class="faq-icon-vertical" d="M8 3v10" />
+                </svg>
+              </summary>
+              <p>
+                studyGuide is designed for exam preparation by keeping study material, AI explanations, flashcards, and
+                practice tests together so you can move from reading to recall and back to the source.
+              </p>
             </details>
             <details>
               <summary>
@@ -470,7 +600,7 @@
                   <path class="faq-icon-vertical" d="M8 3v10" />
                 </svg>
               </summary>
-              <p>No. Use the installer button on this page. The release will be hosted here.</p>
+              <p>No. Use the installer button on this page. The installer is hosted at study.scalmint.com.</p>
             </details>
             <details>
               <summary>
@@ -569,7 +699,8 @@
         </a>
       </nav>
       <a href="mailto:support@scalmint.com">support@scalmint.com</a>
-      <nav class="footer-legal" aria-label="Legal documents">
+      <nav class="footer-legal" aria-label="Legal documents and guides">
+        <a href="learn.html">Guides</a>
         <a href="terms.html">Terms</a>
         <a href="privacy.html">Privacy</a>
         <a href="ai-policy.html">Responsible AI</a>

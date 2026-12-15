@@ -396,6 +396,57 @@ body[data-stage="ascent"] .rail-dot {
   border-left: 1px solid var(--line);
 }
 
+.guides p {
+  max-width: 68ch;
+}
+
+.guide-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 36px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+
+.guide-links li {
+  background: var(--white);
+}
+
+.guide-links li:last-child {
+  grid-column: 1 / -1;
+}
+
+.guide-links a {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 24px 28px;
+  text-decoration: none;
+}
+
+.guide-links strong {
+  font-family: "Bodoni Moda", Georgia, serif;
+  font-size: clamp(1.35rem, 2vw, 1.8rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.guide-links span {
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.guide-links a:hover strong,
+.guide-links a:focus-visible strong {
+  color: var(--vermilion);
+}
+
 .showcase {
   padding: clamp(80px, 10vw, 140px) 48px;
   overflow: hidden;
@@ -1505,5 +1556,19 @@ body[data-stage="ascent"] .rail-dot {
     opacity: 1 !important;
     filter: none !important;
     transform: none !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .guide-links {
+    grid-template-columns: 1fr;
+  }
+
+  .guide-links li:last-child {
+    grid-column: auto;
+  }
+
+  .guide-links a {
+    padding: 20px;
   }
 }

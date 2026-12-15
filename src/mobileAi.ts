@@ -410,7 +410,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
           document: capped.document,
           messages: capped.messages,
           nCtx: PHONE_CONTEXT_TOKENS,
-          threads: 4,
+          threads: Math.max(2, Math.min(6, navigator.hardwareConcurrency || 4)),
           maxTokens: request.maxOutputTokens ?? 2048,
           moeCacheBytes: 0,
         };

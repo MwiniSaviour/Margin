@@ -436,6 +436,9 @@ describe("mobile AI adapter", () => {
     expect(plugin.llamaAsk).toHaveBeenCalledWith(expect.objectContaining({
       id: "g1", ggufPath: "models/bonsai-2-4B.gguf", question: "Explain this", nCtx: 2048,
     }));
+    const request = (plugin.llamaAsk as ReturnType<typeof vi.fn>).mock.calls[0][0] as { threads: number };
+    expect(request.threads).toBeGreaterThanOrEqual(2);
+    expect(request.threads).toBeLessThanOrEqual(6);
     expect(plugin.ask).not.toHaveBeenCalled();
   });
 

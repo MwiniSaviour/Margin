@@ -194,6 +194,13 @@ describe("models panel", () => {
     expect(source).not.toContain(">Local settings</button>");
     expect(source).toContain(">Change</button>");
   });
+
+  it("fits the offline exam output budget inside the 4096 token window", () => {
+    const source = panelSource();
+    expect(source).toContain("export const OFFLINE_EXAM_OUTPUT_TOKENS = 2048");
+    expect(source).toContain("export const MIN_EXAM_CONTEXT_TOKENS = 4096");
+    expect(source).toContain("Math.max(MIN_EXAM_CONTEXT_TOKENS, reported)");
+  });
 });
 
 describe("LiteRT prepare freshness and probe diagnostics", () => {
@@ -258,6 +265,27 @@ describe("LiteRT prepare freshness and probe diagnostics", () => {
     const block = manager();
     expect(block).toContain("availableProcessors().coerceIn(1, 4)");
     expect(block).not.toContain("coerceIn(3, 4)");
+  });
+
+  it("sizes the native engine from each request and reopens when the context changes", () => {
+    const block = manager();
+    expect(block).toContain("MIN_CONTEXT_TOKENS = 512");
+    expect(block).toContain("MAX_CONTEXT_TOKENS = 8192");
+    expect(block).toContain("contextTokens: Int = MAX_NUM_TOKENS");
+    expect(block).toContain("contextTokens.coerceIn(MIN_CONTEXT_TOKENS, MAX_CONTEXT_TOKENS)");
+    expect(block).toContain("activeContextTokens != bounded");
+    expect(block).toContain("activeContextTokens = bounded");
+    expect(block).toContain(".put(\"maxNumTokens\", MAX_NUM_TOKENS)");
+    const prep = status();
+    expect(prep).toContain("ModelSessionManager.MAX_NUM_TOKENS");
+  });
+
+  it("validates the plugin's optional ask context before handing it to the session", () => {
+    const source = pluginSource();
+    const block = source.slice(source.indexOf("fun ask(call: PluginCall)"), source.indexOf("fun llamaAsk("));
+    expect(block).toContain("call.getInt(\"contextTokens\") ?: ModelSessionManager.MAX_NUM_TOKENS");
+    expect(block).toContain("ModelSessionManager.MIN_CONTEXT_TOKENS..ModelSessionManager.MAX_CONTEXT_TOKENS");
+    expect(block).toContain("sessions.ask(found.path, promptFrom(document, messages), contextTokens)");
   });
 });
 

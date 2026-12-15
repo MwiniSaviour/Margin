@@ -26,6 +26,7 @@ import {
   documentText,
   documentTextForTurn,
   examEvidenceContext,
+  examAskContextTokens,
   examContextTokensFor,
   examOutputTokens,
   examRepairResponseFormat,
@@ -46,6 +47,8 @@ import {
   nextConversationGeneration,
   nextWebNotice,
   OFFLINE_EXAM_CONTEXT_TOKENS,
+  OFFLINE_EXAM_OUTPUT_TOKENS,
+  MIN_EXAM_CONTEXT_TOKENS,
   offlineContextTokensForAsk,
   askContextTokens,
   outputBudgetForAsk,
@@ -1062,7 +1065,7 @@ describe("voice controls", () => {
 
 describe("Ask AI panel renderer", () => {
   type StubEvent = { id: string; type: string; text?: string; message?: string; code?: string };
-  type StubAsk = { id: string; provider?: string; model?: string; document?: { text?: string } };
+  type StubAsk = { id: string; provider?: string; model?: string; document?: { text?: string }; contextTokens?: number; maxOutputTokens?: number };
   let root: Root;
   let container: HTMLElement;
   let listeners: Set<(event: StubEvent) => void>;
@@ -1209,6 +1212,35 @@ describe("Ask AI panel renderer", () => {
     expect(container.textContent).toContain("Preparing offline AI");
     await act(async () => { finishEnsure({ ok: true }); await Promise.resolve(); });
     expect(container.textContent).not.toContain("Preparing offline AI");
+  });
+
+  it("generates a bundled offline exam with a request-driven context instead of the 2048 chat window", async () => {
+    const installed = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "q", name: "Qwen", sizeBytes: 500_000_000, contextTokens: 2048, license: "" },
+      installed: true, modelState: "ready", prepared: true, needsPrepare: false, backend: "cpu",
+      runtime: { state: "ready", baseUrl: "phone", token: "", modelPath: "q", contextTokens: 2048, error: "" },
+    };
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [],
+      offlineStatus: async () => installed,
+      offlineCatalog: async () => [],
+      offlineEnsure: async () => ({ ok: true }),
+      onOfflineProgress: () => () => {},
+      ask: async (request: StubAsk) => { asks.push(request); },
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    await mount();
+    await act(async () => { await Promise.resolve(); });
+    const generate = [...container.querySelectorAll("button")]
+      .find(button => button.textContent === "Generate quiz from course")!;
+    expect(generate).toBeDefined();
+    await act(async () => { generate.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(asks).toHaveLength(1);
+    expect(asks[0].contextTokens).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(asks[0].maxOutputTokens).toBe(OFFLINE_EXAM_OUTPUT_TOKENS);
+    expect(container.textContent).not.toContain("only has 2048 context tokens");
   });
 
   it("opens the Models panel with Local and Cloud tabs", async () => {
@@ -1358,16 +1390,22 @@ describe("renderer helper transitions", () => {
     expect(cloudModelFor("agy", "", [], [{ id: "claude-sonnet" }])).toBe("claude-sonnet");
   });
 
-  it("uses the offline runtime's real context window", () => {
+  it("uses the offline runtime's real chat window and sizes exams independently", () => {
     expect(offlineContextTokensForAsk(null)).toBe(4096);
     expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 } } as never)).toBe(8192);
     expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 }, runtime: { contextTokens: 2048 } } as never)).toBe(2048);
-    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(2048);
-    expect(examContextTokensFor(null, "bundled")).toBe(8192);
-    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "ollama")).toBe(8192);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 }, model: { contextTokens: 2048 } } as never, "bundled")).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(examContextTokensFor({ runtime: { contextTokens: 8192 } } as never, "bundled")).toBe(8192);
+    expect(examContextTokensFor(null, "bundled")).toBe(OFFLINE_EXAM_CONTEXT_TOKENS);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "ollama")).toBe(OFFLINE_EXAM_CONTEXT_TOKENS);
     expect(askContextTokens(null, 4096, "ollama", { contextTokens: 32768 })).toBe(32768);
     expect(askContextTokens(null, 4096, "ollama")).toBe(4096);
     expect(askContextTokens({ runtime: { contextTokens: 2048 } } as never, 4096, "bundled")).toBe(2048);
+    expect(examAskContextTokens({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(examAskContextTokens({ runtime: { contextTokens: 2048 } } as never, "ollama", { contextTokens: 32768 })).toBe(32768);
+    expect(OFFLINE_EXAM_OUTPUT_TOKENS).toBe(2048);
+    expect(MIN_EXAM_CONTEXT_TOKENS + OFFLINE_EXAM_OUTPUT_TOKENS).toBeLessThanOrEqual(OFFLINE_EXAM_CONTEXT_TOKENS);
   });
 
   it("keeps a page-only image context in history and only keeps the newest context", () => {

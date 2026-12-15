@@ -191,6 +191,8 @@ class ModelStore(private val context: Context) {
 class ModelSessionManager(private val context: Context, private val store: ModelStore) {
     companion object {
         const val MAX_NUM_TOKENS = 2048
+        const val MIN_CONTEXT_TOKENS = 512
+        const val MAX_CONTEXT_TOKENS = 8192
         const val RUNTIME_VERSION = "0.20.1"
         const val PROBE_TIMEOUT_SECONDS = 30L
     }
@@ -200,6 +202,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private var engine: Engine? = null
     private var activePath: String? = null
     private var activeBackend = "cpu"
+    private var activeContextTokens = MAX_NUM_TOKENS
     private val turn = AtomicReference<Conversation?>(null)
 
     private fun key(path: String) = File(path).nameWithoutExtension.take(40)
@@ -284,14 +287,20 @@ class ModelSessionManager(private val context: Context, private val store: Model
     }
 
     @OptIn(ExperimentalApi::class)
-    private fun buildEngine(path: String, backend: String, vision: Boolean, mode: SpeculativeDecodingMode): Engine {
+    private fun buildEngine(
+        path: String,
+        backend: String,
+        vision: Boolean,
+        mode: SpeculativeDecodingMode,
+        contextTokens: Int = MAX_NUM_TOKENS,
+    ): Engine {
         ExperimentalFlags.enableBenchmark = true
         val config = EngineConfig(
             path,
             backendObject(backend),
             if (vision) backendObject(backend) else null,
             null,
-            MAX_NUM_TOKENS,
+            contextTokens.coerceIn(MIN_CONTEXT_TOKENS, MAX_CONTEXT_TOKENS),
             null,
             cacheDir(path, backend).absolutePath,
             null,
@@ -302,15 +311,21 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     private data class EngineHandle(val engine: Engine, val mode: SpeculativeDecodingMode)
 
-    private fun buildWithFallback(path: String, backend: String, vision: Boolean, mode: SpeculativeDecodingMode): EngineHandle {
+    private fun buildWithFallback(
+        path: String,
+        backend: String,
+        vision: Boolean,
+        mode: SpeculativeDecodingMode,
+        contextTokens: Int = MAX_NUM_TOKENS,
+    ): EngineHandle {
         if (mode == SpeculativeDecodingMode.ADAPTIVE) {
             try {
-                return EngineHandle(buildEngine(path, backend, vision, mode), mode)
+                return EngineHandle(buildEngine(path, backend, vision, mode, contextTokens), mode)
             } catch (_: Exception) {
                 prefs.edit().putString("speculative:${key(path)}", "off").apply()
             }
         }
-        return EngineHandle(buildEngine(path, backend, vision, SpeculativeDecodingMode.OFF), SpeculativeDecodingMode.OFF)
+        return EngineHandle(buildEngine(path, backend, vision, SpeculativeDecodingMode.OFF, contextTokens), SpeculativeDecodingMode.OFF)
     }
 
     private data class ProbeResult(
@@ -363,17 +378,19 @@ class ModelSessionManager(private val context: Context, private val store: Model
         try { engine?.close() } catch (_: Exception) { }
     }
 
-    private fun open(path: String, vision: Boolean = false): Engine = synchronized(engineLock) {
+    private fun open(path: String, vision: Boolean = false, contextTokens: Int = MAX_NUM_TOKENS): Engine = synchronized(engineLock) {
         val chosen = backend(path)
-        if (activePath != path || activeBackend != chosen || engine == null) {
+        val bounded = contextTokens.coerceIn(MIN_CONTEXT_TOKENS, MAX_CONTEXT_TOKENS)
+        if (activePath != path || activeBackend != chosen || activeContextTokens != bounded || engine == null) {
             turn.get()?.close()
             turn.set(null)
             closeQuietly(engine)
             engine = null
-            val handle = buildWithFallback(path, chosen, vision, speculativeMode(path, chosen))
+            val handle = buildWithFallback(path, chosen, vision, speculativeMode(path, chosen), bounded)
             engine = handle.engine
             activePath = path
             activeBackend = chosen
+            activeContextTokens = bounded
         }
         engine!!
     }
@@ -426,6 +443,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
                     closeQuietly(engine)
                     engine = null
                     activePath = null
+                    activeContextTokens = MAX_NUM_TOKENS
                 }
                 prefs.edit()
                     .putString("backend:${key(path)}", candidate)
@@ -447,8 +465,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
         return JSObject().put("ok", false).put("error", "The model could not be prepared on this phone.")
     }
 
-    fun ask(modelPath: String, prompt: String, emit: (String, Boolean) -> Unit) {
-        val conversation = open(modelPath).createConversation(ConversationConfig())
+    fun ask(modelPath: String, prompt: String, contextTokens: Int = MAX_NUM_TOKENS, emit: (String, Boolean) -> Unit) {
+        val conversation = open(modelPath, false, contextTokens).createConversation(ConversationConfig())
         turn.set(conversation)
         conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
             override fun onMessage(message: Message) {
@@ -486,6 +504,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
         engine?.close()
         engine = null
         activePath = null
+        activeContextTokens = MAX_NUM_TOKENS
     }
 
     fun models() = store.list()
@@ -976,12 +995,17 @@ class StudyGuideAiPlugin : Plugin() {
         }
         val found = sessions.models().find { it.path == model || it.name == model }
             ?: run { call.reject("That model is not on this device."); return }
+        val contextTokens = call.getInt("contextTokens") ?: ModelSessionManager.MAX_NUM_TOKENS
+        if (contextTokens !in ModelSessionManager.MIN_CONTEXT_TOKENS..ModelSessionManager.MAX_CONTEXT_TOKENS) {
+            call.reject("Context must be between ${ModelSessionManager.MIN_CONTEXT_TOKENS} and ${ModelSessionManager.MAX_CONTEXT_TOKENS} tokens.")
+            return
+        }
         val document = call.getObject("document") ?: JSObject()
         val messages = call.getArray("messages") ?: JSArray()
         executor.execute {
             try {
                 call.resolve(JSObject().put("ok", true))
-                sessions.ask(found.path, promptFrom(document, messages)) { text, done ->
+                sessions.ask(found.path, promptFrom(document, messages), contextTokens) { text, done ->
                     if (done) emit(id, "done") else emit(id, "delta", text)
                 }
             } catch (error: Exception) {

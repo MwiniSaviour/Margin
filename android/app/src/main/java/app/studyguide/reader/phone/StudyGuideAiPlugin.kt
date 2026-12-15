@@ -195,7 +195,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
         const val MIN_CONTEXT_TOKENS = 512
         const val MAX_CONTEXT_TOKENS = 8192
         const val RUNTIME_VERSION = "0.20.1"
-        const val PROBE_TIMEOUT_SECONDS = 30L
+        const val ACCELERATOR_PROBE_TIMEOUT_SECONDS = 12L
+        const val CPU_PROBE_TIMEOUT_SECONDS = 25L
         const val MIN_MAX_OUTPUT_TOKENS = 32
         const val MAX_MAX_OUTPUT_TOKENS = 4096
         const val DEFAULT_MAX_OUTPUT_TOKENS = 512
@@ -387,7 +388,8 @@ class ModelSessionManager(private val context: Context, private val store: Model
                 latch.countDown()
             }
         })
-        val done = latch.await(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val timeout = if (backend == "cpu") CPU_PROBE_TIMEOUT_SECONDS else ACCELERATOR_PROBE_TIMEOUT_SECONDS
+        val done = latch.await(timeout, TimeUnit.SECONDS)
         val seconds = (System.nanoTime() - start) / 1_000_000_000.0
         val rate = if (chunks > 0 && seconds > 0) chunks / seconds else 0.0
         val benchmark = try { conversation.getBenchmarkInfo() } catch (_: Exception) { null }

@@ -314,6 +314,14 @@ describe("LiteRT thinking, output budget and crash safety", () => {
     expect(describe).not.toContain("ConversationConfig()");
   });
 
+  it("fails accelerator probes quickly instead of stalling startup for 90 seconds", () => {
+    expect(source()).toContain("ACCELERATOR_PROBE_TIMEOUT_SECONDS = 12L");
+    expect(source()).toContain("CPU_PROBE_TIMEOUT_SECONDS = 25L");
+    expect(source()).not.toContain("PROBE_TIMEOUT_SECONDS = 30L");
+    const probe = between("private fun probe(", "private fun isMemoryError(");
+    expect(probe).toContain('val timeout = if (backend == "cpu") CPU_PROBE_TIMEOUT_SECONDS else ACCELERATOR_PROBE_TIMEOUT_SECONDS');
+  });
+
   it("plumbs a bounded maxOutputTokens from the plugin into the session", () => {
     const plugin = between("fun ask(call: PluginCall)", "fun llamaAsk(");
     expect(plugin).toContain('call.getInt("maxOutputTokens") ?: ModelSessionManager.DEFAULT_MAX_OUTPUT_TOKENS');

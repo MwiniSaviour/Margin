@@ -201,6 +201,36 @@ describe("parseExamPaper", () => {
     expect(parsed.questions[0].page).toBe(3);
   });
 
+  it("repairs an MCQ key that contradicts the answer stated by its explanation", () => {
+    const parsed = parseValid(paper([question("mcq", 1, 1, {
+      prompt: "A binary number system uses ____ as its base.",
+      options: ["10", "8", "2", "4"],
+      correctIndex: 3,
+      source: "The binary number system uses base 2.",
+      explanation: "The binary number system uses base 2.",
+    })]), expectedQuiz);
+    expect(parsed.questions[0].correctIndex).toBe(2);
+    expect(parsed.reviewNotes.join(" ")).toMatch(/answer key.*explanation/i);
+  });
+
+  it("prefers an explicit correct option text and ignores contradictory mentions", () => {
+    const explicit = parseValid(paper([question("mcq", 1, 1, {
+      options: ["10", "8", "2", "4"],
+      correctIndex: 3,
+      correctAnswer: "2",
+      explanation: "The binary number system uses base 2.",
+    })]), expectedQuiz);
+    expect(explicit.questions[0].correctIndex).toBe(2);
+    expect(explicit.reviewNotes.join(" ")).toMatch(/answer key.*correctAnswer/i);
+
+    const ambiguous = parseValid(paper([question("mcq", 1, 1, {
+      options: ["2", "4"],
+      correctIndex: 0,
+      explanation: "Use base 2, not 4.",
+    })]), expectedQuiz);
+    expect(ambiguous.questions[0].correctIndex).toBe(0);
+  });
+
   it("derives theory criteria when the model omits them", () => {
     const parsed = parseValid(paper([
       question("objective", 1, 1),

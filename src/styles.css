@@ -18,6 +18,11 @@
   --accent: #e5533d;
   --accent-soft: rgba(229, 83, 61, 0.12);
   --accent-text: #c63d28;
+  --answer-correct: #257a4b;
+  --answer-correct-soft: rgba(37, 122, 75, 0.12);
+  --answer-wrong: #c0362a;
+  --answer-wrong-soft: rgba(192, 54, 42, 0.12);
+  --on-answer: #ffffff;
   --on-accent: #1c1b19;
   --shadow-sm: 0 1px 2px rgba(20, 18, 14, 0.06), 0 1px 1px rgba(20, 18, 14, 0.04);
   --shadow-md: 0 1px 2px rgba(20, 18, 14, 0.05), 0 6px 20px -4px rgba(20, 18, 14, 0.14);
@@ -50,6 +55,11 @@
   --accent: #f0664f;
   --accent-soft: rgba(240, 102, 79, 0.16);
   --accent-text: #ff8a75;
+  --answer-correct: #6fd89d;
+  --answer-correct-soft: rgba(111, 216, 157, 0.15);
+  --answer-wrong: #ff8a75;
+  --answer-wrong-soft: rgba(240, 102, 79, 0.18);
+  --on-answer: #101713;
   --on-accent: #171717;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px -6px rgba(0, 0, 0, 0.6);
@@ -74,6 +84,11 @@
   --accent: #ffffff;
   --accent-soft: rgba(15, 18, 24, 0.06);
   --accent-text: #0d1117;
+  --answer-correct: #257a4b;
+  --answer-correct-soft: rgba(37, 122, 75, 0.12);
+  --answer-wrong: #c0362a;
+  --answer-wrong-soft: rgba(192, 54, 42, 0.12);
+  --on-answer: #ffffff;
   --on-accent: #0d1117;
   --shadow-sm: 0 1px 2px rgba(15, 18, 24, 0.06), 0 1px 1px rgba(15, 18, 24, 0.03);
   --shadow-md: 0 0 0 1px rgba(15, 18, 24, 0.06), 0 8px 24px -6px rgba(15, 18, 24, 0.12);
@@ -98,6 +113,11 @@
   --accent: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.12);
   --accent-text: #ffffff;
+  --answer-correct: #6fd89d;
+  --answer-correct-soft: rgba(111, 216, 157, 0.15);
+  --answer-wrong: #ff8a75;
+  --answer-wrong-soft: rgba(240, 102, 79, 0.18);
+  --on-answer: #080b10;
   --on-accent: #090b0f;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px -6px rgba(0, 0, 0, 0.65);

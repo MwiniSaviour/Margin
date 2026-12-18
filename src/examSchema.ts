@@ -191,6 +191,62 @@ function normalize(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function uniqueOptionIndex(options: string[], text: string): number | null {
+  const haystack = normalize(text);
+  if (!haystack) return null;
+  const positive = new Set<number>();
+  for (const [index, option] of options.entries()) {
+    const needle = normalize(option);
+    if (!needle) continue;
+    const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(needle)}(?=$|[^\\p{L}\\p{N}])`, "gu");
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(haystack))) {
+      const start = match.index + match[1].length;
+      const end = start + needle.length;
+      const before = haystack.slice(Math.max(0, start - 40), start);
+      const after = haystack.slice(end, end + 40);
+      const negated = /\b(?:not|never|no|isn't|aren't|wasn't|weren't|rather than|instead of|unlike|except|excluding|wrong|incorrect)\b[^.!?;:]{0,24}$/i.test(before)
+        || /^\s*(?:is|are|was|were|would be|seems?)?\s*(?:not|never|wrong|incorrect|false)\b/i.test(after);
+      if (!negated) positive.add(index);
+      if (match[0].length === 0) pattern.lastIndex++;
+    }
+  }
+  return positive.size === 1 ? [...positive][0] : null;
+}
+
+function explicitOptionIndex(options: string[], value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const text = normalize(value);
+  if (!text) return null;
+  const exact = options.findIndex(option => normalize(option) === text);
+  if (exact >= 0) return exact;
+  const letter = /^(?:option\s+)?([a-f])(?:[.)\-:]|\s*$)/i.exec(value.trim());
+  if (letter) {
+    const index = letter[1].toUpperCase().charCodeAt(0) - 65;
+    if (index < options.length) return index;
+  }
+  return uniqueOptionIndex(options, value);
+}
+
+/**
+ * Reconciles a model's ambiguous correctIndex with the option its explanation
+ * or correctAnswer names. Previously stored papers also use this when marked.
+ */
+export function resolvedMcqCorrectIndex(
+  question: Pick<ExamQuestion, "options" | "correctIndex" | "explanation" | "source">,
+): number {
+  const options = question.options ?? [];
+  const supplied = question.correctIndex ?? -1;
+  if (!options.length) return supplied;
+  const stated = uniqueOptionIndex(options, question.explanation)
+    ?? uniqueOptionIndex(options, question.source);
+  return stated ?? supplied;
+}
+
 function trueFalseFromBoolean(value: unknown): boolean | null {
   if (typeof value === "boolean") return value;
   if (typeof value === "string") {
@@ -374,8 +430,20 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     }
     const zeroBased = index === cleaned.length && index > 0 ? index - 1 : index;
     if (zeroBased < 0 || zeroBased >= cleaned.length) return fail(`${label} has an invalid correctIndex.`);
+    const explicitSupplied = [raw.correctAnswer, raw.answer, raw.key]
+      .find(value => typeof value === "string" && value.trim());
+    const explicit = explicitOptionIndex(cleaned, explicitSupplied);
+    const explained = uniqueOptionIndex(cleaned, explanation);
+    let keyIndex = zeroBased;
+    if (explicit !== null && explicit !== zeroBased) {
+      keyIndex = explicit;
+      warn(`answer key did not match correctAnswer; used option ${String.fromCharCode(65 + explicit)} (${cleaned[explicit]}).`);
+    } else if (explicit === null && explained !== null && explained !== zeroBased) {
+      keyIndex = explained;
+      warn(`answer key did not match the explanation; used option ${String.fromCharCode(65 + explained)} (${cleaned[explained]}).`);
+    }
     question.options = cleaned;
-    question.correctIndex = zeroBased;
+    question.correctIndex = keyIndex;
   } else if (kind === "truefalse") {
     let key: boolean | null = null;
     if (raw.correctBoolean !== undefined) {
@@ -423,7 +491,7 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
 }
 
 function answerKey(question: Omit<ExamQuestion, "id">): string {
-  if (question.kind === "mcq") return normalize(question.options?.[question.correctIndex ?? -1] ?? "");
+  if (question.kind === "mcq") return normalize(question.options?.[resolvedMcqCorrectIndex(question)] ?? "");
   if (question.kind === "truefalse") return "";
   return normalize(question.answer ?? (question.kind === "drawing" ? `${question.prompt}:${question.source}` : question.explanation));
 }
@@ -652,8 +720,9 @@ export function examPaperTranscript(paper: ExamPaper, maxChars = 4000): string {
   lines.push(oneLine(paper?.instructions, LIMITS.instructions));
   for (const [index, question] of (Array.isArray(paper?.questions) ? paper.questions : []).entries()) {
     lines.push(`${index + 1}. [${question.kind}/${question.section}, ${question.marks} mark${question.marks === 1 ? "" : "s"}] ${oneLine(question.prompt, LIMITS.prompt)} ... (p. ${question.page})`);
+    const keyIndex = question.kind === "mcq" ? resolvedMcqCorrectIndex(question) : -1;
     const key = question.kind === "mcq"
-      ? `option ${(question.correctIndex ?? -1) + 1}${question.options?.[question.correctIndex ?? -1] ? ` — ${oneLine(question.options[question.correctIndex ?? -1], LIMITS.option)}` : ""}`
+      ? `option ${keyIndex + 1}${question.options?.[keyIndex] ? ` — ${oneLine(question.options[keyIndex], LIMITS.option)}` : ""}`
       : question.kind === "truefalse" ? String(question.correctBoolean)
         : question.kind === "objective" ? oneLine(question.answer, LIMITS.answer)
           : question.rubricId ?? "";

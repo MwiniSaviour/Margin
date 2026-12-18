@@ -16,6 +16,7 @@ import type { RubricId } from "./examPatterns";
 import {
   examPaperTranscript,
   questionCountForExam,
+  resolvedMcqCorrectIndex,
   rubricFor,
   type CriterionScore,
   type ExamPaper,
@@ -221,14 +222,14 @@ function normalizedAnswer(text: string): string {
 
 export function scoreObjective(question: StudyQuestion | ExamQuestion, answer: TestAnswerValue): boolean {
   if (!isExamQuestion(question)) return typeof answer === "number" && answer === question.answer;
-  if (question.kind === "mcq") return typeof answer === "number" && answer === question.correctIndex;
+  if (question.kind === "mcq") return typeof answer === "number" && answer === resolvedMcqCorrectIndex(question);
   if (question.kind === "truefalse") return typeof answer === "boolean" && answer === question.correctBoolean;
   if (question.kind === "objective") return typeof answer === "string" && normalizedAnswer(answer) === normalizedAnswer(question.answer ?? "");
   return false;
 }
 
 function keyAnswer(question: ExamQuestion): string {
-  if (question.kind === "mcq") return question.options?.[question.correctIndex ?? -1] ?? "";
+  if (question.kind === "mcq") return question.options?.[resolvedMcqCorrectIndex(question)] ?? "";
   if (question.kind === "truefalse") return question.correctBoolean ? "True" : "False";
   return question.answer ?? question.explanation;
 }
@@ -243,7 +244,7 @@ interface ReviewChoice {
 function reviewChoices(question: ExamQuestion, answer: TestAnswerValue): ReviewChoice[] | null {
   if (question.kind === "mcq") {
     const selected = typeof answer === "number" ? answer : null;
-    const correct = question.correctIndex ?? -1;
+    const correct = resolvedMcqCorrectIndex(question);
     return (question.options ?? []).map((text, index) => ({
       label: String.fromCharCode(65 + index),
       text,
@@ -1182,9 +1183,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               {!examQuestion || examQuestion.kind === "mcq" ? (
                 <div className="study-choices" role="group" aria-label="Answer choices">
                   {(!examQuestion ? (currentQuestion as StudyQuestion).choices : examQuestion.options ?? []).map((choice: string, index: number) => {
-                    const correctIndex = !examQuestion ? currentQuestion!.answer : examQuestion.correctIndex ?? -1;
-                    const correct = answer !== null && index === correctIndex;
-                    const wrong = answer === index && !correct;
+                    const correctIndex = !examQuestion ? currentQuestion!.answer : resolvedMcqCorrectIndex(examQuestion);
+                    const selected = answer === index;
+                    const correct = selected && index === correctIndex;
+                    const wrong = selected && !correct;
                     return <button key={`${currentQuestion.id}-${index}`} className={correct ? "correct" : wrong ? "wrong" : ""}
                       disabled={answer !== null} onClick={() => chooseAnswer(index)}>
                       <span>{String.fromCharCode(65 + index)}</span>{choice}
@@ -1195,7 +1197,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                 <div className="study-choices" role="group" aria-label="Answer choices">
                   {[true, false].map(value => (
                     <button key={String(value)} disabled={answer !== null}
-                      className={answer !== null && value === examQuestion.correctBoolean ? "correct" : answer === value ? "wrong" : ""}
+                      className={answer === value ? value === examQuestion.correctBoolean ? "correct" : "wrong" : ""}
                       onClick={() => chooseAnswer(value)}>{value ? "True" : "False"}</button>
                   ))}
                 </div>
@@ -1253,14 +1255,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                         <Icon name="sparkle" size={13} /> Ask AI
                       </button>
                     )}
-                    <button className="btn primary study-next-button" disabled={scoring} onClick={advanceTest}>
+                    <button className={`btn primary study-next-button${!scoring && questionIndex + 1 < visibleQuestions.length ? " study-next-compact" : ""}`} disabled={scoring} onClick={advanceTest}>
                       {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
-                        ? (mode === "exam" ? "Finish examination" : "Finish quiz") : (
-                          <>
-                            <span className="study-next-long">Next question</span>
-                            <span className="study-next-short">Next</span>
-                          </>
-                        )}
+                        ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next"}
                     </button>
                   </div>
                 </div>

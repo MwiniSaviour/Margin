@@ -113,6 +113,8 @@ check("chatRequest strips responseFormat and appends exam, score, web and image 
   assert.match(request.instructions, /app derives them from your questions/);
   assert.doesNotMatch(request.instructions, /"blueprint"\s*:/);
   assert.match(request.instructions, /correctIndex/);
+  assert.match(request.instructions, /zero-based.*0.*first option/i);
+  assert.match(request.instructions, /correctAnswer.*exact/i);
   assert.match(request.instructions, /truefalse items/i);
   assert.match(request.instructions, /correctBoolean/);
   assert.match(request.instructions, /real JSON boolean/i);

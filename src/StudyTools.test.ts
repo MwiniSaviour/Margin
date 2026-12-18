@@ -495,16 +495,52 @@ describe("Test surface", () => {
     expect(container.textContent).not.toContain("The passage names Alpha.");
     expect(button("See P1.")).toBeTruthy();
     expect(button("Ask AI")).toBeFalsy();
-    expect(button("Next question")).toBeFalsy();
+    expect(button("Next")).toBeFalsy();
     await click(button("Alpha"));
     expect(container.textContent).toContain("Alpha is the term used on page 1.");
     expect(button("Ask AI")).toBeTruthy();
-    expect(button("Next question")?.className).toContain("study-next-button");
-    expect(button("Next question")?.querySelector(".study-next-short")?.textContent).toBe("Next");
+    expect(button("Next")?.className).toContain("study-next-button");
+    expect(button("Next")?.textContent?.trim()).toBe("Next");
+    expect(container.textContent).not.toContain("Next question");
     expect(button("Explain · page 1")).toBeFalsy();
     await click(button("Ask AI"));
     expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
     expect(onContinueInAskAI.mock.calls[0][0].transcript).toContain("[Test paper: Practice quiz");
+  });
+
+  it("highlights only the chosen wrong MCQ option red", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq]) });
+    await click(button("Start quiz"));
+    const choices = [...container.querySelectorAll(".study-choices button")];
+    await click(choices[1]);
+    const marked = [...container.querySelectorAll(".study-choices button")]
+      .filter(node => node.classList.contains("correct") || node.classList.contains("wrong"));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toBe(choices[1]);
+    expect(marked[0].classList.contains("wrong")).toBe(true);
+    expect(container.querySelector(".study-feedback")?.classList.contains("wrong")).toBe(true);
+  });
+
+  it("uses the stated explanation to repair an off-by-one MCQ key before marking", async () => {
+    const binary = {
+      ...mcq,
+      id: "question-binary",
+      prompt: "A binary number system uses ____ as its base.",
+      options: ["10", "8", "2", "4"],
+      correctIndex: 3,
+      source: "The binary number system uses base 2.",
+      explanation: "The binary number system uses base 2.",
+    };
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([binary]) });
+    await click(button("Start quiz"));
+    const choices = [...container.querySelectorAll(".study-choices button")];
+    await click(choices[2]);
+    const marked = [...container.querySelectorAll(".study-choices button")]
+      .filter(node => node.classList.contains("correct") || node.classList.contains("wrong"));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toBe(choices[2]);
+    expect(marked[0].classList.contains("correct")).toBe(true);
+    expect(container.querySelector(".study-feedback")?.classList.contains("correct")).toBe(true);
   });
 
   it("shows the next question's own clue", async () => {
@@ -515,7 +551,7 @@ describe("Test surface", () => {
     await click(button("Hint"));
     expect(container.textContent).toContain("Focus on the term on page 1.");
     await click(button("Alpha"));
-    await click(button("Next question"));
+    await click(button("Next"));
     await settle();
     await click(button("Hint"));
     expect(container.textContent).toContain("Focus on the process on page 3.");
@@ -529,7 +565,7 @@ describe("Test surface", () => {
     expect(container.textContent).toContain("Look again at page 1");
     expect(container.textContent).not.toContain("The passage names Alpha.");
     await click(button("Alpha"));
-    await click(button("Next question"));
+    await click(button("Next"));
     expect(container.textContent).toContain("Name the process described in the passage.");
     expect(container.textContent).not.toContain("The passage names Alpha.");
     expect(button("Hint")).toBeTruthy();

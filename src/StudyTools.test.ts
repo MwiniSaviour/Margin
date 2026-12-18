@@ -6,12 +6,12 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
 import { pagesFromDocumentText } from "./documentText";
-import { appendQuizAttempt, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
+import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
+  buildTestHelpRequest,
   clampQuestionCount,
   clueForQuestion,
-  continuePromptFor,
   criteriaForMode,
   explainFor,
   filterTestAttempts,
@@ -22,7 +22,6 @@ import {
   StudyTools,
   testLabels,
   type TestGenerationRequest,
-  type TestHandoff,
 } from "./StudyTools";
 
 beforeAll(() => {
@@ -240,8 +239,73 @@ describe("Explain and Continue in Ask AI", () => {
     expect(detail.criteria.join(" ")).toContain("8/10");
     expect(detail.explanation).toContain("Add more organisation.");
     expect(detail.page).toBe(2);
-    expect(continuePromptFor(essay, 1, "exam")).toContain("marking criteria");
-    expect(continuePromptFor(mcq, 0, "quiz")).toContain("correct");
+  });
+});
+
+describe("inline test help prompt", () => {
+  const score = (overrides: Partial<ScoreResult> = {}): ScoreResult => ({
+    questionId: essay.id,
+    rubricId: "coem",
+    criterionScores: [{ id: "coem-content", label: "Content", marks: 8, max: 10, evidence: "Good detail" }],
+    total: 8,
+    max: 20,
+    confidence: "high",
+    needsReview: true,
+    note: "Add more organisation.",
+    ...overrides,
+  });
+
+  it("grounds a reviewed written answer in marks, rubric, notes and the page", () => {
+    const request = buildTestHelpRequest({
+      question: essay, index: 1, questionCount: 3, mode: "exam", examType: "standard",
+      answer: "A typed essay", paper: paperFor([mcq, essay]), attempt: attempt({
+        mode: "exam", examType: "standard", questions: [mcq, essay], answers: [0, "A typed essay"],
+        scoreResults: [score()], correct: 8, total: 21,
+      }),
+    });
+    expect(request.prompt).toContain("Practice examination (exam), Standard examination");
+    expect(request.prompt).toContain("Question: 2 of 3");
+    expect(request.prompt).toContain("Question kind: essay");
+    expect(request.prompt).toContain("Typed: A typed essay");
+    expect(request.prompt).toContain("Content: 8/10 — Good detail");
+    expect(request.prompt).toContain("Add more organisation.");
+    expect(request.prompt).toContain("8/20");
+    expect(request.prompt).toContain("Rubric criteria:");
+    expect(request.prompt).toContain("page 2");
+    expect(request.prompt).toContain("Overall test result: 8/21 marks");
+    expect(request.document.text).toContain("Discuss the idea with examples.");
+  });
+
+  it("tells the model when a written answer is not yet marked", () => {
+    const request = buildTestHelpRequest({
+      question: essay, index: 1, mode: "exam", examType: "standard", answer: "A draft answer",
+    });
+    expect(request.prompt).toContain("Credit result: Not yet marked.");
+    expect(request.prompt).toContain("do not invent a mark");
+  });
+
+  it("calls out a mismatch when a wrong option was credited as correct", () => {
+    const mismatch = score({ questionId: mcq.id, rubricId: "coem", total: 1, max: 1 });
+    const request = buildTestHelpRequest({
+      question: mcq, index: 0, mode: "exam", examType: "standard", answer: 1,
+      attempt: attempt({ mode: "exam", examType: "standard", answers: [1], scoreResults: [mismatch], correct: 1, total: 1 }),
+    });
+    expect(request.prompt).toContain("Selected B. Beta");
+    expect(request.prompt).toContain("Correct answer/key: A. Alpha");
+    expect(request.prompt).toContain("MISMATCH: the selected answer does not match the answer key but was credited as correct.");
+    expect(request.prompt).toContain("state that mismatch explicitly");
+  });
+
+  it("reads typed, true/false, and image answers without inventing a score", () => {
+    expect(buildTestHelpRequest({
+      question: { ...mcq, kind: "truefalse", correctBoolean: false }, index: 0,
+      mode: "exam", examType: "standard", answer: true,
+    }).prompt).toContain("Selected True.");
+    const image = buildTestHelpRequest({
+      question: essay, index: 0, mode: "exam", examType: "standard",
+      answer: { dataUrl: "data:image/png;base64,abc", text: "Labelled diagram" },
+    });
+    expect(image.prompt).toContain("Image answer attached with typed notes: Labelled diagram");
   });
 });
 
@@ -270,14 +334,37 @@ describe("image answers", () => {
 
 let root: Root;
 let container: HTMLElement;
-let onContinueInAskAI: ReturnType<typeof vi.fn<(handoff: TestHandoff) => void>>;
 let onGenerateTest: ReturnType<typeof vi.fn<(request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>>>;
+interface StubAiEvent { id: string; type: string; text?: string; message?: string }
+interface StubAiRequest {
+  id: string; provider: string; model: string;
+  messages: { role: string; content: string }[];
+  document: { name: string; text: string; truncated: boolean; recognized: boolean };
+}
+let aiListeners: Set<(event: StubAiEvent) => void>;
+let aiRequests: StubAiRequest[];
+let aiCancelled: string[];
 
 beforeEach(() => {
+  localStorage.setItem("studyguide:ai-mode", "online");
+  localStorage.setItem("studyguide:ai-provider", "gemini");
+  localStorage.setItem("studyguide:ai-gemini-mode", "api");
+  aiListeners = new Set();
+  aiRequests = [];
+  aiCancelled = [];
+  (window as unknown as { studyGuideDesktop: unknown }).studyGuideDesktop = { ai: {
+    onEvent: (callback: (event: StubAiEvent) => void) => {
+      aiListeners.add(callback);
+      return () => { aiListeners.delete(callback); };
+    },
+    ask: async (request: StubAiRequest) => { aiRequests.push(request); return true; },
+    cancel: async (id: string) => { aiCancelled.push(id); return true; },
+    localStatus: async () => [],
+    visionDescribe: async () => ({ ok: false }),
+  } };
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  onContinueInAskAI = vi.fn<(handoff: TestHandoff) => void>();
   onGenerateTest = vi.fn(async () => paperFor([mcq]));
 });
 
@@ -285,7 +372,15 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   document.body.innerHTML = "";
+  localStorage.clear();
+  delete (window as unknown as { studyGuideDesktop?: unknown }).studyGuideDesktop;
 });
+
+const emitAi = async (id: string, type: string, extra: Partial<StubAiEvent> = {}) => {
+  await act(async () => {
+    for (const listener of [...aiListeners]) listener({ id, type, ...extra });
+  });
+};
 
 const mounting = async (
   generationRequest: { tab: "quiz" | "exam"; id: number; examType?: "basic" | "standard" } | null,
@@ -308,7 +403,6 @@ const mounting = async (
       generationProgress: options.generationProgress ?? null,
       onGenerateTest,
       onScoreItem: async () => null,
-      onContinueInAskAI,
       imageScoringSupported: false,
       persist: options.persist ?? false,
     }));
@@ -503,9 +597,15 @@ describe("Test surface", () => {
     expect(button("Next")?.textContent?.trim()).toBe("Next");
     expect(container.textContent).not.toContain("Next question");
     expect(button("Explain · page 1")).toBeFalsy();
+    expect(button("Continue in Ask AI")).toBeFalsy();
     await click(button("Ask AI"));
-    expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
-    expect(onContinueInAskAI.mock.calls[0][0].transcript).toContain("[Test paper: Practice quiz");
+    await settle();
+    expect(container.querySelector(".inline-test-help")).toBeTruthy();
+    expect(aiRequests).toHaveLength(1);
+    expect(aiRequests[0].messages[0].content).toContain("Which term is named in the passage?");
+    expect(aiRequests[0].messages[0].content).toContain("Selected A. Alpha");
+    expect(aiRequests[0].document.text).toContain("Alpha is the term used on page 1.");
+    expect(container.textContent).toContain("Thinking");
   });
 
   it("highlights only the chosen wrong MCQ option red", async () => {
@@ -606,15 +706,24 @@ describe("Test surface", () => {
     await click(button("Review"));
     expect(container.textContent).toContain("Discuss the idea with examples.");
 
-    await click(button("Continue in Ask AI"));
-    expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
-    const handoff = onContinueInAskAI.mock.calls[0][0];
-    expect(handoff.transcript).toContain("Discuss the idea with examples.");
-    expect(handoff.transcript).not.toContain("Which term is named in the passage?");
+    expect(button("Continue in Ask AI")).toBeFalsy();
+    await click(button("Ask AI"));
+    await settle();
+    expect(container.querySelector(".inline-test-help")).toBeTruthy();
+    expect(aiRequests).toHaveLength(1);
+    expect(aiRequests[0].messages[0].content).toContain("Discuss the idea with examples.");
+    expect(aiRequests[0].messages[0].content).not.toContain("Which term is named in the passage?");
+    expect(aiRequests[0].document.text).toContain("Discuss the idea with examples.");
 
     await click(button("Explain · page 2"));
     expect(container.textContent).toContain("A full answer covers content");
     expect(container.textContent).not.toContain("Alpha is the term used on page 1.");
+    expect(container.querySelector(".inline-test-help")).toBeFalsy();
+    expect(button("Ask AI")).toBeTruthy();
+    await click(button("Ask AI"));
+    await settle();
+    expect(aiRequests).toHaveLength(2);
+    expect(aiRequests[1].messages[0].content).toContain("A full answer covers content");
   });
 
   it("shows the selected and correct answer text for reviewed examination questions", async () => {
@@ -718,6 +827,7 @@ describe("Test surface", () => {
     const saved = await getDocumentStudy("doc-end-control");
     expect(saved.quizHistory).toHaveLength(1);
     expect(saved.quizHistory[0]).toMatchObject({ correct: 1, total: 1 });
+    expect(saved.activeTest).toBeNull();
     const activities = await getStudyActivities();
     expect(activities.filter(activity => activity.docId === "doc-end-control" && activity.kind === "quiz")).toHaveLength(1);
   });
@@ -739,7 +849,244 @@ describe("Test surface", () => {
     const saved = await getDocumentStudy("doc-cancel-control");
     expect(saved.quizHistory).toHaveLength(0);
     expect(saved.quizAttempts).toBe(0);
+    expect(saved.activeTest).toBeNull();
     const activities = await getStudyActivities();
     expect(activities.filter(activity => activity.docId === "doc-cancel-control")).toHaveLength(0);
+  });
+});
+
+describe("inline test Ask AI", () => {
+  const inline = () => container.querySelector(".inline-test-help");
+  const followUp = () => inline()?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask a follow-up about this question"]');
+  const sendButton = () => inline()?.querySelector<HTMLButtonElement>('button[aria-label="Send follow-up"]');
+  const stopButton = () => inline()?.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
+  const openForAnswer = async () => {
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq, objective]) });
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("Ask AI"));
+    await settle();
+  };
+
+  it("streams an explanation, sends Enter follow-ups with history, and keeps Shift+Enter as text", async () => {
+    await openForAnswer();
+    expect(aiRequests).toHaveLength(1);
+    const firstId = aiRequests[0].id;
+    expect(aiRequests[0].messages).toHaveLength(1);
+    expect(stopButton()).toBeTruthy();
+    expect(container.textContent).toContain("Thinking");
+    await emitAi("another-request", "delta", { text: "Wrong stream." });
+    await emitAi("another-request", "done");
+    expect(inline()?.textContent).not.toContain("Wrong stream.");
+    expect(stopButton()).toBeTruthy();
+    await emitAi(firstId, "delta", { text: "Alpha is correct because " });
+    await emitAi(firstId, "delta", { text: "the passage names it." });
+    expect(inline()?.textContent).toContain("Alpha is correct because the passage names it.");
+    await emitAi(firstId, "done");
+    expect(stopButton()).toBeNull();
+    expect(sendButton()?.disabled).toBe(true);
+
+    await typeInto(followUp()!, "Why not Beta?");
+    await act(async () => { followUp()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })); });
+    expect(aiRequests).toHaveLength(1);
+    await act(async () => { followUp()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await settle();
+    expect(aiRequests).toHaveLength(2);
+    expect(aiRequests[1].messages).toHaveLength(3);
+    expect(aiRequests[1].messages[0]).toMatchObject({ role: "user", content: aiRequests[0].messages[0].content });
+    expect(aiRequests[1].messages[1]).toMatchObject({ role: "assistant", content: "Alpha is correct because the passage names it." });
+    expect(aiRequests[1].messages[2]).toMatchObject({ role: "user", content: "Why not Beta?" });
+    await emitAi(aiRequests[1].id, "delta", { text: "Beta is wrong." });
+    await emitAi(aiRequests[1].id, "done");
+    expect(inline()?.textContent).toContain("Beta is wrong.");
+  });
+
+  it("stops the active request and retries a failed answer with the same history", async () => {
+    await openForAnswer();
+    const firstId = aiRequests[0].id;
+    await emitAi(firstId, "error", { message: "The model stopped working." });
+    expect(inline()?.textContent).toContain("The model stopped working.");
+    expect(stopButton()).toBeNull();
+    expect(button("Retry")).toBeTruthy();
+    await click(button("Retry"));
+    await settle();
+    expect(aiRequests).toHaveLength(2);
+    expect(aiRequests[1].messages).toEqual(aiRequests[0].messages);
+    expect(inline()?.textContent).not.toContain("The model stopped working.");
+    await emitAi(aiRequests[1].id, "delta", { text: "Try again." });
+    await emitAi(aiRequests[1].id, "done");
+    expect(inline()?.textContent).toContain("Try again.");
+
+    await typeInto(followUp()!, "One more question");
+    await click(sendButton()!);
+    await settle();
+    const thirdId = aiRequests[2].id;
+    expect(stopButton()).toBeTruthy();
+    await click(stopButton()!);
+    expect(aiCancelled).toContain(thirdId);
+    expect(stopButton()).toBeNull();
+    expect(inline()?.textContent).toContain("Stopped.");
+  });
+
+  it("closes with X or Escape, cancels streaming, and clears when moving to the next question", async () => {
+    await openForAnswer();
+    const firstId = aiRequests[0].id;
+    await click(inline()?.querySelector('button[aria-label="Close Ask AI"]') ?? undefined);
+    expect(aiCancelled).toContain(firstId);
+    expect(inline()).toBeFalsy();
+    expect(container.textContent).toContain("Which term is named in the passage?");
+
+    await click(button("Ask AI"));
+    await settle();
+    const secondId = aiRequests[1].id;
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(aiCancelled).toContain(secondId);
+    expect(inline()).toBeFalsy();
+
+    await click(button("Ask AI"));
+    await settle();
+    const thirdId = aiRequests[2].id;
+    await click(button("Next"));
+    await settle();
+    expect(aiCancelled).toContain(thirdId);
+    expect(inline()).toBeFalsy();
+    expect(container.textContent).toContain("Name the process described in the passage.");
+  });
+});
+
+describe("resumable tests", () => {
+  const resumable = {
+    version: 1 as const,
+    mode: "quiz" as const,
+    examType: "basic" as const,
+    questions: [mcq, objective],
+    answers: [1, null],
+    questionIndex: 0,
+    timer: { remainingMs: 120_000, endAt: null, suggestedMs: 120_000, minutes: 2, elapsedMs: 5000 },
+  };
+  const remount = async (docId: string) => {
+    act(() => root.unmount());
+    container.remove();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await mounting(null, { docId, persist: true });
+    await settle();
+  };
+
+  it("restores an unfinished test with its selected answer and paused timer", async () => {
+    await updateDocumentStudy("doc-resume-view", current => ({ ...current, activeTest: resumable }));
+    await mounting(null, { docId: "doc-resume-view", persist: true });
+    await settle();
+    expect(container.textContent).toContain("Which term is named in the passage?");
+    expect(container.querySelector(".study-choices .wrong")?.textContent).toContain("Beta");
+    expect(container.querySelector('[role="timer"]')?.getAttribute("aria-label")).toContain("2 minutes 0 seconds remaining");
+    expect(button("Start quiz")).toBeUndefined();
+    expect(button("Next")).toBeTruthy();
+  });
+
+  it("saves answers and the current question, then resumes on remount", async () => {
+    const docId = "doc-resume-progress";
+    await mounting({ tab: "quiz", id: 1 }, { docId, persist: true, paper: paperFor([mcq, objective]) });
+    await settle();
+    await click(button("Start quiz"));
+    await settle();
+    expect((await getDocumentStudy(docId)).activeTest).toMatchObject({
+      questionIndex: 0, mode: "quiz", examType: "basic",
+    });
+    await click(button("Beta"));
+    await settle();
+    expect((await getDocumentStudy(docId)).activeTest).toMatchObject({ answers: [1], questionIndex: 0 });
+    await click(button("Next"));
+    await settle();
+    expect((await getDocumentStudy(docId)).activeTest).toMatchObject({ answers: [1], questionIndex: 1 });
+
+    await remount(docId);
+    expect(container.textContent).toContain("Name the process described in the passage.");
+    expect(button("Start quiz")).toBeUndefined();
+  });
+
+  it("keeps the saved test until cancellation is confirmed", async () => {
+    const docId = "doc-resume-cancel";
+    await updateDocumentStudy(docId, current => ({ ...current, activeTest: resumable }));
+    await mounting(null, { docId, persist: true });
+    await settle();
+    await click(button("Cancel"));
+    expect(document.body.textContent).toContain("Your answers will be discarded");
+    expect((await getDocumentStudy(docId)).activeTest).not.toBeNull();
+    await click(dialogButton("Keep working"));
+    expect((await getDocumentStudy(docId)).activeTest).not.toBeNull();
+    await click(button("Cancel"));
+    await click(dialogButton("Yes, Cancel"));
+    await settle();
+    expect((await getDocumentStudy(docId)).activeTest).toBeNull();
+  });
+
+  it("resumes a running timer against its deadline and keeps accumulated time", async () => {
+    const now = Date.now();
+    const docId = "doc-resume-running";
+    await updateDocumentStudy(docId, current => ({
+      ...current,
+      activeTest: {
+        ...resumable,
+        timer: { remainingMs: 5_000, endAt: now + 90_000, suggestedMs: 120_000, minutes: 2, elapsedMs: 12_000 },
+      },
+    }));
+    await mounting(null, { docId, persist: true });
+    await settle();
+    const label = container.querySelector('[role="timer"]')?.getAttribute("aria-label") ?? "";
+    expect(label).toMatch(/^1 minutes \d\d seconds remaining$/);
+    await click(button("Next"));
+    await settle();
+    const saved = (await getDocumentStudy(docId)).activeTest;
+    expect(saved?.questionIndex).toBe(1);
+    expect(saved?.timer.endAt).toBeGreaterThan(now + 60_000);
+    expect(saved?.timer.elapsedMs).toBeGreaterThanOrEqual(12_000);
+  });
+
+  it("keeps unfinished tests per document when switching documents", async () => {
+    await updateDocumentStudy("doc-switch-a", current => ({ ...current, activeTest: resumable }));
+    const bPaper = paperFor([{ ...mcq, id: "b-mcq", prompt: "Document B question." }]);
+    await updateDocumentStudy("doc-switch-b", current => ({ ...current, paper: bPaper, quizLimit: 1 }));
+    await mounting(null, { docId: "doc-switch-a", persist: true });
+    await settle();
+    expect(container.textContent).toContain("Which term is named in the passage?");
+
+    await mounting(null, { docId: "doc-switch-b", persist: true });
+    await settle();
+    expect(container.textContent).not.toContain("Which term is named in the passage?");
+    expect(button("Next")).toBeUndefined();
+    await click(button("Start quiz"));
+    await settle();
+    expect(container.textContent).toContain("Document B question.");
+    expect(container.textContent).not.toContain("Which term is named in the passage?");
+
+    await mounting(null, { docId: "doc-switch-a", persist: true });
+    await settle();
+    expect(container.textContent).toContain("Which term is named in the passage?");
+    expect(container.textContent).not.toContain("Document B question.");
+    expect(container.querySelector(".study-choices .wrong")?.textContent).toContain("Beta");
+    expect((await getDocumentStudy("doc-switch-a")).activeTest?.answers).toEqual([1, null]);
+    expect((await getDocumentStudy("doc-switch-b")).activeTest?.questions[0].id).toBe("b-mcq");
+
+    await mounting(null, { docId: "doc-switch-b", persist: true });
+    await settle();
+    expect(container.textContent).toContain("Document B question.");
+    expect(container.textContent).not.toContain("Which term is named in the passage?");
+  });
+
+  it("fails closed when saved test progress is malformed", async () => {
+    const { updateStudyRecord } = await import("./recent");
+    const docId = "doc-resume-broken";
+    const broken = {
+      ...emptyDocumentStudy(docId),
+      id: `document:${docId}`,
+      activeTest: { ...resumable, questionIndex: 9 },
+    };
+    await updateStudyRecord(`document:${docId}`, () => broken as never);
+    await mounting(null, { docId, persist: true });
+    await settle();
+    expect(container.textContent).toContain("Saved test progress is invalid");
+    expect(button("Start quiz")).toBeUndefined();
   });
 });

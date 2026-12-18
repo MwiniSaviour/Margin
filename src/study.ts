@@ -138,6 +138,26 @@ export interface QuizAttemptRecord extends QuizAttempt {
   examType?: ExamType;
 }
 
+export interface ActiveTestTimer {
+  remainingMs: number;
+  endAt: number | null;
+  suggestedMs: number;
+  minutes: number;
+  elapsedMs: number;
+}
+
+/** One unfinished test per document, restored after tab, panel, document, or app changes. */
+export interface ActiveTestSession {
+  version: 1;
+  mode: TestMode;
+  examType: ExamType;
+  questions: (StudyQuestion | ExamQuestion)[];
+  answers: TestAnswerValue[];
+  questionIndex: number;
+  paperId?: string;
+  timer: ActiveTestTimer;
+}
+
 export interface DocumentStudy {
   id: string;
   quiz: StudyQuestion[];
@@ -150,6 +170,7 @@ export interface DocumentStudy {
   summaries: SummarySection[];
   summaryIndex: number;
   lastAttempt: QuizAttempt | null;
+  activeTest: ActiveTestSession | null;
 }
 
 export interface CourseProgress {
@@ -412,6 +433,7 @@ export const emptyDocumentStudy = (docId: string): DocumentStudy => ({
   summaries: [],
   summaryIndex: 0,
   lastAttempt: null,
+  activeTest: null,
 });
 
 function isImageAnswer(value: unknown): value is ImageAnswer {
@@ -442,6 +464,56 @@ function isTestAttempt(value: unknown): value is TestAttempt {
     Number.isFinite(attempt.completedAt) && Number.isFinite(attempt.durationMs) &&
     (attempt.mode === undefined || isTestMode(attempt.mode)) &&
     (attempt.examType === undefined || isExamType(attempt.examType));
+}
+
+function isActiveTestQuestion(value: unknown): value is StudyQuestion | ExamQuestion {
+  if (isStudyQuestion(value)) return true;
+  if (!value || typeof value !== "object") return false;
+  const question = value as ExamQuestion;
+  return typeof question.id === "string" && isExamQuestionKind(question.kind) &&
+    typeof question.prompt === "string" && Number.isFinite(question.page) &&
+    Number.isFinite(question.marks) && question.marks >= 0 &&
+    typeof question.source === "string" && typeof question.explanation === "string" &&
+    (question.options === undefined || (Array.isArray(question.options) && question.options.every(option => typeof option === "string"))) &&
+    (question.correctIndex === undefined || Number.isInteger(question.correctIndex)) &&
+    (question.correctBoolean === undefined || typeof question.correctBoolean === "boolean") &&
+    (question.answer === undefined || typeof question.answer === "string") &&
+    (question.hint === undefined || typeof question.hint === "string") &&
+    (question.criteria === undefined || (Array.isArray(question.criteria) && question.criteria.every(item => typeof item === "string"))) &&
+    (question.rubricId === undefined || typeof question.rubricId === "string") &&
+    (question.imageAnswer === undefined || typeof question.imageAnswer === "boolean") &&
+    (question.bloom === undefined || typeof question.bloom === "string");
+}
+
+function isActiveTestSession(value: unknown): value is ActiveTestSession {
+  if (!value || typeof value !== "object") return false;
+  const session = value as ActiveTestSession;
+  const timer = session.timer;
+  if (session.version !== 1 || !isTestMode(session.mode) || !isExamType(session.examType)) return false;
+  if (!Array.isArray(session.questions) || !session.questions.length || session.questions.length > 30) return false;
+  for (let index = 0; index < session.questions.length; index++) {
+    if (!isActiveTestQuestion(session.questions[index])) return false;
+  }
+  if (!Number.isInteger(session.questionIndex) || session.questionIndex < 0 || session.questionIndex >= session.questions.length) return false;
+  if (!Array.isArray(session.answers) || session.answers.length > session.questions.length) return false;
+  for (let index = 0; index < session.answers.length; index++) {
+    if (!isTestAnswerValue(session.answers[index])) return false;
+  }
+  if (session.paperId !== undefined && typeof session.paperId !== "string") return false;
+  if (!timer || typeof timer !== "object") return false;
+  return Number.isFinite(timer.remainingMs) && timer.remainingMs >= 0 && timer.remainingMs <= 86_400_000 &&
+    (timer.endAt === null || Number.isFinite(timer.endAt)) &&
+    Number.isFinite(timer.suggestedMs) && timer.suggestedMs >= 0 && timer.suggestedMs <= 86_400_000 &&
+    Number.isInteger(timer.minutes) && timer.minutes >= 1 && timer.minutes <= 180 &&
+    Number.isFinite(timer.elapsedMs) && timer.elapsedMs >= 0;
+}
+
+function storedActiveTest(value: unknown): ActiveTestSession | null {
+  if (value === undefined || value === null) return null;
+  if (!isActiveTestSession(value)) {
+    throw new Error("Saved test progress is invalid and was kept unchanged. Restore a study backup or clear saved study data before continuing.");
+  }
+  return value;
 }
 
 /** Tags and sanitizes a legacy quiz record so the whole history has one shape. */
@@ -551,6 +623,7 @@ export async function getDocumentStudy(docId: string) {
   const summaryIndex = Number.isInteger(saved.summaryIndex)
     ? Math.min(Math.max(0, saved.summaryIndex), Math.max(0, summaries.length - 1)) : 0;
   const quiz = Array.isArray(saved.quiz) ? saved.quiz.filter(isStudyQuestion) : [];
+  const activeTest = storedActiveTest((saved as DocumentStudy & { activeTest?: unknown }).activeTest);
   return {
     id: `document:${docId}`,
     quiz,
@@ -563,6 +636,7 @@ export async function getDocumentStudy(docId: string) {
     summaryIndex,
     lastAttempt: saved.lastAttempt && Number.isFinite(saved.lastAttempt.correct) && Number.isFinite(saved.lastAttempt.total)
       ? saved.lastAttempt : null,
+    activeTest,
   };
 }
 
@@ -572,6 +646,7 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
     const raw = (current ?? {}) as DocumentStudy & { summary?: unknown };
     const parsed = normalizeSummarySections(raw.summaries);
     const summaries = parsed.length ? parsed : migrateSummarySections(normalizeSummary(raw.summary));
+    const activeTest = storedActiveTest(current?.activeTest);
     const next = update({
       ...emptyDocumentStudy(docId),
       ...(current ?? emptyDocumentStudy(docId)),
@@ -582,6 +657,7 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
       flashcards: Array.isArray(current?.flashcards) ? current.flashcards.filter(isFlashcard) : [],
       summaries,
       summaryIndex: Number.isInteger(current?.summaryIndex) ? current!.summaryIndex : 0,
+      activeTest,
     });
     const nextSummaries = normalizeSummarySections(next.summaries);
     return {
@@ -589,6 +665,7 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
       summaries: nextSummaries,
       summaryIndex: Number.isInteger(next.summaryIndex)
         ? Math.min(Math.max(0, next.summaryIndex), Math.max(0, nextSummaries.length - 1)) : 0,
+      activeTest: storedActiveTest(next.activeTest),
     };
   });
 }

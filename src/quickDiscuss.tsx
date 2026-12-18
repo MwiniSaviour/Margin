@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
-import { savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMode, savedProvider, savedVisionModel, type AiMode, type AiProvider } from "./ai";
-import { readSetting } from "./preferences";
+import { savedLocalEndpoints, savedVisionModel, type AiMode, type AiProvider } from "./ai";
+import { resolveTransientAsk, sendsQuickMessage, startTransientAsk } from "./transientAsk";
 import { buildImageDocumentText, buildTextPassageDocumentText, type ImageSelection } from "./imageSelection";
 import { serializeRange, type SavedPassage, type SavedTurn } from "./discussionNotes";
 import "./imageAssistant.css";
@@ -104,10 +104,7 @@ async function findLocalVisionModel(ai: StudyGuideAi) {
   }
 }
 
-/** Enter sends. Shift+Enter keeps the newline, and an IME composition never sends. */
-export function sendsQuickMessage(key: string, shiftKey: boolean, isComposing: boolean) {
-  return key === "Enter" && !shiftKey && !isComposing;
-}
+export { sendsQuickMessage };
 
 export interface QuickPlacement {
   side: "right" | "bottom";
@@ -241,28 +238,6 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     return () => window.removeEventListener("keydown", onKey);
   }, [passage.image, onClose]);
 
-  useEffect(() => {
-    if (!ai) return;
-    return ai.onEvent(event => {
-      if (event.type !== "delta" && event.type !== "done" && event.type !== "error") return;
-      if (event.id !== busyRef.current) return;
-      setMessages(list => {
-        const next = list.slice();
-        const last = next[next.length - 1];
-        if (!last || last.role !== "assistant") return list;
-        if (event.type === "delta") {
-          next[next.length - 1] = { ...last, content: last.content + (event.text ?? "") };
-        }
-        if (event.type === "error") next[next.length - 1] = { ...last, error: event.message || "Couldn't answer." };
-        return next;
-      });
-      if (event.type === "done" || event.type === "error") {
-        busyRef.current = null;
-        setBusy(false);
-      }
-    });
-  }, [ai]);
-
   useEffect(() => () => {
     const id = busyRef.current;
     busyRef.current = null;
@@ -299,29 +274,9 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     const activeImage = passage.image ?? followUpImage;
     setFollowUpImage(null);
     try {
-      const mode = savedMode();
-      let provider: "local" | "agy" | AiProvider;
-      let model = "";
-      let baseUrl: string | undefined;
-      let contextTokens: number | undefined;
-      if (mode === "offline") {
-        const statuses = await ai.localStatus(savedLocalEndpoints());
-        if (busyRef.current !== id) return;
-        const available = statuses.filter(status => status.ok)
-          .flatMap(status => status.models.map(modelInfo => ({ ...modelInfo, baseUrl: status.baseUrl })));
-        const saved = savedLocalModel();
-        const found = (saved && available.find(entry => entry.id === saved.id && entry.baseUrl === saved.baseUrl))
-          ?? available[0];
-        if (!found) throw new Error("No local model is available.");
-        provider = "local";
-        model = found.id;
-        baseUrl = found.baseUrl;
-        contextTokens = found.contextTokens;
-      } else {
-        const saved = savedProvider();
-        provider = saved === "gemini" && savedGeminiMode() === "agy" ? "agy" : saved;
-        model = readSetting(`studyguide:ai-model:${provider}`) ?? "";
-      }
+      const target = await resolveTransientAsk(ai, () => busyRef.current === id);
+      if (!target) return;
+      const { mode, provider, model, baseUrl, contextTokens } = target;
       const imageTooLarge = !!activeImage && activeImage.dataUrl.length >= MAX_IMAGE_DATA_URL;
       const withImage = canAskWithImage(mode, provider) && !imageTooLarge;
       let image: string | undefined;
@@ -365,10 +320,36 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
             pageText: passage.pageText, surroundingText: passage.surroundingText }),
           truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
       }
-      await ai.ask({ id, provider, model, baseUrl, image, contextTokens,
+      startTransientAsk(ai, {
+        provider, model, baseUrl, image, contextTokens,
         document: { ...requestDocument, localCompact: mode === "offline" },
-        messages: buildQuickMessages(passage, initial ? [] : nextHistory) });
+        messages: buildQuickMessages(passage, initial ? [] : nextHistory),
+      }, {
+        onDelta: text => setMessages(list => {
+          const next = list.slice();
+          const last = next[next.length - 1];
+          if (!last || last.role !== "assistant") return list;
+          next[next.length - 1] = { ...last, content: last.content + text };
+          return next;
+        }),
+        onError: message => {
+          setMessages(list => {
+            const next = list.slice();
+            const last = next[next.length - 1];
+            if (!last || last.role !== "assistant") return list;
+            next[next.length - 1] = { ...last, error: message };
+            return next;
+          });
+          busyRef.current = null;
+          setBusy(false);
+        },
+        onDone: () => {
+          busyRef.current = null;
+          setBusy(false);
+        },
+      }, id);
     } catch (error) {
+      if (busyRef.current !== id) return;
       setMessages(list => {
         const next = list.slice();
         next[next.length - 1] = { role: "assistant", content: "", error: error instanceof Error ? error.message : "Couldn't answer." };

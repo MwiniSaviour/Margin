@@ -6,6 +6,7 @@ import { Icon } from "./icons";
 import { DrawingPad } from "./DrawingPad";
 import { playAlert, primeAudio } from "./sounds";
 import { Modal } from "./Dialogs";
+import { InlineTestHelp, type InlineTestHelpRequest } from "./InlineTestHelp";
 import { createPortal } from "react-dom";
 import {
   blueprintKeyFor,
@@ -38,6 +39,7 @@ import {
   recordStudyActivity,
   studyInsights,
   updateDocumentStudy,
+  type ActiveTestSession,
   type DocumentStudy,
   type ImageAnswer,
   type StudyInsights,
@@ -64,11 +66,6 @@ export interface TestScoreRequest {
   image?: string;
 }
 
-export interface TestHandoff {
-  seed: string;
-  transcript: string;
-}
-
 interface Props {
   pdf: PDFDocumentProxy;
   docId: string;
@@ -80,7 +77,6 @@ interface Props {
   generationProgress?: number | null;
   onGenerateTest?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
   onScoreItem?: (request: TestScoreRequest) => Promise<ScoreResult | null>;
-  onContinueInAskAI?: (handoff: TestHandoff) => void;
   imageScoringSupported?: boolean;
   persist: boolean;
 }
@@ -289,12 +285,151 @@ export function explainFor(question: StudyQuestion | ExamQuestion, score?: Score
   return { answer: keyAnswer(question), explanation, criteria, page: question.page };
 }
 
-export function continuePromptFor(question: StudyQuestion | ExamQuestion, index: number, mode: TestMode): string {
-  const label = question.prompt;
-  const followUp = mode === "exam"
-    ? `Explain my answer to question ${index + 1} using the marking criteria and cite page ${question.page}.`
-    : `Explain why the answer to question ${index + 1} is correct and cite page ${question.page}.`;
-  return `${followUp}\nQuestion: ${label.replace(/\s+/g, " ").slice(0, 240)}`;
+export interface TestHelpContext {
+  question: StudyQuestion | ExamQuestion;
+  index: number;
+  questionCount?: number;
+  mode: TestMode;
+  examType: ExamType;
+  answer: TestAnswerValue;
+  paper?: ExamPaper | null;
+  attempt?: TestAttempt | null;
+}
+
+function choiceLetter(index: number): string {
+  return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
+}
+
+function testChoices(question: StudyQuestion | ExamQuestion): string[] {
+  return isExamQuestion(question) ? question.options ?? [] : question.choices;
+}
+
+function readableTestAnswer(question: StudyQuestion | ExamQuestion, answer: TestAnswerValue): string {
+  if (answer === null) return "No answer.";
+  if (typeof answer === "number") {
+    const choice = testChoices(question)[answer];
+    return choice === undefined ? `Selected option ${answer + 1} (not listed).` : `Selected ${choiceLetter(answer)}. ${choice}`;
+  }
+  if (typeof answer === "boolean") return answer ? "Selected True." : "Selected False.";
+  if (typeof answer === "string") return answer.trim() ? `Typed: ${answer.trim()}` : "Typed an empty answer.";
+  if ("dataUrl" in answer) {
+    const notes = answer.text?.trim();
+    return notes ? `Image answer attached with typed notes: ${notes}` : "Image answer attached with no typed notes.";
+  }
+  return "Unrecognized answer.";
+}
+
+function readableCorrectAnswer(question: StudyQuestion | ExamQuestion): string {
+  if (!isExamQuestion(question)) {
+    const choice = question.choices[question.answer];
+    return choice === undefined ? `Answer choice ${question.answer + 1} (not listed).` : `${choiceLetter(question.answer)}. ${choice}`;
+  }
+  if (question.kind === "mcq") {
+    const index = resolvedMcqCorrectIndex(question);
+    const option = question.options?.[index];
+    if (index >= 0 && option !== undefined) return `${choiceLetter(index)}. ${option}`;
+  }
+  if (question.kind === "truefalse" && question.correctBoolean !== undefined) {
+    return question.correctBoolean ? "True" : "False";
+  }
+  if (question.answer?.trim()) return question.answer.trim();
+  if (question.kind === "theory" || question.kind === "essay" || question.kind === "drawing") {
+    return "Open response; use the rubric criteria and explanation.";
+  }
+  return keyAnswer(question).trim() || "See the explanation.";
+}
+
+function hasTestResponse(answer: TestAnswerValue): boolean {
+  if (answer === null) return false;
+  if (typeof answer === "string") return answer.trim().length > 0;
+  if (typeof answer === "object" && "dataUrl" in answer) return !!answer.dataUrl || !!answer.text?.trim();
+  return true;
+}
+
+/** Ground the temporary Ask AI chat in the same question, scoring, and review data the feedback UI shows. */
+export function buildTestHelpRequest(context: TestHelpContext): InlineTestHelpRequest {
+  const { question, index, questionCount, mode, examType, answer, paper, attempt } = context;
+  const examQuestion = isExamQuestion(question) ? question : null;
+  const kind = examQuestion?.kind ?? "mcq";
+  const choices = testChoices(question);
+  const marks = markOf(question);
+  const objective = isObjectiveQuestion(question);
+  const result = attempt?.scoreResults.find(item => item.questionId === question.id);
+  const matchesKey = objective ? scoreObjective(question, answer) : null;
+  const answered = hasTestResponse(answer);
+  const credited = result ? result.total > 0 : objective ? !!matchesKey : null;
+  const creditParts: string[] = [];
+  if (credited === null) {
+    creditParts.push("Not yet marked.");
+  } else {
+    creditParts.push(credited ? "Credited as correct." : "Not credited.");
+    if (!result && objective) creditParts.push("Based on the answer key.");
+  }
+  if (result) creditParts.push(`Item marks: ${result.total}/${result.max}.`);
+  if (result && objective && credited !== matchesKey) {
+    creditParts.push(matchesKey
+      ? "MISMATCH: the selected answer matches the answer key but was not credited."
+      : "MISMATCH: the selected answer does not match the answer key but was credited as correct.");
+  }
+  if (result && credited && !answered) {
+    creditParts.push("MISMATCH: no answer was submitted but the item was credited.");
+  }
+  if (result?.needsReview) creditParts.push("The scorer flagged this item for review.");
+  const rubricLines: string[] = [];
+  if (examQuestion?.criteria?.length) rubricLines.push(examQuestion.criteria.join("; "));
+  const rubricId = result?.rubricId ?? examQuestion?.rubricId;
+  if (rubricId) {
+    const rubric = rubricFor(rubricId);
+    rubricLines.push(`${rubric.label} (${rubric.total} marks): ${rubric.criteria.map(criterion => `${criterion.label} (${criterion.max})`).join("; ")}`);
+  }
+  const criterionLines = result?.criterionScores.map(criterion =>
+    `${criterion.label}: ${criterion.marks}/${criterion.max}${criterion.evidence.trim() ? ` — ${criterion.evidence.trim()}` : ""}`) ?? [];
+  const sourceExcerpt = examQuestion?.source?.trim() || "No separate source excerpt was provided.";
+  const label = testLabels(mode).mode;
+  const examLabel = examType === "basic" ? "Entrance (basic)" : "Standard";
+  const total = questionCount ? `${index + 1} of ${questionCount}` : String(index + 1);
+  const lines = [
+    "Help the learner understand this test question. Do not change their answer or regrade it.",
+    "",
+    "Test context:",
+    `- Test: ${label} (${mode}), ${examLabel} examination`,
+    `- Question: ${total}`,
+    `- Question kind: ${kind}`,
+    `- Marks: ${marks}`,
+    `- Prompt: ${question.prompt}`,
+    ...(choices.length ? ["Options:", ...choices.map((choice, choiceIndex) => `  ${choiceLetter(choiceIndex)}. ${choice}`)] : []),
+    `- Source page: ${question.page}`,
+    `- Source excerpt: ${sourceExcerpt}`,
+    `- Learner's selected answer: ${readableTestAnswer(question, answer)}`,
+    `- Correct answer/key: ${readableCorrectAnswer(question)}`,
+    `- Credit result: ${creditParts.join(" ")}`,
+    `- Explanation: ${question.explanation}`,
+    `- Rubric criteria: ${rubricLines.length ? rubricLines.join(" | ") : "None."}`,
+    `- Criterion marks: ${criterionLines.length ? criterionLines.join(" | ") : "None recorded."}`,
+    `- Scorer notes: ${result?.note?.trim() || "None."}`,
+    ...(attempt ? [`- Overall test result: ${attempt.correct}/${attempt.total} marks`] : []),
+    "",
+    "Instructions:",
+    `1. Explain why the learner's selected answer is correct or wrong, using the question and source on page ${question.page}.`,
+    `2. Cite page ${question.page} and point to the relevant source excerpt or test context.`,
+    "3. If the credit result conflicts with the selected answer or answer key (for example, a wrong option or response was credited as correct, or a correct answer was not credited), state that mismatch explicitly before explaining the relevant content.",
+    credited === null
+      ? "4. This written/drawing item is not yet marked. Say that it is not yet marked and do not invent a mark."
+      : "4. Use the credit result and marks above exactly; do not invent marks or regrade the answer.",
+    "5. Keep the explanation clear, focused, and concise.",
+  ];
+  const prompt = lines.join("\n");
+  const transcript = paper ? examPaperTranscript(paper, 3500) : "";
+  const documentText = [prompt, transcript ? `\n[Test paper transcript]\n${transcript}` : ""].join("\n").trim();
+  return {
+    prompt,
+    document: {
+      name: `Test help · ${label} · page ${question.page}`,
+      text: documentText,
+      truncated: false,
+      recognized: true,
+    },
+  };
 }
 
 export function criteriaForMode(mode: TestMode, examType: ExamType, paper: ExamPaper | null = null): { rubrics: ReturnType<typeof rubricFor>[]; note: string } {
@@ -346,7 +481,7 @@ export function paperFromAttempt(attempt: TestAttempt, docId: string): ExamPaper
   };
 }
 
-export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onScoreItem, onContinueInAskAI, imageScoringSupported = false, persist }: Props) {
+export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onScoreItem, imageScoringSupported = false, persist }: Props) {
   const [study, setStudy] = useState<DocumentStudy | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -375,8 +510,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
+  const [inlineHelp, setInlineHelp] = useState<{ location: "feedback" | "explanation" | "review"; index: number } | null>(null);
   const [hintOpen, setHintOpen] = useState(false);
   useEffect(() => setHintOpen(false), [questionIndex]);
+  useEffect(() => {
+    setInlineHelp(null);
+  }, [docId, tab, questionIndex, runningTest, reviewing, mode, examType, reviewAttempt?.id, explainIndex]);
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
   const labels = testLabels(mode);
@@ -393,9 +532,29 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const runningTestRef = useRef(false);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   const partialPaperRef = useRef<ExamPaper | null>(null);
+  const restoredFor = useRef<string | null>(null);
   timerPausedRef.current = timerEndAt === null;
   runningTestRef.current = runningTest;
   const legacyRebuilt = useRef(false);
+
+  const clearLocalTest = () => {
+    runningTestRef.current = false;
+    testTimer.current = createActiveTimer(Date.now());
+    setRunningTest(false);
+    setReviewing(false);
+    setReviewAttempt(null);
+    setQuestionIndex(0);
+    setAnswer(null);
+    setAnswers([]);
+    setExplainIndex(null);
+    setHintOpen(false);
+    setImageAnswer(null);
+    setRunningQuestions([]);
+    setRunningPaperId(undefined);
+    setConfirmCancel(false);
+    setTimerEndAt(null);
+    setTimerRemainingMs(0);
+  };
 
   useEffect(() => {
     const bump = () => {
@@ -479,7 +638,13 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   useEffect(() => {
     let active = true;
+    if (restoredFor.current !== null && restoredFor.current !== docId) {
+      clearLocalTest();
+      setStudy(null);
+      setError("");
+    }
     if (!persist) {
+      restoredFor.current = docId;
       setStudy(emptyDocumentStudy(docId));
       setQuizLimit(8);
       setSummaryIndex(0);
@@ -504,9 +669,18 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           setReviewQueue(queue);
           setReviewTotal(queue.length);
           setError("");
+          if (restoredFor.current !== docId) {
+            restoredFor.current = docId;
+            if (saved.activeTest) restoreActiveTest(saved.activeTest);
+          }
         }
-      } catch {
-        if (active) setError("Couldn't load saved study materials. Check storage access and try again.");
+      } catch (error) {
+        if (active) {
+          const message = error instanceof Error && error.message.startsWith("Saved test progress is invalid")
+            ? error.message
+            : "Couldn't load saved study materials. Check storage access and try again.";
+          setError(message);
+        }
       }
     };
     void refresh();
@@ -530,21 +704,73 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     return () => { active = false; };
   }, [docId, reviewAttempt?.id]);
 
-  const resetTestState = () => {
-    runningTestRef.current = false;
-    setRunningTest(false);
+  const restoreActiveTest = (session: ActiveTestSession) => {
+    const now = Date.now();
+    const remaining = session.timer.endAt === null
+      ? session.timer.remainingMs
+      : Math.max(0, session.timer.endAt - now);
+    const currentAnswer = session.answers[session.questionIndex] ?? null;
+    testTimer.current = createActiveTimer(now);
+    testTimer.current.totalMs = session.timer.elapsedMs;
+    runningTestRef.current = true;
+    setMode(session.mode);
+    setExamType(session.examType);
+    setRunningQuestions(session.questions);
+    setRunningPaperId(session.paperId);
+    setAnswers(session.answers);
+    setQuestionIndex(session.questionIndex);
+    setAnswer(currentAnswer);
+    setImageAnswer(currentAnswer && typeof currentAnswer === "object" && "dataUrl" in currentAnswer
+      ? currentAnswer.dataUrl : null);
     setReviewing(false);
     setReviewAttempt(null);
-    setQuestionIndex(0);
-    setAnswer(null);
-    setAnswers([]);
-    setExplainIndex(null); setHintOpen(false);
-    setImageAnswer(null);
-    setRunningQuestions([]);
-    setRunningPaperId(undefined);
+    setScoring(false);
+    setExplainIndex(null);
+    setHintOpen(false);
     setConfirmCancel(false);
-    setTimerEndAt(null);
-    setTimerRemainingMs(0);
+    setTimerSuggestedMs(session.timer.suggestedMs);
+    setTimerMinutesState(session.timer.minutes);
+    setTimerRemainingMs(remaining);
+    setTimerEndAt(session.timer.endAt !== null && remaining > 0 ? session.timer.endAt : null);
+    setRunningTest(true);
+  };
+
+  const resetTestState = () => {
+    const wasRunning = runningTestRef.current;
+    clearLocalTest();
+    if (wasRunning) void persistActiveTest(null);
+  };
+
+  const timerSnapshot = (now: number, overrides: Partial<ActiveTestSession["timer"]> = {}) => {
+    if (overrides.elapsedMs === undefined) {
+      accrueActiveTime(testTimer.current, now,
+        timerEndAt !== null && document.visibilityState === "visible" && document.hasFocus());
+    }
+    const endAt = overrides.endAt !== undefined ? overrides.endAt : timerEndAt;
+    return {
+      remainingMs: overrides.remainingMs ?? (endAt === null ? timerRemainingMs : Math.max(0, endAt - now)),
+      endAt,
+      suggestedMs: overrides.suggestedMs ?? timerSuggestedMs,
+      minutes: overrides.minutes ?? timerMinutes,
+      elapsedMs: overrides.elapsedMs ?? testTimer.current.totalMs,
+    };
+  };
+
+  const activeSession = (
+    now: number,
+    overrides: Partial<Pick<ActiveTestSession, "mode" | "examType" | "questions" | "answers" | "questionIndex" | "paperId" | "timer">> = {},
+  ): ActiveTestSession => {
+    const paperId = "paperId" in overrides ? overrides.paperId : runningPaperId;
+    return {
+      version: 1,
+      mode: overrides.mode ?? mode,
+      examType: overrides.examType ?? examType,
+      questions: overrides.questions ?? runningQuestions,
+      answers: overrides.answers ?? answers,
+      questionIndex: overrides.questionIndex ?? questionIndex,
+      ...(paperId ? { paperId } : {}),
+      timer: overrides.timer ?? timerSnapshot(now),
+    };
   };
 
   const toggleTimer = () => {
@@ -552,32 +778,62 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     const now = Date.now();
     markActiveTime(testTimer.current, now);
     if (timerEndAt !== null) {
-      setTimerRemainingMs(Math.max(0, timerEndAt - now));
+      const remaining = Math.max(0, timerEndAt - now);
+      setTimerRemainingMs(remaining);
       setTimerEndAt(null);
+      if (runningTestRef.current) {
+        void persistActiveTest(activeSession(now, { timer: timerSnapshot(now, { endAt: null, remainingMs: remaining }) }));
+      }
       return;
     }
-    if (timerRemainingMs > 0) setTimerEndAt(now + timerRemainingMs);
+    if (timerRemainingMs > 0) {
+      const endAt = now + timerRemainingMs;
+      setTimerEndAt(endAt);
+      if (runningTestRef.current) {
+        void persistActiveTest(activeSession(now, { timer: timerSnapshot(now, { endAt, remainingMs: timerRemainingMs }) }));
+      }
+    }
   };
 
   const setTimerMinutes = (value: number) => {
+    const now = Date.now();
     const minutes = Math.min(180, Math.max(1, Math.trunc(Number(value)) || 1));
     const ms = minutes * 60_000;
+    const endAt = now + ms;
     setTimerMinutesState(minutes);
     setTimerRemainingMs(ms);
-    setTimerEndAt(Date.now() + ms);
+    setTimerEndAt(endAt);
+    if (runningTestRef.current) {
+      void persistActiveTest(activeSession(now, {
+        timer: timerSnapshot(now, { endAt, remainingMs: ms, minutes }),
+      }));
+    }
   };
 
   const resetTimer = () => {
+    const now = Date.now();
+    const endAt = now + timerSuggestedMs;
     setTimerMinutesState(Math.max(1, Math.ceil(timerSuggestedMs / 60_000)));
     setTimerRemainingMs(timerSuggestedMs);
-    setTimerEndAt(Date.now() + timerSuggestedMs);
+    setTimerEndAt(endAt);
+    if (runningTestRef.current) {
+      void persistActiveTest(activeSession(now, {
+        timer: timerSnapshot(now, { endAt, remainingMs: timerSuggestedMs }),
+      }));
+    }
   };
 
-  const save = async (update: (current: DocumentStudy) => DocumentStudy) => {
+  const enqueueSave = <T,>(task: () => Promise<T>) => {
+    const run = saveChain.current.then(task);
+    saveChain.current = run.then(() => undefined, () => undefined);
+    return run;
+  };
+
+  const saveNow = async (update: (current: DocumentStudy) => DocumentStudy) => {
     setError("");
     if (!persist) {
       setStudy(current => update(current ?? emptyDocumentStudy(docId)));
-      return;
+      return true;
     }
     try {
       const saved = await updateDocumentStudy(docId, update);
@@ -585,14 +841,26 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       const channel = new BroadcastChannel("studyguide:study-changed");
       channel.postMessage({ docId });
       channel.close();
+      return true;
     } catch {
       setError("Couldn't save this study material. Check available storage and try again.");
+      return false;
     }
   };
 
-  const queueSave = (update: (current: DocumentStudy) => DocumentStudy) => {
-    saveChain.current = saveChain.current.then(() => save(update)).catch(() => {});
-  };
+  const save = (update: (current: DocumentStudy) => DocumentStudy) => enqueueSave(() => saveNow(update));
+  const queueSave = save;
+
+  const persistActiveTest = (session: ActiveTestSession | null) => enqueueSave(async () => {
+    if (!persist) return true;
+    try {
+      await updateDocumentStudy(docId, current => ({ ...current, activeTest: session }));
+      return true;
+    } catch {
+      setError("Couldn't save your test progress. Check available storage and try again.");
+      return false;
+    }
+  });
 
   const readDocument = async () => {
     setBusy(true);
@@ -741,32 +1009,50 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const startTest = (nextQuestions = questions, paperId = activePaper?.id) => {
     if (!nextQuestions.length) return;
+    const now = Date.now();
+    const suggested = suggestedTestDurationSeconds(nextQuestions) * 1000;
+    const minutes = Math.max(1, Math.ceil(suggested / 60_000));
+    testTimer.current = createActiveTimer(now);
     setRunningQuestions(nextQuestions);
     setRunningPaperId(paperId);
     setAnswers([]);
     setAnswer(null);
     setQuestionIndex(0);
     setReviewing(false);
+    setReviewAttempt(null);
+    setScoring(false);
     setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
-    testTimer.current = createActiveTimer(Date.now());
-    const suggested = suggestedTestDurationSeconds(nextQuestions) * 1000;
     setTimerSuggestedMs(suggested);
-    setTimerMinutesState(Math.max(1, Math.ceil(suggested / 60_000)));
+    setTimerMinutesState(minutes);
     setTimerRemainingMs(suggested);
-    setTimerEndAt(Date.now() + suggested);
+    setTimerEndAt(now + suggested);
     runningTestRef.current = true;
     setRunningTest(true);
+    void persistActiveTest(activeSession(now, {
+      questions: nextQuestions,
+      answers: [],
+      questionIndex: 0,
+      paperId,
+      timer: {
+        remainingMs: suggested,
+        endAt: now + suggested,
+        suggestedMs: suggested,
+        minutes,
+        elapsedMs: 0,
+      },
+    }));
   };
 
   const recordAnswer = (value: TestAnswerValue) => {
+    const next = [...answers];
+    while (next.length <= questionIndex) next.push(null);
+    next[questionIndex] = value;
     setAnswer(value);
-    setAnswers(list => {
-      const next = [...list];
-      while (next.length <= questionIndex) next.push(null);
-      next[questionIndex] = value;
-      return next;
-    });
+    setAnswers(next);
+    if (runningTestRef.current) {
+      void persistActiveTest(activeSession(Date.now(), { answers: next }));
+    }
   };
 
   const typedAnswer = typeof answer === "string" ? answer
@@ -800,12 +1086,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   };
 
   const canContinue = answer !== null && (typeof answer !== "string" || answer.trim().length > 0);
-
-  const recordAttempt = (value: TestAttempt) => {
-    setStudy(current => appendQuizAttempt(current ?? emptyDocumentStudy(docId), value));
-    if (!persist) return;
-    void save(current => appendQuizAttempt(current, value));
-  };
 
   const finishTest = async () => {
     if (!runningQuestions.length) return;
@@ -869,8 +1149,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       imageScoringCount,
       sectionScores,
     });
-    recordAttempt(attempt);
-    if (persist) {
+    const saved = await save(current => ({ ...appendQuizAttempt(current, attempt), activeTest: null }));
+    if (persist && saved) {
       void recordStudyActivity({
         kind: mode === "exam" ? "exam" : "quiz",
         mode,
@@ -884,6 +1164,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         imageScoringCount,
       }).catch(() => setError("Your result was saved, but its study activity couldn't be recorded."));
     }
+    runningTestRef.current = false;
     setReviewAttempt(attempt);
     setRunningTest(false);
     setReviewing(true);
@@ -892,11 +1173,15 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const advanceTest = () => {
     if (!canContinue) return;
     if (questionIndex + 1 < runningQuestions.length) {
-      setQuestionIndex(index => index + 1);
+      const nextIndex = questionIndex + 1;
+      setQuestionIndex(nextIndex);
       setAnswer(null);
       setImageAnswer(null);
       setExplainIndex(null);
       setHintOpen(false);
+      if (runningTestRef.current) {
+        void persistActiveTest(activeSession(Date.now(), { questionIndex: nextIndex }));
+      }
       return;
     }
     void finishTest();
@@ -935,25 +1220,42 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     window.dispatchEvent(new CustomEvent("studyguide:reveal-text", { detail: { page, text } }));
   };
 
-  const handoff = (question: StudyQuestion | ExamQuestion, index: number): TestHandoff => {
+  const inlineHelpFor = (question: StudyQuestion | ExamQuestion, index: number, questionCount: number) => {
     const reviewed = reviewing && reviewAttempt ? reviewAttempt : null;
-    const paper = reviewed ? paperFromAttempt(reviewed, docId) : activePaper ?? {
-      id: `quiz-${docId}`,
-      mode,
-      examType,
-      title: labels.mode,
-      instructions: "",
-      questions: questions.filter((item): item is ExamQuestion => isExamQuestion(item)),
-      totalMarks: questions.reduce((sum, item) => sum + markOf(item), 0),
-      blueprint: {},
-      generatedAt: Date.now(),
-      model: "",
-      reviewNotes: [],
-    };
-    return {
-      seed: continuePromptFor(question, index, reviewed?.mode ?? mode),
-      transcript: examPaperTranscript(paper, 3500),
-    };
+    let paper: ExamPaper | null = null;
+    if (reviewed) {
+      paper = paperFromAttempt(reviewed, docId);
+    } else if (activePaper) {
+      paper = activePaper;
+    } else {
+      const examQuestions = (runningTest ? runningQuestions : questions)
+        .filter((item): item is ExamQuestion => isExamQuestion(item));
+      if (examQuestions.length) {
+        paper = {
+          id: `quiz-${docId}`,
+          mode,
+          examType,
+          title: labels.mode,
+          instructions: "",
+          questions: examQuestions,
+          totalMarks: examQuestions.reduce((sum, item) => sum + markOf(item), 0),
+          blueprint: {},
+          generatedAt: Date.now(),
+          model: "",
+          reviewNotes: [],
+        };
+      }
+    }
+    return buildTestHelpRequest({
+      question,
+      index,
+      questionCount,
+      mode: reviewed?.mode ?? mode,
+      examType: reviewed?.examType ?? examType,
+      answer: reviewed ? reviewed.answers[index] ?? null : index === questionIndex ? answer : answers[index] ?? null,
+      paper,
+      attempt: reviewed,
+    });
   };
 
   const markCard = (remembered: boolean) => {
@@ -987,7 +1289,13 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setFlipped(false);
   };
 
-  if (!study) return <div className="study-tools-loading" role="status">Loading study materials…</div>;
+  if (!study) {
+    return (
+      <div className="study-tools-loading" role={error ? "alert" : "status"}>
+        {error || "Loading study materials…"}
+      </div>
+    );
+  }
 
   const displayProgress = generationProgress === null ? null : Math.min(95, Math.max(
     generationProgress, Math.round((questions.length / Math.max(1, quizLimit)) * 100)));
@@ -1071,22 +1379,30 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     const question = visibleQuestions[index];
     if (!question) return null;
     const detail = explainFor(question, reviewAttempt?.scoreResults.find(result => result.questionId === question.id));
+    const helpOpen = inlineHelp?.location === "explanation" && inlineHelp.index === index;
     return (
-      <div className="study-explain" role="status">
-        <strong>Explain · page {detail.page}</strong>
-        <p className="study-explain-text">{detail.explanation}</p>
-        <p className="study-explain-answer">Answer: {detail.answer}</p>
-        <div className="study-explain-actions">
-          <button className="link small" onClick={() => reveal(detail.page, detail.answer)}>
-            <Icon name="file" size={13} /> page {detail.page}
-          </button>
-          {onContinueInAskAI && (
-            <button className="link small" onClick={() => onContinueInAskAI(handoff(question, index))}>
-              <Icon name="sparkle" size={13} /> Continue in Ask AI
+      <>
+        <div className="study-explain" role="status">
+          <strong>Explain · page {detail.page}</strong>
+          <p className="study-explain-text">{detail.explanation}</p>
+          <p className="study-explain-answer">Answer: {detail.answer}</p>
+          <div className="study-explain-actions">
+            <button className="link small" onClick={() => reveal(detail.page, detail.answer)}>
+              <Icon name="file" size={13} /> page {detail.page}
             </button>
-          )}
+            <button className="link small" onClick={() => setInlineHelp({ location: "explanation", index })}>
+              <Icon name="sparkle" size={13} /> Ask AI
+            </button>
+          </div>
         </div>
-      </div>
+        {helpOpen && (
+          <InlineTestHelp
+            key={`explanation-${question.id}-${index}`}
+            request={inlineHelpFor(question, index, visibleQuestions.length)}
+            onClose={() => setInlineHelp(null)}
+          />
+        )}
+      </>
     );
   };
 
@@ -1141,7 +1457,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           {runningTest && !reviewing && (
             <div className="study-test-title" role="heading" aria-level={3}>{activePaper?.title ?? labels.mode}</div>
           )}
-          {mode === "exam" && (
+          {!runningTest && mode === "exam" && (
             <div className="study-mode-row">
               <div className="study-mode-toggle" role="group" aria-label="Examination type">
                 <button aria-pressed={examType === "basic"} className={examType === "basic" ? "active" : ""}
@@ -1244,23 +1560,30 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                 </div>
               )}
               {answer !== null && (
-                <div className={`study-feedback ${!isObjectiveQuestion(currentQuestion) ? "" : scoreObjective(currentQuestion, answer) ? "correct" : "wrong"}`} role="status">
-                  <p>{!isObjectiveQuestion(currentQuestion)
-                    ? "Answer recorded. Written and drawing items are marked when you finish."
-                    : currentQuestion.explanation}</p>
-                  {scoring && <p>Scoring your written answer…</p>}
-                  <div className="study-feedback-actions">
-                    {onContinueInAskAI && (
-                      <button className="link small" onClick={() => onContinueInAskAI(handoff(currentQuestion, questionIndex))}>
+                <>
+                  <div className={`study-feedback ${!isObjectiveQuestion(currentQuestion) ? "" : scoreObjective(currentQuestion, answer) ? "correct" : "wrong"}`} role="status">
+                    <p>{!isObjectiveQuestion(currentQuestion)
+                      ? "Answer recorded. Written and drawing items are marked when you finish."
+                      : currentQuestion.explanation}</p>
+                    {scoring && <p>Scoring your written answer…</p>}
+                    <div className="study-feedback-actions">
+                      <button className="link small" onClick={() => setInlineHelp({ location: "feedback", index: questionIndex })}>
                         <Icon name="sparkle" size={13} /> Ask AI
                       </button>
-                    )}
-                    <button className={`btn primary study-next-button${!scoring && questionIndex + 1 < visibleQuestions.length ? " study-next-compact" : ""}`} disabled={scoring} onClick={advanceTest}>
-                      {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
-                        ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next"}
-                    </button>
+                      <button className={`btn primary study-next-button${!scoring && questionIndex + 1 < visibleQuestions.length ? " study-next-compact" : ""}`} disabled={scoring} onClick={advanceTest}>
+                        {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
+                          ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next"}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                  {inlineHelp?.location === "feedback" && inlineHelp.index === questionIndex && (
+                    <InlineTestHelp
+                      key={`feedback-${currentQuestion.id}-${questionIndex}`}
+                      request={inlineHelpFor(currentQuestion, questionIndex, visibleQuestions.length)}
+                      onClose={() => setInlineHelp(null)}
+                    />
+                  )}
+                </>
               )}
             </div>
           ) : !runningTest && !reviewing && questions.length === 0 ? (
@@ -1323,10 +1646,19 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   </div>
                 );
               })}
-              {onContinueInAskAI && explainIndex === null && reviewQuestions[0] && (
-                <button className="link small" onClick={() => onContinueInAskAI(handoff(reviewQuestions[0], 0))}>
-                  <Icon name="sparkle" size={13} /> Continue in Ask AI
-                </button>
+              {explainIndex === null && reviewQuestions[0] && (
+                <div className="study-review-help">
+                  <button className="link small" onClick={() => setInlineHelp({ location: "review", index: 0 })}>
+                    <Icon name="sparkle" size={13} /> Ask AI
+                  </button>
+                  {inlineHelp?.location === "review" && inlineHelp.index === 0 && (
+                    <InlineTestHelp
+                      key={`review-${reviewQuestions[0].id}-0`}
+                      request={inlineHelpFor(reviewQuestions[0], 0, reviewQuestions.length)}
+                      onClose={() => setInlineHelp(null)}
+                    />
+                  )}
+                </div>
               )}
               <button className="study-generate" onClick={() => retakeAttempt(reviewAttempt)}>Retake</button>
               {actionButton(labels.makeNew, () => void generateTest())}

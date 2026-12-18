@@ -34,8 +34,6 @@ import {
   groundedPartialPaper,
   paperProgress,
   finishExamResponse,
-  handoffContextFor,
-  handoffDocumentText,
   hfPullBlockReason,
   shouldUseOllamaForPull,
   canUseNativeVoice,
@@ -216,23 +214,6 @@ describe("test generation request", () => {
     expect(reviewNotesFrom('{"ok":false,"issues":["Wrong key","Weak distractor"]}'))
       .toEqual(["Wrong key", "Weak distractor"]);
     expect(reviewNotesFrom('{"ok":true,"issues":[]}')).toEqual([]);
-  });
-});
-
-describe("Ask AI handoff", () => {
-  it("passes the review transcript as hidden document context, not as a chat message", () => {
-    const withContext = handoffDocumentText("Page text", "[Test paper: Practice quiz]\n1. mcq");
-    expect(withContext).toContain("Page text");
-    expect(withContext).toContain("[Test review context — not a chat message]");
-    expect(withContext).toContain("[Test paper: Practice quiz]");
-    expect(handoffDocumentText("Page text", "  ")).toBe("Page text");
-  });
-
-  it("only consumes a handoff transcript when the sent question is the exact seed", () => {
-    const pending = { seed: "Explain my answer to question 1", transcript: "[Test paper: Practice exam]" };
-    expect(handoffContextFor(pending, pending.seed)).toBe(pending.transcript);
-    expect(handoffContextFor(pending, `${pending.seed} and also summarise chapter 4`)).toBe("");
-    expect(handoffContextFor(null, pending.seed)).toBe("");
   });
 });
 

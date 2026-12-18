@@ -18,7 +18,7 @@ import { Modal } from "./Dialogs";
 import { readSetting, writeSetting } from "./preferences";
 import { usePayments } from "./payments/usePayments";
 import { loadPdf } from "./pdf";
-import { StudyTools, type TestGenerationRequest, type TestHandoff, type TestScoreRequest } from "./StudyTools";
+import { StudyTools, type TestGenerationRequest, type TestScoreRequest } from "./StudyTools";
 import {
   evaluateBlueprint, EXAM_GENERATION_RULES, examPaperTranscript, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
   type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
@@ -209,16 +209,6 @@ export async function retryStaleModelOnce({ code, attempts, provider, loadModels
   notice(`That model is no longer available. Retrying with ${fallback}.`);
   retry(fallback);
   return true;
-}
-
-/** Hidden handoff context is appended to provider context only — never added to the visible chat. */
-export function handoffDocumentText(documentTextValue: string, handoff: string) {
-  return handoff.trim() ? `${documentTextValue}\n\n[Test review context — not a chat message]\n${handoff.trim()}\n` : documentTextValue;
-}
-
-/** A handoff is consumed only by the exact prompt it seeded; editing the composer drops it. */
-export function handoffContextFor(pending: { seed: string; transcript: string } | null, sent: string): string {
-  return pending && sent.trim() === pending.seed.trim() ? pending.transcript : "";
 }
 
 export function critiqueAskOptions(options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">) {
@@ -1033,7 +1023,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const examRef = useRef<ExamRequest | null>(null);
   const examStreamRef = useRef("");
   const examErrorRef = useRef("");
-  const testHandoffRef = useRef<{ seed: string; transcript: string } | null>(null);
   const visionController = useRef<AbortController | null>(null);
   const visionPages = useRef(new Set<number>());
   const abortVision = useCallback(() => {
@@ -1416,12 +1405,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, [ai, ready, pdf, askProvider, model, docId, docName, effectiveWebModeValue, mode,
     runtimeChoice, localModel, offline, runExamAsk]);
 
-  const continueTestInAskAI = useCallback((handoff: TestHandoff) => {
-    testHandoffRef.current = { seed: handoff.seed, transcript: handoff.transcript };
-    setInput(handoff.seed);
-    setStudyTab("chat");
-  }, []);
-
   useEffect(() => { if (studyTab === "chat") inputRef.current?.focus(); }, [studyTab]);
 
   // Stream answers into the last assistant message.
@@ -1745,11 +1728,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           document = { ...document, text: `${document.text}\n\n${labels}\n\n` };
         }
       }
-      const reviewContext = handoffContextFor(testHandoffRef.current, prompt);
-      testHandoffRef.current = null;
-      if (reviewContext) {
-        document = { ...document, text: handoffDocumentText(document.text, reviewContext) };
-      }
       if (preparing.current !== id) return;
       preparing.current = null;
       const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
@@ -1887,7 +1865,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const appendSpoken = (spoken: string) => {
-    testHandoffRef.current = null;
     setInput(current => current ? `${current} ${spoken}` : spoken);
     inputRef.current?.focus();
   };
@@ -2607,11 +2584,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             rows={2}
             disabled={!!busy}
             placeholder={placeholder}
-            onChange={(e) => {
-              const value = e.target.value;
-              setInput(value);
-              if (testHandoffRef.current && value !== testHandoffRef.current.seed) testHandoffRef.current = null;
-            }}
+            onChange={(e) => setInput(e.target.value)}
             onPaste={(e) => {
               const files = clipboardImages(e.clipboardData);
               if (!files.length) return;
@@ -2737,7 +2710,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         <StudyTools pdf={pdf} docId={docId} docName={docName} tab={studyTab}
           onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest}
           generationProgress={generationProgress} onGenerateTest={generateTestPaper}
-          onScoreItem={scoreExamItem} onContinueInAskAI={continueTestInAskAI}
+          onScoreItem={scoreExamItem}
           imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {

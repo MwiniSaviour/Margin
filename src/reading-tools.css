@@ -2600,6 +2600,34 @@
 .study-insight-grid { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); font-size: 11px; }
 .study-review-answer { display: grid; gap: 2px; color: var(--text-2); font-size: 11.5px; }
 
+.inline-test-help { display: grid; gap: 6px; margin-top: 7px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); font-size: 11.5px; line-height: 1.5; }
+.inline-test-help-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.inline-test-help-mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 6px; color: var(--on-accent, #fff); background: var(--accent); }
+.inline-test-help-head strong { font-size: 11px; font-weight: 620; letter-spacing: 0.01em; }
+.inline-test-help-close { display: grid; place-items: center; flex: none; width: 23px; height: 23px; margin-left: auto; border-radius: 6px; color: var(--text-3); }
+.inline-test-help-close:hover { background: var(--hover); color: var(--text); }
+.inline-test-help-body { display: grid; gap: 6px; max-height: 190px; overflow-y: auto; padding: 1px 2px 1px 1px; scrollbar-width: thin; }
+.inline-test-help-turn { display: flex; }
+.inline-test-help-turn.user { justify-content: flex-end; }
+.inline-test-help-bubble { max-width: 92%; padding: 5px 8px; border-radius: 8px; background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.inline-test-help-turn.user .inline-test-help-bubble { background: var(--accent-soft); color: var(--text); }
+.inline-test-help-bubble p { margin: 0; }
+.inline-test-help-thinking { color: var(--text-3); }
+.inline-test-help-error { color: var(--danger); }
+.inline-test-help-retry { margin-top: 3px; padding-left: 0; color: var(--accent-text); }
+.inline-test-help-form { display: grid; gap: 4px; }
+.inline-test-help-composer { display: flex; align-items: flex-end; gap: 5px; padding: 4px 4px 4px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); transition: border-color 0.16s, box-shadow 0.16s; }
+.inline-test-help-composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); box-shadow: 0 0 0 2px var(--accent-soft); }
+.inline-test-help-composer textarea { flex: 1; min-width: 0; min-height: 23px; max-height: 96px; padding: 3px 0; border: 0; outline: 0; resize: none; overflow-y: auto; background: transparent; color: var(--text); font: inherit; line-height: 1.45; scrollbar-width: thin; }
+.inline-test-help-composer textarea::placeholder { color: var(--text-2); opacity: 0.78; }
+.inline-test-help-send { display: grid; place-items: center; flex: none; width: 25px; height: 25px; border-radius: 7px; color: var(--on-accent, #fff); background: var(--accent); transition: transform 0.14s var(--ease), filter 0.14s; }
+.inline-test-help-send:hover:not(:disabled) { filter: brightness(1.05); }
+.inline-test-help-send:active:not(:disabled) { transform: scale(0.95); }
+.inline-test-help-send:disabled { color: var(--text-3); background: var(--line-strong); opacity: 0.6; }
+.inline-test-help-send.stop { border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-2); }
+.inline-test-help-foot { color: var(--text-3); font-size: 10px; line-height: 1.4; }
+.inline-test-help-foot kbd { padding: 0 3px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-2); font: inherit; }
+
 @media (max-width: 900px) {
   .study-panel { width: min(336px, 100%); }
 }

@@ -375,6 +375,77 @@ describe("test attempts", () => {
   });
 });
 
+describe("active test sessions", () => {
+  const activeTest = {
+    version: 1 as const,
+    mode: "exam" as const,
+    examType: "standard" as const,
+    questions: [{
+      id: "active-q1",
+      kind: "mcq" as const,
+      section: "objective" as const,
+      prompt: "Which term is named?",
+      page: 2,
+      source: "The passage names Alpha.",
+      marks: 1,
+      options: ["Alpha", "Beta"],
+      correctIndex: 0,
+      explanation: "Alpha is named on page 2.",
+    }],
+    answers: [1],
+    questionIndex: 0,
+    paperId: "paper-active",
+    timer: { remainingMs: 120_000, endAt: 5_000, suggestedMs: 180_000, minutes: 3, elapsedMs: 60_000 },
+  };
+
+  it("round-trips one active test per document and accepts an explicit clear", async () => {
+    const saved = await updateDocumentStudy("doc-active-roundtrip", current => ({ ...current, activeTest }));
+    expect(saved.activeTest).toEqual(activeTest);
+    expect((await getDocumentStudy("doc-active-roundtrip")).activeTest).toEqual(activeTest);
+
+    const cleared = await updateDocumentStudy("doc-active-roundtrip", current => ({ ...current, activeTest: null }));
+    expect(cleared.activeTest).toBeNull();
+    expect((await getDocumentStudy("doc-active-roundtrip")).activeTest).toBeNull();
+  });
+
+  it("loads legacy study records without an active test", async () => {
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const legacy = {
+      id: "document:doc-active-legacy",
+      quiz: [],
+      quizLimit: 8,
+      quizAttempts: 1,
+      quizHistory: [],
+      paper: null,
+      flashcards: [],
+      summaries: [],
+      summaryIndex: 0,
+      lastAttempt: { correct: 1, total: 1, completedAt: 10 },
+    };
+    await updateStudyRecord("document:doc-active-legacy", () => legacy as never);
+    const loaded = await getDocumentStudy("doc-active-legacy");
+    expect(loaded.activeTest).toBeNull();
+    expect(loaded.lastAttempt).toEqual({ correct: 1, total: 1, completedAt: 10 });
+    expect(await getStudyRecord("document:doc-active-legacy")).toEqual(legacy);
+  });
+
+  it("preserves a malformed active test and refuses to overwrite it", async () => {
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const broken = {
+      ...emptyDocumentStudy("doc-active-broken"),
+      id: "document:doc-active-broken",
+      quiz: [{ ...buildQuiz(source)[0] }],
+      activeTest: { ...activeTest, questionIndex: 4 },
+    };
+    await updateStudyRecord("document:doc-active-broken", () => broken as never);
+
+    await expect(getDocumentStudy("doc-active-broken")).rejects.toThrow(/test progress/i);
+    await expect(updateDocumentStudy("doc-active-broken", current => ({ ...current, quiz: [] })))
+      .rejects.toThrow(/test progress/i);
+    expect(await getStudyRecord("document:doc-active-broken")).toEqual(broken);
+  });
+});
+
 describe("course folder", () => {
   it("keeps a valid folder tree and drops malformed nodes", async () => {
     const { getStudyWorkspace, updateStudyWorkspace } = await import("./study");

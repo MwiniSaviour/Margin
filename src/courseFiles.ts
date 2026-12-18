@@ -1,4 +1,4 @@
-import { COURSE_FILES, getRecent, MAX_RECENT_FILE_BYTES, tx } from "./recent";
+import { COURSE_FILES, getLegacyRecent, getRecent, MAX_RECENT_FILE_BYTES, tx } from "./recent";
 
 export interface CourseFile {
   id: string;
@@ -26,10 +26,10 @@ export function getCourseFile(id: string) {
   return tx<CourseFile | undefined>("readonly", store => store.get(id), COURSE_FILES);
 }
 
-/** Course files first; Recent remains a fallback for documents added before course storage existed. */
+/** Course files first; Recent and the pre-content-key store remain fallbacks for older documents. */
 export async function getCourseDocument(id: string): Promise<CourseFile | undefined> {
   const saved = await getCourseFile(id).catch(() => undefined);
   if (saved) return saved;
-  const recent = await getRecent(id);
+  const recent = await getRecent(id) ?? await getLegacyRecent(id);
   return recent ? { id: recent.id, name: recent.name, size: recent.size, pages: recent.pages, addedAt: recent.openedAt, data: recent.data } : undefined;
 }

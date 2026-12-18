@@ -58,7 +58,7 @@ export function openStudyGuideDatabase(): Promise<IDBDatabase> {
       database.onversionchange = () => { database.close(); connection = null; };
       database.onclose = () => { connection = null; };
       // A migration that runs out of quota can retry next time. Notes and chat still work.
-      migrateRecent(database).catch(() => {}).then(() => resolve(database));
+      migrateRecentDatabase(database).catch(() => {}).then(() => resolve(database));
     };
     req.onerror = () => { connection = null; reject(req.error); };
   });
@@ -86,7 +86,7 @@ export async function contentKey(data: Uint8Array) {
   return prefix + digest + ":" + data.byteLength;
 }
 
-async function migrateRecent(database: IDBDatabase) {
+export async function migrateRecentDatabase(database: IDBDatabase) {
   if (!database.objectStoreNames.contains(LEGACY)) return;
   const old = await new Promise<RecentFile[]>((resolve, reject) => {
     const request = database.transaction(LEGACY).objectStore(LEGACY).getAll();
@@ -94,24 +94,38 @@ async function migrateRecent(database: IDBDatabase) {
     request.onerror = () => reject(request.error);
   });
   for (const file of old.sort((a, b) => b.openedAt - a.openedAt)) {
-    let id: string | undefined;
+    let newId: string | undefined;
     if (file.data instanceof Blob && file.data.size <= MAX_RECENT_FILE_BYTES) {
-      try { id = await contentKey(new Uint8Array(await file.data.arrayBuffer())); } catch { continue; }
+      try { newId = await contentKey(new Uint8Array(await file.data.arrayBuffer())); } catch { continue; }
     }
     await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction([LEGACY, STORE], "readwrite");
+      const transaction = database.transaction([LEGACY, STORE, COURSE_FILES], "readwrite");
       const legacy = transaction.objectStore(LEGACY);
       const current = transaction.objectStore(STORE);
-      // Two tabs can start the same migration. Moving each row atomically avoids resurrecting a removed card.
+      const courseFiles = transaction.objectStore(COURSE_FILES);
+      const writeIfMissing = (store: IDBObjectStore, id: string, value: unknown) => {
+        const existing = store.getKey(id);
+        existing.onsuccess = () => { if (existing.result === undefined) store.put(value); };
+      };
       const source = legacy.getKey(file.id);
       source.onsuccess = () => {
         if (source.result === undefined) return;
+        const row = { ...file, size: file.data.size };
+        // Old courses still reference the legacy id. Keep it resolvable in both stores, and
+        // copy the bytes into course storage before the legacy card is removed.
+        writeIfMissing(courseFiles, file.id, {
+          id: file.id, name: file.name, size: file.data.size, pages: file.pages,
+          addedAt: file.openedAt, data: file.data,
+        });
+        if (newId) {
+          writeIfMissing(current, newId, { ...row, id: newId });
+          writeIfMissing(current, file.id, row);
+          writeIfMissing(courseFiles, newId, {
+            id: newId, name: file.name, size: file.data.size, pages: file.pages,
+            addedAt: file.openedAt, data: file.data,
+          });
+        }
         legacy.delete(file.id);
-        if (!id) return;
-        const dest = current.getKey(id);
-        dest.onsuccess = () => {
-          if (dest.result === undefined) current.put({ ...file, id, size: file.data.size, thumb: "", lastPage: 1 });
-        };
       };
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
@@ -131,6 +145,15 @@ export async function listRecent(): Promise<RecentFile[]> {
 export async function getRecent(id: string): Promise<RecentFile | undefined> {
   try {
     return await tx<RecentFile | undefined>("readonly", (s) => s.get(id));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Older course documents can still reference rows in the pre-content-key Recent store. */
+export async function getLegacyRecent(id: string): Promise<RecentFile | undefined> {
+  try {
+    return await tx<RecentFile | undefined>("readonly", (s) => s.get(id), LEGACY);
   } catch {
     return undefined;
   }

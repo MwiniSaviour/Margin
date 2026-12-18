@@ -269,6 +269,21 @@ describe("course links", () => {
     expect(normalizeCourseUrl("not a url")).toBeNull();
   });
 
+  it("refuses to overwrite malformed saved course data with an empty workspace", async () => {
+    const { updateStudyWorkspace } = await import("./study");
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const broken = { id: "workspace", courses: "not-an-array" };
+    await updateStudyRecord("workspace", () => broken as never);
+
+    await expect(updateStudyWorkspace(workspace => ({
+      ...workspace,
+      courses: [...workspace.courses, { id: "new", name: "New", documents: [], links: [] }],
+    }))).rejects.toThrow(/invalid/i);
+
+    expect(await getStudyRecord("workspace")).toEqual(broken);
+    await updateStudyRecord("workspace", () => ({ id: "workspace", courses: [] }));
+  });
+
   it("persists course links and drops invalid saved records", async () => {
     const { getStudyWorkspace, updateStudyWorkspace } = await import("./study");
     await updateStudyWorkspace(() => ({

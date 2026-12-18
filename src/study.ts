@@ -532,9 +532,14 @@ export async function getStudyWorkspace() {
 }
 
 export function updateStudyWorkspace(update: (workspace: StudyWorkspace) => StudyWorkspace) {
-  return updateStudyRecord<StudyWorkspace>("workspace", current => update(
-    current && Array.isArray(current.courses) ? current : EMPTY_WORKSPACE,
-  ));
+  return updateStudyRecord<StudyWorkspace>("workspace", current => {
+    if (current === undefined) return update(EMPTY_WORKSPACE);
+    // A malformed saved workspace must never be replaced with an empty one.
+    if (!Array.isArray(current.courses)) {
+      throw new Error("Saved course data is invalid; refusing to overwrite it.");
+    }
+    return update(current);
+  });
 }
 
 export async function getDocumentStudy(docId: string) {

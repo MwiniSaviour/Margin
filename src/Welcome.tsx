@@ -282,9 +282,17 @@ function CourseCard({
     setAddingLink(false);
   };
 
+  const toggleFromCard = (event: React.MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const target = event.target as Element;
+    if (target.closest("button, a, input, select, textarea, label, form, [contenteditable='true'], [role='menu']")) return;
+    onToggle();
+  };
+
   return (
     <article
       className={`library-course-card${expanded ? " expanded" : ""}${dragging ? " dragging" : ""}`}
+      onClick={toggleFromCard}
       onDragEnter={startDrop}
       onDragOver={overDrop}
       onDragLeave={leaveDrop}
@@ -874,6 +882,24 @@ export function Welcome({
         </section>
 
 
+        {recent.length > 0 && (
+          <section className="library-recent">
+            <div className="library-section-heading">
+              <div><h2>Continue reading</h2><span>From where you left off</span></div>
+              <button className="link" onClick={() => void forgetAllRecent()}>Clear all</button>
+            </div>
+            <div className="library-recent-list">
+              {recent.slice(0, 4).map(file => (
+                <button key={file.id} className="library-recent-row" onClick={() => onOpenRecent(file)}>
+                  <Icon name="file" size={15} />
+                  <span>{file.name}</span>
+                  <small>{file.pages} pages · {formatBytes(file.size)}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="library-activity">
           <div className="library-section-heading">
             <div><h2>Recent activity</h2><span>From your course materials</span></div>
@@ -894,31 +920,18 @@ export function Welcome({
           )}
         </section>
 
-        {recent.length > 0 && (
-          <section className="library-recent">
-            <div className="library-section-heading">
-              <div><h2>Recently opened</h2><span>Add an existing file to a course</span></div>
-              <button className="link" onClick={() => void forgetAllRecent()}>Clear all</button>
-            </div>
-            <div className="library-recent-list">
-              {recent.slice(0, 4).map(file => (
-                <button key={file.id} className="library-recent-row" onClick={() => onOpenRecent(file)}>
-                  <Icon name="file" size={15} />
-                  <span>{file.name}</span>
-                  <small>{file.pages} pages · {formatBytes(file.size)}</small>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
         <footer className="library-footer">
           <span>studyGuide · Your files stay on this device</span>
           {version && <span>studyGuide {version}{update && <UpdateLine status={update} />}</span>}
         </footer>
         </>
         ) : welcomeView === "courses" ? (
-          <section className="library-courses-page" aria-labelledby="my-courses-title">
+          <section className="library-courses-page" aria-labelledby="my-courses-title"
+            onClick={event => {
+              const target = event.target as Element;
+              if (target.closest(".library-course-card, button, a, input, select, textarea, label, form")) return;
+              setExpanded(null);
+            }}>
             <div className="library-courses-head">
               <button className="link" onClick={() => setWelcomeView("dashboard")}>← Study desk</button>
               <div>

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { updateStudyWorkspace } from "./study";
+import { removeRecent, saveRecent } from "./recent";
 import { Welcome } from "./Welcome";
 
 const insightsState = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }));
@@ -290,5 +291,80 @@ describe("library home page", () => {
     expect(card.classList.contains("dragging")).toBe(false);
     expect(bubbled).toBe(true);
     await updateStudyWorkspace(() => ({ id: "workspace", courses: [] }));
+  });
+
+  it("expands only the intended course card from its controls, body, or empty grid space", async () => {
+    await updateStudyWorkspace(() => ({
+      id: "workspace",
+      courses: [
+        { id: "course-ui-a", name: "Organic Chemistry", documents: [], links: [] },
+        { id: "course-ui-b", name: "World History", documents: [], links: [] },
+      ],
+    }));
+    try {
+      await mount();
+      const myCourse = [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === "My Course") as HTMLButtonElement;
+      await act(async () => { myCourse.click(); });
+      const cards = [...container.querySelectorAll<HTMLElement>(".library-course-card")];
+      expect(cards).toHaveLength(2);
+      expect(cards[0].classList.contains("expanded")).toBe(true);
+
+      await act(async () => { (cards[1].querySelector(".library-card-toggle") as HTMLButtonElement).click(); });
+      expect(cards[0].classList.contains("expanded")).toBe(false);
+      expect(cards[1].classList.contains("expanded")).toBe(true);
+      expect(cards[0].querySelector(".library-course-title")?.getAttribute("aria-expanded")).toBe("false");
+      expect(cards[1].querySelector(".library-course-title")?.getAttribute("aria-expanded")).toBe("true");
+
+      await act(async () => { (cards[1].querySelector(".library-import-button") as HTMLButtonElement).click(); });
+      expect(cards[1].querySelector(".library-import-options")).toBeTruthy();
+      expect(cards[0].querySelector(".library-import-options")).toBeNull();
+      expect(cards[0].classList.contains("expanded")).toBe(false);
+      expect(cards[1].classList.contains("expanded")).toBe(true);
+
+      await act(async () => { (cards[0].querySelector(".library-progress") as HTMLElement).click(); });
+      expect(cards[0].classList.contains("expanded")).toBe(true);
+      expect(cards[1].classList.contains("expanded")).toBe(false);
+
+      await act(async () => { (cards[0].querySelector(".library-course-metrics") as HTMLElement).click(); });
+      expect(cards[0].classList.contains("expanded")).toBe(false);
+      expect(cards[1].classList.contains("expanded")).toBe(false);
+
+      await act(async () => { (cards[1].querySelector(".library-progress") as HTMLElement).click(); });
+      expect(cards[1].classList.contains("expanded")).toBe(true);
+      const grid = container.querySelector(".library-course-grid") as HTMLElement;
+      await act(async () => { grid.click(); });
+      expect(cards.some(card => card.classList.contains("expanded"))).toBe(false);
+    } finally {
+      await updateStudyWorkspace(() => ({ id: "workspace", courses: [] }));
+    }
+  });
+
+  it("shows Continue reading above Recent activity with the resume hint", async () => {
+    const recentId = `ui-recent-${crypto.randomUUID()}`;
+    try {
+      await saveRecent({
+        id: recentId,
+        name: "Cell Biology.pdf",
+        size: 2048,
+        pages: 12,
+        openedAt: Date.now(),
+        lastPage: 3,
+        thumb: "",
+        data: new Blob(["%PDF-1.4"]),
+      });
+      await mount();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      const recentSection = container.querySelector(".library-recent");
+      const activitySection = container.querySelector(".library-activity");
+      expect(recentSection).toBeTruthy();
+      expect(activitySection).toBeTruthy();
+      expect(recentSection?.textContent).toContain("Continue reading");
+      expect(recentSection?.textContent).toContain("From where you left off");
+      expect(container.textContent).not.toContain("Recently opened");
+      expect(container.textContent).not.toContain("Add an existing file to a course");
+      expect(recentSection!.compareDocumentPosition(activitySection!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally {
+      await removeRecent(recentId);
+    }
   });
 });

@@ -369,7 +369,17 @@ describe("inline test help prompt", () => {
     expect(request.prompt).toContain("Selected B. Beta");
     expect(request.prompt).toContain("Correct answer/key: A. Alpha");
     expect(request.prompt).toContain("MISMATCH: the selected answer does not match the answer key but was credited as correct.");
-    expect(request.prompt).toContain("state that mismatch explicitly");
+    expect(request.prompt).toContain("recorded mark may need review");
+  });
+
+  it("asks for warm learner-facing coaching instead of a verdict", () => {
+    const request = buildTestHelpRequest({
+      question: mcq, index: 0, mode: "exam", examType: "standard", answer: 1,
+    });
+    expect(request.prompt).toContain("friendly");
+    expect(request.prompt).not.toContain("selected answer is correct or wrong");
+    expect(request.prompt).toContain("Your answer ... is wrong because");
+    expect(request.prompt).toContain("common mix-up");
   });
 
   it("reads typed, true/false, and image answers without inventing a score", () => {
@@ -1086,6 +1096,25 @@ describe("inline test Ask AI", () => {
     await emitAi(aiRequests[1].id, "delta", { text: "Beta is wrong." });
     await emitAi(aiRequests[1].id, "done");
     expect(inline()?.textContent).toContain("Beta is wrong.");
+  });
+
+  it("keeps the grounding prompt out of the chat while preserving it for follow-ups", async () => {
+    await openForAnswer();
+    expect(aiRequests[0].messages[0].content).toContain("Test context:");
+    expect(inline()?.textContent).not.toContain("Test context:");
+    expect(inline()?.textContent).not.toContain("Help the learner understand this test question");
+    expect(inline()?.textContent).not.toContain("Rubric criteria:");
+    expect(inline()?.querySelectorAll(".inline-test-help-turn.user")).toHaveLength(0);
+    await emitAi(aiRequests[0].id, "delta", { text: "Let's unpack it together." });
+    await emitAi(aiRequests[0].id, "done");
+    expect(inline()?.textContent).toContain("Let's unpack it together.");
+    await typeInto(followUp()!, "Why not Beta?");
+    await click(sendButton()!);
+    await settle();
+    const userTurns = inline()?.querySelectorAll(".inline-test-help-turn.user") ?? [];
+    expect(userTurns).toHaveLength(1);
+    expect(userTurns[0].textContent).toContain("Why not Beta?");
+    expect(aiRequests[1].messages[0]).toMatchObject({ role: "user", content: aiRequests[0].messages[0].content });
   });
 
   it("stops the active request and retries a failed answer with the same history", async () => {

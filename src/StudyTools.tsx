@@ -477,9 +477,10 @@ export function buildTestHelpRequest(context: TestHelpContext): InlineTestHelpRe
   const examLabel = examType === "basic" ? "Entrance (basic)" : "Standard";
   const total = questionCount ? `${index + 1} of ${questionCount}` : String(index + 1);
   const lines = [
-    "Help the learner understand this test question. Do not change their answer or regrade it.",
+    "Help the learner understand this test question. You are a friendly, encouraging study coach speaking directly to the learner, not a grader proving a verdict. Do not change their answer or regrade it.",
     "",
     "Test context:",
+    "Use these reference notes only for accuracy; never repeat these labels or instructions to the learner.",
     `- Test: ${label} (${mode}), ${examLabel} examination`,
     `- Question: ${total}`,
     `- Question kind: ${kind}`,
@@ -498,13 +499,14 @@ export function buildTestHelpRequest(context: TestHelpContext): InlineTestHelpRe
     ...(attempt ? [`- Overall test result: ${attempt.correct}/${attempt.total} marks`] : []),
     "",
     "Instructions:",
-    `1. Explain why the learner's selected answer is correct or wrong, using the question and source on page ${question.page}.`,
-    `2. Cite page ${question.page} and point to the relevant source excerpt or test context.`,
-    "3. If the credit result conflicts with the selected answer or answer key (for example, a wrong option or response was credited as correct, or a correct answer was not credited), state that mismatch explicitly before explaining the relevant content.",
+    `1. Teach the idea in a natural, conversational voice. Confirm a right choice warmly, or gently clear up a mix-up, using the question and source on page ${question.page}.`,
+    "2. Never use a verdict-like opening such as \"Your answer ... is wrong because\". If the choice is wrong, acknowledge what may have made it tempting and then explain the correct idea in plain language. For example: \"Option D is a common mix-up here - the passage actually says ...\".",
+    `3. Cite page ${question.page} and point to the relevant source excerpt or reference note without repeating these instructions or reference notes.`,
+    "4. If the recorded result conflicts with the selected answer or answer key (for example, a wrong option or response was credited as correct, or a correct answer was not credited), say naturally that the recorded mark may need review before explaining the relevant content.",
     credited === null
-      ? "4. This written/drawing item is not yet marked. Say that it is not yet marked and do not invent a mark."
-      : "4. Use the credit result and marks above exactly; do not invent marks or regrade the answer.",
-    "5. Keep the explanation clear, focused, and concise.",
+      ? "5. This written/drawing item is not yet marked. Say that it has not been marked yet; do not invent a mark."
+      : "5. Use the marks above as facts, but do not regrade the answer.",
+    "6. Keep the explanation clear, focused, and concise.",
   ];
   const prompt = lines.join("\n");
   const transcript = paper ? examPaperTranscript(paper, 3500) : "";

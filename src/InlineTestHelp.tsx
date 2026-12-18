@@ -15,6 +15,7 @@ export interface InlineTestHelpRequest {
 interface Turn {
   role: "user" | "assistant";
   content: string;
+  hidden?: boolean;
   error?: string;
 }
 
@@ -71,7 +72,7 @@ export function InlineTestHelp({ request, onClose }: { request: InlineTestHelpRe
     if (!question || streamRef.current || busyRef.current) return;
     const before = options.before ?? (options.initial ? [] : completedTransientTurns(messagesRef.current));
     lastAttemptRef.current = { question, initial: !!options.initial, before };
-    const userTurn: Turn = { role: "user", content: question };
+    const userTurn: Turn = { role: "user", content: question, ...(options.initial ? { hidden: true } : {}) };
     const assistantTurn: Turn = { role: "assistant", content: "" };
     if (!ai) {
       setMessages(list => options.retry
@@ -197,6 +198,7 @@ export function InlineTestHelp({ request, onClose }: { request: InlineTestHelpRe
       </header>
       <div ref={bodyRef} className="inline-test-help-body" aria-live="polite">
         {messages.map((turn, index) => {
+          if (turn.hidden) return null;
           const thinking = busy && index === messages.length - 1 && turn.role === "assistant" && !turn.content && !turn.error;
           const canRetry = index === messages.length - 1 && turn.role === "assistant" && !!turn.error && !!lastAttemptRef.current;
           return (

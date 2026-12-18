@@ -3,7 +3,14 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { updateStudyWorkspace } from "./study";
+import {
+  appendQuizAttempt,
+  emptyDocumentStudy,
+  recordStudyActivity,
+  updateDocumentStudy,
+  updateStudyWorkspace,
+} from "./study";
+import { removeRecent, saveRecent } from "./recent";
 import { Welcome } from "./Welcome";
 
 const insightsState = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }));
@@ -255,6 +262,102 @@ describe("library home page", () => {
     await act(async () => { (button as HTMLButtonElement).click(); });
     expect(container.textContent).toContain("Your course library");
     expect(container.querySelector(".library-empty")).toBeTruthy();
+  });
+
+  it("shows earned achievements and a specific next step on the learning health card", async () => {
+    const docId = `health-os-${crypto.randomUUID()}`;
+    const now = Date.now();
+    try {
+      await updateStudyWorkspace(() => ({
+        id: "workspace",
+        courses: [{
+          id: "health-course",
+          name: "Computer Science",
+          documents: [{ id: docId, name: "Operating Systems.pdf" }],
+          links: [],
+        }],
+      }));
+      const study = appendQuizAttempt(emptyDocumentStudy(docId), {
+        id: "health-attempt",
+        mode: "quiz",
+        examType: "basic",
+        questions: [],
+        answers: [],
+        durationMs: 1000,
+        correct: 97,
+        total: 100,
+        completedAt: now - 1000,
+      });
+      await updateDocumentStudy(docId, () => study);
+      await recordStudyActivity({ kind: "reading", docId, at: now - 500, durationMs: 10 * 60_000 });
+      await mount();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+      const card = container.querySelector(".library-learning-health");
+      expect(card?.querySelector(".health-ring-value")?.textContent).toBe("1");
+      expect(card?.querySelector(".health-legend-name")?.textContent).toBe("Platinum");
+      expect(card?.querySelector(".health-advice-text")?.textContent)
+        .toBe("You're scoring 97% in Operating Systems. A 15-min read keeps it sharp.");
+    } finally {
+      await updateStudyWorkspace(() => ({ id: "workspace", courses: [] }));
+      await updateDocumentStudy(docId, () => emptyDocumentStudy(docId));
+    }
+  });
+
+  it("keeps the open-material-to-review action for due cards", async () => {
+    const docId = `health-due-${crypto.randomUUID()}`;
+    const now = Date.now();
+    const onOpenRecent = vi.fn();
+    try {
+      await updateStudyWorkspace(() => ({
+        id: "workspace",
+        courses: [{
+          id: "health-due-course",
+          name: "Computer Science",
+          documents: [{ id: docId, name: "Operating Systems.pdf" }],
+          links: [],
+        }],
+      }));
+      await updateDocumentStudy(docId, () => ({
+        ...emptyDocumentStudy(docId),
+        flashcards: [{
+          id: "health-card",
+          front: "What is paging?",
+          back: "Memory management.",
+          page: 1,
+          intervalDays: 1,
+          dueAt: now - 1000,
+          reviews: 1,
+          lastReviewedAt: now - 2 * 86_400_000,
+        }],
+      }));
+      await saveRecent({
+        id: docId,
+        name: "Operating Systems.pdf",
+        size: 1024,
+        pages: 10,
+        openedAt: now - 500,
+        lastPage: 1,
+        thumb: "",
+        data: new Blob(["%PDF-1.4"]),
+      });
+      await mount({ onOpenRecent });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+      const card = container.querySelector(".library-learning-health");
+      expect(card?.classList.contains("needs-review")).toBe(true);
+      expect(card?.querySelector(".health-advice-text")?.textContent)
+        .toBe("Clear 1 due review before your next reading session.");
+      const action = card?.querySelector(".health-action") as HTMLButtonElement;
+      expect(action.textContent).toContain("Open material to review");
+      await act(async () => { action.click(); });
+      expect(onOpenRecent).toHaveBeenCalledTimes(1);
+      expect(onOpenRecent.mock.calls[0][0]).toMatchObject({ id: docId, name: "Operating Systems.pdf" });
+    } finally {
+      await removeRecent(docId);
+      await updateStudyWorkspace(() => ({ id: "workspace", courses: [] }));
+      await updateDocumentStudy(docId, () => emptyDocumentStudy(docId));
+    }
   });
 
   it("drops files on the whole course card into that course and lets the event reach the page", async () => {

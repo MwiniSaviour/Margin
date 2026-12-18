@@ -10,6 +10,9 @@ import { usePayments } from "./payments/usePayments";
 import { formatBytes, Modal } from "./Dialogs";
 import { useOutsideClose } from "./useOutsideClose";
 import { updateSummary } from "./updates";
+import { summarizeAchievements } from "./testAchievement";
+import { learningRecommendations } from "./learningHealth";
+import { LearningHealthCard } from "./LearningHealthCard";
 import {
   courseProgress,
   getDocumentStudy,
@@ -662,17 +665,24 @@ export function Welcome({
   const insights = useMemo(() => studyInsights(studyActivities, courseDocumentIds),
     [studyActivities, courseDocumentIds]);
   const totalDueCards = [...progressByCourse.values()].reduce((sum, progress) => sum + progress.dueCards, 0);
+  const achievements = useMemo(() => summarizeAchievements(studies), [studies]);
+  const recommendations = useMemo(() => learningRecommendations({
+    courses,
+    studies,
+    activities: studyActivities,
+    dueCards: totalDueCards,
+  }), [courses, studies, studyActivities, totalDueCards]);
   const maxDailyMinutes = Math.max(...insights.dailyMinutes.map(day => day.minutes), 0);
   const hasReadingSpeed = insights.readingWpm !== null;
   const hasStudyTime = insights.minutesThisWeek > 0;
   const hasTestAccuracy = insights.testAccuracy !== null;
   const hasConsistency = insights.daysThisWeek > 0 || insights.currentStreak > 0;
-  const hasHealth = totalDueCards > 0 || (insights.testAccuracy !== null && insights.testAccuracy < 70) || insights.daysThisWeek > 0;
   const firstDueFile = courses.flatMap(course => course.documents).find(document => {
     const saved = studies.get(document.id);
     return saved?.flashcards.some(card => (card.reviews ?? (card.intervalDays > 0 ? 1 : 0)) > 0 &&
       card.dueAt <= Date.now() && recentById.has(document.id));
   });
+  const firstDueRecent = firstDueFile ? recentById.get(firstDueFile.id) : undefined;
 
   const renderCourses = () => loadingLibrary ? (
     <p className="library-loading" role="status">Loading your courses…</p>
@@ -854,30 +864,12 @@ export function Welcome({
               )}
             </section>
 
-            <aside className={`library-learning-health${totalDueCards ? " needs-review" : ""}`}>
-              <span className="library-health-eyebrow">LEARNING HEALTH</span>
-              {!hasHealth ? <h3>No data yet</h3> : totalDueCards > 0 ? (
-                <>
-                  <h3>{totalDueCards} {totalDueCards === 1 ? "review" : "reviews"} ready</h3>
-                  <p>Reviewing cards you have already seen helps move them into long-term memory.</p>
-                  {firstDueFile && (
-                    <button className="library-health-action" onClick={() => onOpenRecent(recentById.get(firstDueFile.id)!)}>
-                      Open material to review <Icon name="chevronRight" size={14} />
-                    </button>
-                  )}
-                </>
-              ) : insights.testAccuracy !== null && insights.testAccuracy < 70 ? (
-                <>
-                  <h3>Revisit, then retry</h3>
-                  <p>Your recent test accuracy is {insights.testAccuracy}%. Review the source pages you found difficult before taking another test.</p>
-                </>
-              ) : insights.daysThisWeek > 0 ? (
-                <>
-                  <h3>Keep your rhythm</h3>
-                  <p>You studied on {insights.daysThisWeek} of the last 7 days. A short spaced review tomorrow can help you retain more.</p>
-                </>
-              ) : null}
-            </aside>
+            <LearningHealthCard
+              achievements={achievements}
+              recommendations={recommendations}
+              dueCards={totalDueCards}
+              onOpenReview={firstDueRecent ? () => onOpenRecent(firstDueRecent) : undefined}
+            />
           </div>
         </section>
 

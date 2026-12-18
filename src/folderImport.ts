@@ -119,22 +119,82 @@ export function folderFiles(nodes: FolderNode[]): FolderFile[] {
     : folderFiles(node.children));
 }
 
-export async function pickCourseFolder(): Promise<FolderSelection | null> {
-  const picked = window.studyGuideDesktop ? await desktopSource()
-    : mobileSource ? await mobileSource.pick()
-      : await browserSource();
-  if (!picked) return null;
+function selectionFromFiles(name: string, input: FolderFile[]): FolderSelection {
   const skipped: string[] = [];
   const files: FolderFile[] = [];
   let bytes = 0;
-  for (const item of picked.files) {
+  for (const item of input) {
     if (!SUPPORTED.test(item.name)) { skipped.push(`${item.path} (not a PDF or PPTX)`); continue; }
     if (files.length >= MAX_FILES) { skipped.push(`${item.path} (folder limit reached)`); continue; }
     if (bytes + item.file.size > MAX_BYTES) { skipped.push(`${item.path} (folder too large)`); continue; }
     bytes += item.file.size;
     files.push(item);
   }
-  return { name: picked.name, tree: buildFolderTree(files), skipped };
+  return { name, tree: buildFolderTree(files), skipped };
+}
+
+export async function pickCourseFolder(): Promise<FolderSelection | null> {
+  const picked = window.studyGuideDesktop ? await desktopSource()
+    : mobileSource ? await mobileSource.pick()
+      : await browserSource();
+  if (!picked) return null;
+  return selectionFromFiles(picked.name, picked.files);
+}
+
+function entryPath(entry: FileSystemEntry): string {
+  return entry.fullPath.replace(/^\/+/, "") || entry.name;
+}
+
+function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {
+  return new Promise((resolve, reject) => entry.file(resolve, reject));
+}
+
+function directoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
+  return new Promise((resolve, reject) => {
+    const entries: FileSystemEntry[] = [];
+    const next = () => reader.readEntries(batch => {
+      if (!batch.length) { resolve(entries); return; }
+      entries.push(...batch);
+      next();
+    }, reject);
+    next();
+  });
+}
+
+/**
+ * Reads folders dragged from the file manager. Chromium exposes the entries
+ * behind a drop; plain file drops return null so the existing file import handles them.
+ */
+export async function droppedFolderSelection(dataTransfer: DataTransfer | null): Promise<FolderSelection | null> {
+  if (!dataTransfer) return null;
+  const entries: FileSystemEntry[] = [];
+  for (const item of Array.from(dataTransfer.items ?? [])) {
+    if (item.kind !== "file" || typeof item.webkitGetAsEntry !== "function") continue;
+    const entry = item.webkitGetAsEntry();
+    if (entry) entries.push(entry);
+  }
+  const folders = entries.filter(entry => entry.isDirectory);
+  if (!folders.length) return null;
+  const files: FolderFile[] = [];
+  let seen = 0;
+  const walk = async (entry: FileSystemEntry): Promise<void> => {
+    if (seen++ > 2000) return;
+    if (entry.isFile) {
+      const file = entry as FileSystemFileEntry;
+      if (!SUPPORTED.test(file.name)) return;
+      try {
+        files.push({ name: file.name, path: entryPath(file), file: await fileFromEntry(file) });
+      } catch {
+        // An unreadable file is skipped; the rest of the folder still imports.
+      }
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const children = await directoryEntries((entry as FileSystemDirectoryEntry).createReader());
+    for (const child of children) await walk(child);
+  };
+  for (const entry of entries) await walk(entry);
+  return selectionFromFiles(folders.length === 1 ? folders[0].name : "Dropped files", files);
 }
 
 export function filesIn(nodes: FolderNode[], ids: Set<string>): FolderFile[] {

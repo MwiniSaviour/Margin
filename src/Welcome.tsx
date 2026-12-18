@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecent, listRecent, type RecentFile } from "./recent";
 import { CourseOrganizer } from "./CourseOrganizer";
 import { FolderReview } from "./CourseExplorer";
-import { folderFiles, type FolderSelection } from "./folderImport";
+import { droppedFolderSelection, folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
 import { PayPanel } from "./components/PayPanel";
 import { PurchaseHistoryPage } from "./components/PurchaseHistoryPage";
@@ -176,8 +176,53 @@ function CourseCard({
   const [addOpen, setAddOpen] = useState(false);
   const importMenu = useRef<HTMLDivElement>(null);
   const addFileMenu = useRef<HTMLDivElement>(null);
+  const dropDepth = useRef(0);
   useOutsideClose(importMenu, importOpen, () => setImportOpen(false));
   useOutsideClose(addFileMenu, addOpen, () => setAddOpen(false));
+
+  const hasFiles = (event: React.DragEvent) => Array.from(event.dataTransfer.types ?? []).includes("Files");
+  const startDrop = (event: React.DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dropDepth.current += 1;
+    setImportError("");
+    setDragging(true);
+  };
+  const leaveDrop = (event: React.DragEvent) => {
+    if (!hasFiles(event)) return;
+    dropDepth.current = Math.max(0, dropDepth.current - 1);
+    if (!dropDepth.current) setDragging(false);
+  };
+  const overDrop = (event: React.DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+  const dropFiles = async (event: React.DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dropDepth.current = 0;
+    setDragging(false);
+    const files = event.dataTransfer.files;
+    try {
+      const selection = await droppedFolderSelection(event.dataTransfer);
+      if (selection) {
+        const dropped = folderFiles(selection.tree);
+        if (!dropped.length) {
+          setImportError(`No PDF or PowerPoint files found in “${selection.name}”.`);
+          return;
+        }
+        setPendingFolder(selection);
+        setSelectedFiles(new Set(dropped.map(file => `file:${file.path}`)));
+        setImportOpen(false);
+        return;
+      }
+    } catch {
+      setImportError("Couldn't read that folder. Check access and try again.");
+      return;
+    }
+    if (files.length) importFiles(files);
+  };
 
   const saveName = () => {
     const name = draftName.trim();
@@ -235,7 +280,13 @@ function CourseCard({
   };
 
   return (
-    <article className={`library-course-card${expanded ? " expanded" : ""}${dragging ? " dragging" : ""}`}>
+    <article
+      className={`library-course-card${expanded ? " expanded" : ""}${dragging ? " dragging" : ""}`}
+      onDragEnter={startDrop}
+      onDragOver={overDrop}
+      onDragLeave={leaveDrop}
+      onDrop={dropFiles}
+    >
       <header className="library-course-head">
         <button className="library-course-title" aria-expanded={expanded} onClick={onToggle}>
           <span className="library-course-mark"><Icon name="book" size={17} /></span>
@@ -286,20 +337,7 @@ function CourseCard({
         <span><strong>{progress.dueCards}</strong> due</span>
       </div>
 
-      <div
-        className="library-import"
-        onDragEnter={event => { event.preventDefault(); setDragging(true); }}
-        onDragOver={event => event.preventDefault()}
-        onDragLeave={event => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-        }}
-        onDrop={event => {
-          event.preventDefault();
-          event.stopPropagation();
-          setDragging(false);
-          importFiles(event.dataTransfer.files);
-        }}
-      >
+      <div className="library-import">
         <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
           ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx"}
           onChange={event => importFiles(event.currentTarget.files)} />

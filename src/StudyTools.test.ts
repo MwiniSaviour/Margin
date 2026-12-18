@@ -581,6 +581,49 @@ describe("Test surface", () => {
     expect(container.textContent).not.toContain("Alpha is the term used on page 1.");
   });
 
+  it("shows the selected and correct answer text for reviewed examination questions", async () => {
+    const activePaper = { ...paperFor([mcq, objective]), id: "paper-active-choices", title: "Active paper", mode: "exam" as const, examType: "standard" as const };
+    await updateDocumentStudy("doc-review-choices", current => appendQuizAttempt({
+      ...current,
+      paper: activePaper,
+    }, attempt({
+      id: "review-choices", mode: "exam", examType: "standard", paperId: "paper-review-choices",
+      questions: [mcq, objective], answers: [1, "Wrong name"], correct: 0, total: 2,
+    })));
+    await mounting(null, { docId: "doc-review-choices", persist: true });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await click(button("Review"));
+    const questions = [...container.querySelectorAll(".study-review-question")];
+    expect(questions).toHaveLength(2);
+    expect(questions[0].querySelector(".study-review-choices span.correct")?.textContent).toContain("Alpha");
+    expect(questions[0].querySelector(".study-review-choices span.wrong")?.textContent).toContain("Beta");
+    expect(questions[1].textContent).toContain("Wrong name");
+    expect(questions[1].textContent).toContain("Mitosis");
+  });
+
+  it("opens an explanation directly below the reviewed question it belongs to", async () => {
+    const activePaper = { ...paperFor([mcq, objective]), id: "paper-active-explain", title: "Active paper", mode: "exam" as const, examType: "standard" as const };
+    await updateDocumentStudy("doc-review-explain", current => appendQuizAttempt({
+      ...current,
+      paper: activePaper,
+    }, attempt({
+      id: "review-explain", mode: "exam", examType: "standard", paperId: "paper-review-explain",
+      questions: [mcq, objective], answers: [0, "Mitosis"], correct: 2, total: 2,
+    })));
+    await mounting(null, { docId: "doc-review-explain", persist: true });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await click(button("Review"));
+    await click(button("Explain · page 1"));
+    const questions = [...container.querySelectorAll(".study-review-question")];
+    expect(questions[0].querySelector(".study-explain")).toBeTruthy();
+    expect(questions[0].textContent).toContain("Alpha is the term used on page 1.");
+    expect(questions[1].querySelector(".study-explain")).toBeNull();
+  });
+
   it("shows short End and Cancel controls and the paper title during a quiz", async () => {
     await mounting({ tab: "quiz", id: 1 }, { docId: "doc-quiz-controls" });
     await click(button("Start quiz"));

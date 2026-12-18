@@ -233,6 +233,37 @@ function keyAnswer(question: ExamQuestion): string {
   return question.answer ?? question.explanation;
 }
 
+interface ReviewChoice {
+  label: string;
+  text: string;
+  correct: boolean;
+  selected: boolean;
+}
+
+function reviewChoices(question: ExamQuestion, answer: TestAnswerValue): ReviewChoice[] | null {
+  if (question.kind === "mcq") {
+    const selected = typeof answer === "number" ? answer : null;
+    const correct = question.correctIndex ?? -1;
+    return (question.options ?? []).map((text, index) => ({
+      label: String.fromCharCode(65 + index),
+      text,
+      correct: index === correct,
+      selected: index === selected,
+    }));
+  }
+  if (question.kind === "truefalse") {
+    const selected = typeof answer === "boolean" ? (answer ? 0 : 1) : null;
+    const correct = question.correctBoolean === undefined ? -1 : question.correctBoolean ? 0 : 1;
+    return ["True", "False"].map((text, index) => ({
+      label: "",
+      text,
+      correct: index === correct,
+      selected: index === selected,
+    }));
+  }
+  return null;
+}
+
 export interface ExplainDetail {
   answer: string;
   explanation: string;
@@ -1034,8 +1065,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     </Modal>, document.body) : null;
 
   const visibleQuestions = reviewing && reviewAttempt ? reviewQuestions : runningTest ? runningQuestions : questions;
-  const explainPanel = explainIndex !== null && visibleQuestions[explainIndex] ? (() => {
-    const question = visibleQuestions[explainIndex];
+  const explanationFor = (index: number) => {
+    if (explainIndex !== index) return null;
+    const question = visibleQuestions[index];
+    if (!question) return null;
     const detail = explainFor(question, reviewAttempt?.scoreResults.find(result => result.questionId === question.id));
     return (
       <div className="study-explain" role="status">
@@ -1047,14 +1080,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             <Icon name="file" size={13} /> page {detail.page}
           </button>
           {onContinueInAskAI && (
-            <button className="link small" onClick={() => onContinueInAskAI(handoff(question, explainIndex))}>
+            <button className="link small" onClick={() => onContinueInAskAI(handoff(question, index))}>
               <Icon name="sparkle" size={13} /> Continue in Ask AI
             </button>
           )}
         </div>
       </div>
     );
-  })() : null;
+  };
 
   const currentQuestion = visibleQuestions[questionIndex];
   const examQuestion = currentQuestion && isExamQuestion(currentQuestion) ? currentQuestion : null;
@@ -1244,6 +1277,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               <strong>{reviewAttempt.correct} of {reviewAttempt.total} marks</strong>
               {reviewQuestions.map((question, index) => {
                 const result = reviewAttempt.scoreResults.find(item => item.questionId === question.id);
+                const given = reviewAnswers[index];
+                const choices = isExamQuestion(question) ? reviewChoices(question, given) : null;
+                const image = given && typeof given === "object" && "dataUrl" in given ? given : null;
+                const typed = typeof given === "string" ? given : image?.text ?? "";
                 return (
                   <div key={question.id} className="study-review-question">
                     <p>{index + 1}. {question.prompt}</p>
@@ -1254,21 +1291,41 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                             : reviewAnswers[index] === choiceIndex ? "wrong" : ""}>{String.fromCharCode(65 + choiceIndex)} · {choice}</span>
                         ))}
                       </div>
+                    ) : choices?.length ? (
+                      <>
+                        <div className="study-review-choices">
+                          {choices.map((choice, choiceIndex) => (
+                            <span key={choiceIndex} className={choice.correct ? "correct" : choice.selected ? "wrong" : ""}>
+                              {choice.label ? `${choice.label} · ` : ""}{choice.text}
+                            </span>
+                          ))}
+                        </div>
+                        {!choices.some(choice => choice.selected) && (
+                          <div className="study-review-answer"><small>No answer selected.</small></div>
+                        )}
+                        {result && (
+                          <div className="study-review-answer">
+                            <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>
+                          </div>
+                        )}
+                      </>
                     ) : (
-                      <div className="study-review-answer">
-                        <small>{reviewAnswers[index] === null || reviewAnswers[index] === undefined ? "No answer"
-                          : typeof reviewAnswers[index] === "object" ? "Image answer"
-                            : String(reviewAnswers[index])}</small>
-                        {result && <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>}
-                      </div>
+                      <>
+                        {image && <img className="study-review-image" src={image.dataUrl} alt="Your answer" />}
+                        <div className="study-review-answer">
+                          <small>{image ? `Your answer: image${typed.trim() ? ` · ${typed}` : ""}` : typed.trim() ? `Your answer: ${typed}` : "No answer"}</small>
+                          {isExamQuestion(question) && question.kind === "objective" && question.answer ? <small>Correct answer: {question.answer}</small> : null}
+                          {result && <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>}
+                        </div>
+                      </>
                     )}
                     <button className="link small" aria-expanded={explainIndex === index} onClick={() => setExplainIndex(explainIndex === index ? null : index)}>
                       <Icon name="file" size={13} /> Explain · page {question.page}
                     </button>
+                    {explanationFor(index)}
                   </div>
                 );
               })}
-              {explainPanel}
               {onContinueInAskAI && explainIndex === null && reviewQuestions[0] && (
                 <button className="link small" onClick={() => onContinueInAskAI(handoff(reviewQuestions[0], 0))}>
                   <Icon name="sparkle" size={13} /> Continue in Ask AI

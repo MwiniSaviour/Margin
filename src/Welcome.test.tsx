@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { updateStudyWorkspace } from "./study";
 import { Welcome } from "./Welcome";
 
 const insightsState = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }));
@@ -46,7 +47,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const mount = async () => {
+type WelcomeProps = Parameters<typeof Welcome>[0];
+
+const mount = async (overrides: Partial<WelcomeProps> = {}) => {
   await act(async () => {
     root.render(createElement(Welcome, {
       active: true,
@@ -63,6 +66,7 @@ const mount = async () => {
       onQuickAdd: vi.fn(),
       onSample: vi.fn(),
       loading: false,
+      ...overrides,
     }));
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -251,5 +255,40 @@ describe("library home page", () => {
     await act(async () => { (button as HTMLButtonElement).click(); });
     expect(container.textContent).toContain("Your course library");
     expect(container.querySelector(".library-empty")).toBeTruthy();
+  });
+
+  it("drops files on the whole course card into that course and lets the event reach the page", async () => {
+    await updateStudyWorkspace(() => ({
+      id: "workspace",
+      courses: [{ id: "course-drop", name: "Digital Logic", documents: [], links: [] }],
+    }));
+    const onImportToCourse = vi.fn();
+    await mount({ onImportToCourse });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const myCourse = [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === "My Course") as HTMLButtonElement;
+    await act(async () => { myCourse.click(); });
+    const card = container.querySelector(".library-course-card") as HTMLElement;
+    const files = [new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })];
+    const dataTransfer = { types: ["Files"], files, items: [] };
+    const enter = new Event("dragenter", { bubbles: true, cancelable: true });
+    Object.defineProperty(enter, "dataTransfer", { value: dataTransfer });
+    await act(async () => { card.dispatchEvent(enter); });
+    expect(card.classList.contains("dragging")).toBe(true);
+
+    let bubbled = false;
+    const onWindowDrop = () => { bubbled = true; };
+    window.addEventListener("drop", onWindowDrop);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: dataTransfer });
+    await act(async () => {
+      card.dispatchEvent(drop);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    window.removeEventListener("drop", onWindowDrop);
+
+    expect(onImportToCourse).toHaveBeenCalledWith("course-drop", files);
+    expect(card.classList.contains("dragging")).toBe(false);
+    expect(bubbled).toBe(true);
+    await updateStudyWorkspace(() => ({ id: "workspace", courses: [] }));
   });
 });

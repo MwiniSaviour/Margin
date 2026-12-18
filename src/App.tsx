@@ -2074,12 +2074,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     };
     const start = () => (internal = true);
     const end = () => (internal = false);
+    const hasCourseOrOrganizerTarget = (e: DragEvent) =>
+      !!(e.target as Element)?.closest?.(".sidebar-organizer, .library-course-card");
     const enter = (e: DragEvent) => {
       if (focusedImageDrop(e)) { e.preventDefault(); setDragging(false); return; }
       if (!hasFiles(e)) return;
       e.preventDefault();
       depth++;
-      setDragging(!(e.dataTransfer?.types.includes("Files") && (e.target as Element)?.closest?.(".sidebar-organizer")));
+      setDragging(!(e.dataTransfer?.types.includes("Files") && hasCourseOrOrganizerTarget(e)));
     };
     const leave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
@@ -2105,7 +2107,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      if (e.dataTransfer?.files.length && (e.target as Element)?.closest?.(".sidebar-organizer")) return;
+      if (e.dataTransfer?.files.length && hasCourseOrOrganizerTarget(e)) return;
       const files = e.dataTransfer?.files;
       const url = !files?.length && e.dataTransfer ? droppedUrl(e.dataTransfer) : null;
       if (files?.length) openFiles(files);

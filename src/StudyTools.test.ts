@@ -6,6 +6,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
 import { pagesFromDocumentText } from "./documentText";
+import { achievementBand, achievementFor } from "./TestAchievementCard";
 import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
@@ -196,6 +197,59 @@ describe("attempt filtering", () => {
     expect(filterTestAttempts(attempts, "quiz").map(item => item.id)).toEqual(["attempt-1"]);
     expect(filterTestAttempts(attempts, "exam", "basic").map(item => item.id)).toEqual(["exam-basic"]);
     expect(filterTestAttempts(attempts, "exam", "standard").map(item => item.id)).toEqual(["exam-standard"]);
+  });
+});
+
+describe("test achievement bands", () => {
+  it("maps every score band to its metal, grade and classification", () => {
+    expect(achievementBand(100)).toMatchObject({ tier: "platinum", grade: "A+", classification: "Distinction" });
+    expect(achievementBand(95)).toMatchObject({ tier: "platinum", grade: "A+", classification: "Distinction" });
+    expect(achievementBand(94)).toMatchObject({ tier: "gold", grade: "A+", classification: "Distinction" });
+    expect(achievementBand(90)).toMatchObject({ tier: "gold", grade: "A+", classification: "Distinction" });
+    expect(achievementBand(89)).toMatchObject({ tier: "silver", grade: "A", classification: "Distinction" });
+    expect(achievementBand(80)).toMatchObject({ tier: "silver", grade: "A", classification: "Distinction" });
+    expect(achievementBand(79)).toMatchObject({ tier: "bronze", grade: "B", classification: "Merit" });
+    expect(achievementBand(70)).toMatchObject({ tier: "bronze", grade: "B", classification: "Merit" });
+    expect(achievementBand(69)).toMatchObject({ tier: "steel", grade: "C", classification: "Pass" });
+    expect(achievementBand(60)).toMatchObject({ tier: "steel", grade: "C", classification: "Pass" });
+    expect(achievementBand(59)).toMatchObject({ tier: "slate", grade: "F", classification: "Needs work" });
+    expect(achievementBand(0)).toMatchObject({ tier: "slate", grade: "F", classification: "Needs work" });
+  });
+
+  it("summarises total marks and each recorded section", () => {
+    const result = achievementFor(attempt({
+      mode: "exam",
+      examType: "standard",
+      correct: 8,
+      total: 10,
+      sectionScores: {
+        objective: { correct: 6, total: 8 },
+        theory: { correct: 2, total: 2 },
+      },
+    }));
+    expect(result.band).toMatchObject({ tier: "silver", grade: "A", classification: "Distinction" });
+    expect(result.kindLabel).toBe("Exam accomplishment");
+    expect(result.metrics).toEqual([
+      expect.objectContaining({ id: "total", label: "Total Score", correct: 8, total: 10, percent: 80, value: "80%" }),
+      expect.objectContaining({ id: "objective", label: "Objective", correct: 6, total: 8, percent: 75, value: "6/8" }),
+      expect.objectContaining({ id: "theory", label: "Theory", correct: 2, total: 2, percent: 100, value: "2/2" }),
+    ]);
+  });
+
+  it("derives section marks for older attempts without stored section scores", () => {
+    const result = achievementFor(attempt({
+      questions: [mcq, objective],
+      answers: [0, "Mitosis"],
+      correct: 2,
+      total: 2,
+      sectionScores: {},
+    }));
+    expect(result.band.tier).toBe("platinum");
+    expect(result.kindLabel).toBe("Quiz accomplishment");
+    expect(result.metrics).toEqual([
+      expect.objectContaining({ id: "total", value: "100%" }),
+      expect.objectContaining({ id: "objective", label: "Objective", correct: 2, total: 2, value: "2/2" }),
+    ]);
   });
 });
 
@@ -815,21 +869,78 @@ describe("Test surface", () => {
     expect(button("Clear drawing")).toBeTruthy();
   });
 
-  it("End scores and records the attempt, then opens review", async () => {
+  it("End scores and records the attempt, shows its achievement, and opens review only on request", async () => {
     await mounting({ tab: "quiz", id: 1 }, { docId: "doc-end-control", persist: true });
     await settle();
     await click(button("Start quiz"));
     await click(button("Alpha"));
     await click(button("End"));
     await settle();
-    expect(container.textContent).toContain("1 of 1 marks");
+    const card = container.querySelector(".test-achievement");
+    expect(card?.getAttribute("data-tier")).toBe("platinum");
+    expect(card?.querySelector(".ach-grade")?.textContent).toBe("A+");
+    expect(card?.querySelector(".ach-classification")?.textContent).toBe("Distinction");
+    expect(card?.querySelector(".ach-marks strong")?.textContent).toBe("1/1");
+    expect(card?.querySelector(".ach-marks")?.getAttribute("aria-label")).toBe("1/1 correct");
+    expect(card?.textContent).toContain("Quiz accomplishment");
     expect(button("Retake")).toBeTruthy();
+    expect(container.querySelector(".study-review")).toBeNull();
     const saved = await getDocumentStudy("doc-end-control");
     expect(saved.quizHistory).toHaveLength(1);
     expect(saved.quizHistory[0]).toMatchObject({ correct: 1, total: 1 });
     expect(saved.activeTest).toBeNull();
     const activities = await getStudyActivities();
     expect(activities.filter(activity => activity.docId === "doc-end-control" && activity.kind === "quiz")).toHaveLength(1);
+    await click(button("Review answers"));
+    expect(container.querySelector(".study-review")).toBeTruthy();
+    expect(container.textContent).toContain("1 of 1 marks");
+  });
+
+  it("shows a past examination's achievement when its card is selected without opening review", async () => {
+    await updateDocumentStudy("doc-achievement-select", current => appendQuizAttempt(current, attempt({
+      id: "past-exam",
+      mode: "exam",
+      examType: "standard",
+      questions: [mcq, essay],
+      answers: [0, "A developed answer."],
+      correct: 8,
+      total: 10,
+      sectionScores: {
+        objective: { correct: 6, total: 8 },
+        theory: { correct: 2, total: 2 },
+      },
+    })));
+    await mounting(null, { docId: "doc-achievement-select", persist: true });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    expect(container.querySelector(".test-achievement")).toBeNull();
+    expect(container.textContent).not.toContain("Performance & insights");
+    const select = container.querySelector<HTMLButtonElement>(".study-quiz-history-select");
+    expect(select?.getAttribute("aria-pressed")).toBe("false");
+    await click(select ?? undefined);
+    const card = container.querySelector(".test-achievement");
+    expect(card?.getAttribute("data-tier")).toBe("silver");
+    expect(card?.querySelector(".ach-grade")?.textContent).toBe("A");
+    expect(card?.querySelector(".ach-classification")?.textContent).toBe("Distinction");
+    expect(card?.querySelector(".ach-marks strong")?.textContent).toBe("8/10");
+    expect(card?.querySelector(".ach-marks")?.getAttribute("aria-label")).toBe("8/10 correct");
+    expect(card?.textContent).toContain("Exam accomplishment");
+    expect(card?.textContent).toContain("Objective");
+    expect(card?.textContent).toContain("Theory");
+    expect(container.querySelector(".study-review")).toBeNull();
+    expect(select?.getAttribute("aria-pressed")).toBe("true");
+    await click(button("Review"));
+    expect(container.querySelector(".study-review")).toBeTruthy();
+  });
+
+  it("does not render a global performance summary in examination mode", async () => {
+    const examPaper = { ...paperFor([mcq]), mode: "exam" as const, examType: "standard" as const };
+    await mounting({ tab: "exam", id: 1 }, { docId: "doc-no-insights", paper: examPaper });
+    await settle();
+    expect(container.querySelector(".study-insights")).toBeNull();
+    expect(container.textContent).not.toContain("Performance & insights");
   });
 
   it("Cancel confirmation abandons the active test without recording history", async () => {

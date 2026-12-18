@@ -7,6 +7,7 @@ import { DrawingPad } from "./DrawingPad";
 import { playAlert, primeAudio } from "./sounds";
 import { Modal } from "./Dialogs";
 import { InlineTestHelp, type InlineTestHelpRequest } from "./InlineTestHelp";
+import { TestAchievementCard } from "./TestAchievementCard";
 import { createPortal } from "react-dom";
 import {
   blueprintKeyFor,
@@ -34,15 +35,12 @@ import {
   emptyDocumentStudy,
   ensureSummaryWindows,
   getDocumentStudy,
-  getStudyActivities,
   normalizeTestAttempt,
   recordStudyActivity,
-  studyInsights,
   updateDocumentStudy,
   type ActiveTestSession,
   type DocumentStudy,
   type ImageAnswer,
-  type StudyInsights,
   type StudyQuestion,
   type SummarySection,
   type TestAnswerValue,
@@ -89,7 +87,6 @@ export interface TestLabels {
   end: string;
   cancel: string;
   lastResult: string;
-  insights: string;
 }
 
 export function testLabels(mode: TestMode): TestLabels {
@@ -101,7 +98,6 @@ export function testLabels(mode: TestMode): TestLabels {
     end: "End",
     cancel: "Cancel",
     lastResult: "Last result",
-    insights: "Performance & insights",
   } : {
     mode: "Practice examination",
     start: "Start examination",
@@ -110,7 +106,6 @@ export function testLabels(mode: TestMode): TestLabels {
     end: "End",
     cancel: "Cancel",
     lastResult: "Last result",
-    insights: "Performance & insights",
   };
 }
 
@@ -516,7 +511,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   useEffect(() => {
     setInlineHelp(null);
   }, [docId, tab, questionIndex, runningTest, reviewing, mode, examType, reviewAttempt?.id, explainIndex]);
-  const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
   const labels = testLabels(mode);
   const selectedPages = parseTestPageRange(pageFrom, pageTo, pdf.numPages);
@@ -695,14 +689,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (!study) return;
     setSummaryIndex(index => Math.min(Math.max(0, index), Math.max(0, study.summaries.length - 1)));
   }, [study?.summaries.length]);
-
-  useEffect(() => {
-    let active = true;
-    void getStudyActivities().then(list => {
-      if (active) setInsights(studyInsights(list, new Set([docId])));
-    }).catch(() => { if (active) setInsights(null); });
-    return () => { active = false; };
-  }, [docId, reviewAttempt?.id]);
 
   const restoreActiveTest = (session: ActiveTestSession) => {
     const now = Date.now();
@@ -1167,7 +1153,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     runningTestRef.current = false;
     setReviewAttempt(attempt);
     setRunningTest(false);
-    setReviewing(true);
+    setReviewing(false);
   };
 
   const advanceTest = () => {
@@ -1197,6 +1183,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setRunningTest(false);
     setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
+  };
+
+  const selectHistory = (attempt: TestAttempt) => {
+    setMode(attempt.mode);
+    setExamType(attempt.examType);
+    setReviewAttempt(attempt);
+    setRunningTest(false);
+    setReviewing(false);
+    setExplainIndex(null); setHintOpen(false);
+    setInlineHelp(null);
   };
 
   const deleteAttempt = (id: string) => {
@@ -1335,11 +1331,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         <small>{attempts.length} taken</small>
       </div>
       {attempts.map(attempt => (
-        <div className="study-quiz-history-row" key={attempt.id}>
-          <div>
+        <div className={`study-quiz-history-row${reviewAttempt?.id === attempt.id ? " selected" : ""}`} key={attempt.id}>
+          <button type="button" className="study-quiz-history-select" aria-pressed={reviewAttempt?.id === attempt.id}
+            onClick={() => selectHistory(attempt)}>
             <strong>{attempt.correct} of {attempt.total} marks</strong>
             <small>{new Date(attempt.completedAt).toLocaleDateString()} · {Math.max(1, Math.round(attempt.durationMs / 1000))}s</small>
-          </div>
+          </button>
           <div className="study-quiz-history-actions">
             <button className="link small" onClick={() => reviewHistory(attempt)}>Review</button>
             <button className="link small" onClick={() => retakeAttempt(attempt)}>Retake</button>
@@ -1347,18 +1344,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           </div>
         </div>
       ))}
-    </div>
-  ) : null;
-
-  const insightsPanel = mode === "exam" && insights ? (
-    <div className="study-insights">
-      <strong>{labels.insights}</strong>
-      <div className="study-insight-grid">
-        <span>Exam accuracy <strong>{insights.examAccuracy === null ? "—" : `${insights.examAccuracy}%`}</strong></span>
-        <span>Entrance <strong>{insights.examByType.basic.accuracy === null ? "—" : `${insights.examByType.basic.accuracy}%`}</strong></span>
-        <span>Standard <strong>{insights.examByType.standard.accuracy === null ? "—" : `${insights.examByType.standard.accuracy}%`}</strong></span>
-        <span>Image-scored <strong>{insights.imageScoringCount}</strong></span>
-      </div>
     </div>
   ) : null;
 
@@ -1467,7 +1452,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               </div>
             </div>
           )}
-          {!runningTest && insightsPanel}
           {displayProgress !== null && displayProgress < 100 ? (
             <p className="study-generating" role="status">
               Generating your {mode === "exam" ? "examination" : "quiz"}: {displayProgress}%.
@@ -1585,6 +1569,17 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   )}
                 </>
               )}
+            </div>
+          ) : !runningTest && !reviewing && reviewAttempt ? (
+            <div className="study-achievement-view">
+              <TestAchievementCard attempt={reviewAttempt} onReview={() => reviewHistory(reviewAttempt)} />
+              <div className="study-achievement-links">
+                <button type="button" className="link small" disabled={busy || generating || displayProgress !== null}
+                  onClick={() => retakeAttempt(reviewAttempt)}>Retake</button>
+                <button type="button" className="link small" disabled={busy || generating || displayProgress !== null}
+                  onClick={() => void generateTest()}>{labels.makeNew}</button>
+              </div>
+              {historyList}
             </div>
           ) : !runningTest && !reviewing && questions.length === 0 ? (
             <div className="study-tool-empty">

@@ -6,102 +6,130 @@ Date: 2026-12-18
 
 Small local models such as `qwen2.5:1.5b` generate objective questions whose answer keys and explanations can be wrong. In the reported case, the question asks for the hexadecimal equivalent of binary `101101101`; the options are `273`, `270`, `269`, and `267`, while the true value is `365` (`0x16D`). The explanation claims `267`, and no option is correct.
 
-The current pipeline does not catch this class of error:
+The current pipeline does not catch this class of error and is slower than necessary:
 
-- `parseQuestion` checks shape, option uniqueness, and key/option agreement, but never checks whether the answer is true (`src/examSchema.ts:412`).
-- `parseQuestion` can accept a key that agrees with `correctAnswer` while the explanation names a different option, because the explanation is only consulted when no explicit answer exists (`src/examSchema.ts:438`).
-- The critique pass asks the same model to review its own paper while the key and explanation are visible (`src/AiPanel.tsx:266`), so a weak model can repeat the same mistake.
+- `parseQuestion` checks shape, option uniqueness, and key/option agreement, but never checks whether the answer is supported by the source (`src/examSchema.ts:412`).
+- `parseQuestion` can hide a bad key by letting `correctAnswer` or the explanation override `correctIndex`, so contradicting signals are silently reconciled (`src/examSchema.ts:438`).
+- `ungroundedExamQuestions` only checks term overlap with the document, not whether the source quote is real or states the answer (`src/examGrounding.ts:15`).
+- After every generated paper, the app asks the same model to critique its own paper while the key and explanation are visible (`src/AiPanel.tsx:266`, `src/AiPanel.tsx:311`). That is an extra full model call, it slows local generation, and a weak model can repeat the same mistake.
 - After answering, the feedback UI colors only the selected option and shows the free-form explanation (`src/StudyTools.tsx:1486`, `src/StudyTools.tsx:1546`). It does not reliably lead with the correct answer, and it does not reveal the correct option when the learner chose a wrong one.
 - The review Explain panel shows the explanation before the answer (`src/StudyTools.tsx:1362`).
 
 ## Goals
 
-- Independently verify every AI-generated objective question (`mcq`, `truefalse`, `objective`) before the paper is exposed.
-- Require objective answers to be explicitly supported by a verbatim source quote, so low-capability models are not trusted to compute or infer answers.
-- Repair or replace a failed question once; if it still fails, silently drop it and continue with a shorter paper.
-- Never expose or let the learner start partially generated questions that may later be removed by verification.
+- Validate every AI-generated objective answer before the paper is exposed using **instant deterministic source checks**, not an extra model call.
+- Require each answer to be explicitly stated in a verbatim source quote: for MCQ, the correct option text must appear in that quote; for short-answer items, the answer must appear in that quote.
+- Reject conflicting MCQ signals instead of silently choosing one. The supplied `correctIndex`, `correctAnswer`, explanation, and source quote must agree.
+- Remove the existing same-model critique call from exam generation so the normal path makes **one model call instead of two**.
+- If validation fails, make one batched replacement request for the failed questions; if they still fail, drop them and continue with a shorter paper.
+- Keep early start and streaming progress: deterministic checks run locally on each completed streamed question, so no verification waiting stage is added.
 - Render a green “The correct answer is …” lead from the structured answer key before the explanation, in both feedback and review.
 - Highlight the correct option after answering, even when the learner selected a wrong option.
-- Preserve existing study records, scoring rubrics, theory/essay/drawing handling, and saved-paper compatibility.
+- Preserve existing study records, scoring rubrics, saved-paper compatibility, and theory/essay/drawing handling.
 
 ## Out of Scope
 
 - Retroactively verifying or rewriting already-saved papers and quiz history.
-- Verifying theory, essay, or drawing questions, which have no single answer key; their rubric scoring is unchanged.
+- Model-based answer verification. A same-model verifier would add another slow call and still share the generator's blind spots.
+- Generating `truefalse` items with AI. A true/false claim cannot be deterministically verified from a source quote without a semantic model call, so new AI papers use `mcq` and `objective` for objective items instead. Saved papers and the deterministic fallback may still contain and render `truefalse` items.
+- Verifying theory, essay, or drawing answers, which have no single answer key; their rubric scoring is unchanged.
 - Adding deterministic math/calculator tools. Calculation-only questions are rejected for low-capability models unless the source states the answer.
-- Changing the existing provider/model settings, web search, or local model catalog.
+- Changing provider/model settings, web search, or the local model catalog.
 - Adding a model-evaluation benchmark script. The reported screenshot becomes a regression fixture instead.
 
-## Independent Verification
+## Deterministic Source Validation
 
-### Pipeline Position
+### Pipeline Position and Cost
 
-Verification runs after the paper has passed the existing parse, blueprint, grounding, page/prompt diversity, and critique/repair stages. It is the final gate before a paper is resolved and shown. Because it runs after critique repair, a later critique repair cannot reintroduce an unverified question.
+Validation runs after the paper passes the existing parse, blueprint, source-grounding, and page/prompt diversity checks, and before the paper is resolved or exposed. There is no critique stage and no verifier request.
 
-For each objective question:
+The normal path is one generation call plus synchronous local checks. A failed check may trigger one batched replacement call; a repaired paper is validated again. Thus the normal case is faster than today's paper-plus-critique flow, and the worst case is no slower than today's flow.
 
-1. Build a sanitized verification request containing only:
-   - the question prompt and marks/kind metadata needed to answer;
-   - the options in a rotated order derived from the question id;
-   - the page number and source context from the original document.
-2. Do not include `correctIndex`, `correctAnswer`, the generated explanation, the generated `source` phrase as an answer hint, or any generator reasoning in the verification request. The verifier must solve the question independently from the source.
-3. Run the verifier through the existing provider/model route so it works offline with a small local model. Use a smaller output budget than paper generation.
-4. Parse the verifier result deterministically. A failed check is either a model disagreement or an unusable verifier response.
+Precompute the normalized document text once per generation and reuse it for partial and final validation. Validation never calls the provider. `parsePartialExamPaper` already runs as text streams, so applying the same local check to completed partial questions adds no network latency.
 
-### Verifier Output
+### Source Quote Rules
 
-Add a dedicated `{ kind: "verify" }` response format to the prompt builder and the desktop request type. The verifier returns exactly one JSON object:
+Every new AI-generated question, including theory/essay/drawing, must have a `source` that is the exact supporting text from the document:
 
-```json
-{
-  "supported": true,
-  "answer": "exact option text",
-  "evidence": "verbatim sentence or phrase copied from the source",
-  "confidence": "high",
-  "reason": "short justification"
-}
-```
+- `source` must be a contiguous verbatim substring of the supplied document text after case, Unicode, quote-style, dash-style, and whitespace normalization. Wrapping quote marks are ignored.
+- The quote must contain at least 12 non-whitespace characters. Ellipses, page markers such as `(p. 3)`, and paraphrases are rejected.
+- `source` must not be the question prompt itself or fall back to the prompt/explanation when the model omitted the quote. Change the new-paper parser so a missing `source` fails instead of using those fallbacks.
+- The existing `source` field is reused; no new output field is added.
 
-Rules:
+### Question Checks
 
-- For `mcq`, `answer` must be the exact text of one presented option, not a bare letter.
-- For `truefalse`, `answer` is `True` or `False`.
-- For `objective`, `answer` is the short answer phrase.
-- `evidence` must be copied verbatim and contiguously from the document text, with no ellipses or paraphrase.
-- `supported` is `true` only when the source itself states or directly supports the answer. If the answer requires calculation or outside knowledge that the source does not state, `supported` is `false` and `answer` is `none`.
-- If none or more than one option is supported, `supported` is `false`.
+`src/examValidation.ts` exposes a deterministic validator that returns either `{ ok: true }` or `{ ok: false, reason }` for one question, plus a paper-level helper that collects all failed indexes and reasons.
 
-### Deterministic Acceptance
+**All kinds**
 
-A question passes only when all checks pass:
+- The source quote passes the verbatim-source rules above.
+- For non-objective kinds, existing kind/rubric/blueprint checks remain the only answer checks.
 
-- `supported` is `true` and `confidence` is `high` or `medium`.
-- `evidence` is non-empty, has at least 12 non-whitespace characters, and appears in the document text supplied to generation after case/whitespace normalization; page markers and ellipses are not accepted.
-- The MCQ answer text maps to exactly one presented option, and mapping the rotation back yields the stored resolved key.
-- A true/false answer matches the stored boolean key.
-- An objective short answer matches the stored answer after existing answer normalization.
-- The stored `correctIndex`, `correctAnswer`, and explanation do not contradict each other. Existing key reconciliation remains the first pass; verification must use the same resolved key the UI and scoring use.
-- For MCQ, the resolved key must be a valid option index.
+**MCQ**
 
-### Repair and Drop
+- The parser treats `correctIndex` as authoritative instead of replacing it from another field. For newly parsed papers, any disagreement fails the question:
+  - `correctAnswer`, when present, must map to exactly one option and equal the key;
+  - the explanation must not positively mention any option other than the key;
+  - the explanation may mention the key or mention no option by letter/text.
+- The source quote must positively mention exactly one option, using the existing boundary- and negation-aware option matching. That option must be the stored key. A quote that names no option, names multiple options, or names a different option fails.
+- This catches the reported case: the options `273/270/269/267` do not appear in the source about `365`; a fabricated quote is not in the document; and a key/option mismatch fails the agreement check.
+- Numeric matching must respect boundaries so option `2` is not found inside `267`, and `267` is not found inside `270`.
 
-- If a question fails because the verifier disagrees or evidence is missing, send one targeted replacement request containing only that question, the source context, and the specific failure reason. Ask for a corrected question of the same kind and marks whose answer is stated directly in the source, with valid options and an explanation that does not contradict the key.
-- Re-run the full verification check on the replacement.
-- If the replacement still fails, drop the question silently. Recompute `totalMarks` and `blueprint`; reassign question ids so they remain contiguous.
-- If some questions survive, show the shorter paper. If none survive, fail generation with a clear error instead of showing an empty paper.
-- If the verifier response itself is unusable, retry the verifier once; if it is still unusable, drop the question without a replacement request.
-- Provider transport errors or cancellation fail/cancel the generation; they must not silently drop every question.
-- Verification runs through the existing request lifecycle so Stop, closing the panel, or switching away cancels the active check.
+**Objective short answer**
 
-### Prompt Hardening
+- The normalized answer must appear as a boundary-delimited phrase in the source quote.
+- The answer must be non-empty and the source quote must be present.
 
-Update both the full and compact exam instructions to require that every answer is explicitly stated in the source. Questions that require calculation or outside knowledge must not be generated; numeric questions are allowed only when the source states the result. The generator prompt also tells the model not to start the explanation with “The correct answer is …”; the UI renders that lead instead. Verification, not prompt wording, is the enforcement layer.
+**True/false**
 
-### Exposure and Progress
+- New AI-generated `truefalse` questions fail validation with a reason telling the repair pass to use `mcq` or `objective` instead. This prevents serving unverified true/false items without paying for a model call.
+- The parser, UI lead, and saved-paper handling continue to support `truefalse` from older papers and deterministic fallback content.
 
-- Do not forward partial streamed questions as startable paper content for verified AI-generated papers. The learner may start only after verification completes.
-- Show a checking stage such as “Checking question X of N” while verification runs.
-- Preserve existing progress indicators and error states. If generation is stopped while partial unverified questions exist, do not offer those unverified questions as a paper.
+### Why This Does Not Trade Accuracy for Speed
+
+- The old critique was a same-model extra call with the key visible; removing it removes a slow, unreliable check.
+- The deterministic check is stricter for source-stated answers: the quote must actually exist in the document, must contain the answer, and must not contain a competing option. The reported wrong-key item cannot pass.
+- Key/explanation contradictions now fail instead of being reconciled silently.
+- True/false generation is restricted rather than served unverified.
+- Prompt hardening reduces the number of items that need repair. The model is still required to answer only from explicitly stated source facts.
+
+## Removing the Model Critique
+
+- Remove the critique phase from the exam response pipeline. After parsing and deterministic validation pass, resolve the paper directly.
+- Remove the critique prompt/request helpers and the `{ kind: "critique" }` response-format usage from the exam flow, and update prompt/request tests. Keep `examPaperTranscript` because the study UI uses it for context.
+- `reviewNotes` comes only from deterministic parsing and validation notes; there are no model-written review notes.
+- A valid quiz normally makes one `ask` call. This is the deliberate speed improvement.
+
+## Repair and Drop
+
+- If one or more questions fail validation and the request has not already used its repair attempt, send one repair request containing all failed question numbers, their prompts/kinds, the specific failure reasons, and the instruction to keep the same paper order and replace only those questions with source-stated items. The request uses the existing exam response format and returns a corrected full paper.
+- Re-run parse, blueprint, grounding, pages/prompt diversity, and deterministic validation on the repaired paper.
+- If the repair response is unusable (invalid JSON, wrong structure, or transport failure), fall back to the original paper with the failed questions removed instead of failing the whole generation.
+- If any questions still fail after repair, drop those questions silently.
+- Do not renumber surviving questions. Keep each question's original `question-N` id so an early-started partial paper keeps stable ids when the final paper arrives; gaps in ids are allowed.
+- Recompute `totalMarks` and `blueprint` after drops. The paper may be shorter than requested.
+- If no questions survive, fail generation with a clear error instead of showing an empty paper.
+- If drops leave a standard paper without both objective and theory content (or otherwise violate the section blend), fail generation with a clear error instead of showing an invalid paper.
+- Provider transport errors and Stop/close behavior remain as today: they fail or cancel the generation rather than silently dropping questions.
+
+## Prompt Hardening
+
+Update both full and compact exam instructions:
+
+- Set `source` to a concise exact sentence or phrase copied from the document that explicitly states the answer, within the existing 300-character field limit. For MCQ, the correct option text must appear in that quote. Do not paraphrase, use ellipses, or include page markers in `source`.
+- Questions that require calculation or outside knowledge must not be generated; numeric questions are allowed only when the source states the result.
+- For MCQ, `correctAnswer` must be the exact option text and must agree with `correctIndex`. The explanation must not name a different option.
+- Use only `mcq` and `objective` for objective items in newly generated AI papers; do not emit `truefalse`.
+- Do not start the explanation with “The correct answer is …”; the UI renders that lead from the structured key.
+- Do not add new fields or change the JSON shape. The `source` field already exists.
+
+The prompt encourages compliant output, but deterministic validation is the enforcement layer.
+
+## Exposure and Progress
+
+- Keep the existing streaming progress indicator and early start. No “Checking question X of N” stage is added.
+- Filter partial streamed papers with the same deterministic validator before passing them to `onPartial`; only validated questions are exposed for early start.
+- Keep question ids stable across partial and final papers so early-started questions are not duplicated or renumbered when the final paper arrives.
 - Existing saved papers remain readable and keep their stored keys; no migration or retroactive check is performed.
 
 ## Explanation Lead and Option Highlighting
@@ -111,7 +139,7 @@ Update both the full and compact exam instructions to require that every answer 
 Add a small helper that derives the lead from the structured key, not from model prose:
 
 - MCQ: `The correct answer is D — 267.` (or `The correct answer is D.` when the option text is empty).
-- True/false: `The correct answer is True.` / `The correct answer is False.`.
+- True/false: `The correct answer is True.` / `The correct answer is False.` for saved or fallback items.
 - Objective short answer: `The correct answer is <answer>.`.
 - Local deterministic quiz questions use the choice at the stored answer index in the same form.
 - Written, essay, and drawing items have no single correct answer; do not render a “correct answer” lead. Keep their existing explanation and criteria presentation.
@@ -134,32 +162,45 @@ After `answer !== null` in the running quiz, mark options as follows:
 
 Apply the same rule to true/false buttons. Review mode already highlights every correct option and keeps its current behavior.
 
-## Verification Plan
+## Test Plan
 
-- `src/examVerification.test.ts`:
-  - the screenshot fixture (`101101101`, options `273/270/269/267`, key and explanation naming `267`) fails verification;
-  - a supported MCQ with a verbatim quote and a key matching the verifier passes;
-  - a verifier answer that disagrees with the key fails;
-  - a quote not present in the document fails;
-  - a low-confidence or `supported: false` result fails;
-  - option rotation maps exact text back to the correct original option;
-  - true/false and objective short-answer checks pass/fail correctly;
-  - key, `correctAnswer`, and explanation contradictions fail;
-  - malformed verifier JSON is rejected.
+- `src/examValidation.test.ts`:
+  - the screenshot fixture (`101101101`, options `273/270/269/267`, key and explanation naming `267`) fails;
+  - a supported MCQ with a verbatim quote naming exactly the key option passes;
+  - missing, fabricated, paraphrased, ellipsis, page-marker, and too-short quotes fail;
+  - a quote naming multiple options, a negated option, or a different option fails;
+  - `2` is not matched inside `267`, and `267` is not matched inside `270`;
+  - key/`correctIndex`/`correctAnswer`/explanation contradictions fail;
+  - true/false is rejected for new AI generation;
+  - objective short-answer source checks pass and fail correctly;
+  - case/whitespace/quote/dash normalization and valid theory/essay/drawing source checks pass;
+  - partial validation filters invalid questions and preserves stable ids.
+- `src/examSchema.test.ts`:
+  - contradictory MCQ keys fail parsing for new papers instead of being silently reconciled;
+  - legacy `resolvedMcqCorrectIndex` behavior remains covered for saved papers;
+  - partial parser ids stay stable.
 - `src/AiPanel.test.ts`:
-  - objective question verification phases: pass, mismatch → repair → pass, mismatch → repair → fail → drop;
-  - all questions dropped → generation error;
-  - invalid verifier output retry and provider error behavior;
-  - partial questions are not exposed as startable before verification;
-  - non-objective questions skip verification and keep existing critique behavior.
+  - a valid quiz resolves after one `ask` call and never sends a critique request;
+  - validation failure triggers one batched repair request with all failed question numbers and reasons;
+  - repair pass resolves; repair still invalid drops the failed questions; unusable repair falls back to dropping from the original paper;
+  - all questions dropped and invalid standard section blends produce clear errors;
+  - partial questions are filtered before exposure; stable ids survive final merge;
+  - provider transport errors and cancellation still fail/cancel generation.
 - `src/StudyTools.test.ts`:
   - feedback and review show the green lead before the explanation;
   - the correct option is highlighted after a wrong answer;
   - duplicate model-written answer leads are stripped;
   - true/false, objective, local quiz, and written items render the right lead (or no false “correct answer” for open items);
   - the current `Answer:` line is no longer duplicated in review.
-- Prompt tests:
-  - `{ kind: "verify" }` is accepted by the desktop request validator;
-  - the verifier instructions require no key/explanation, exact option text, a verbatim quote, and `supported: false` for unstated or calculated answers;
-  - full and compact exam prompts include the source-stated-answer rule.
+- Prompt/request tests:
+  - full and compact exam prompts require an answer-bearing `source` quote, omit `truefalse` from new AI objective kinds, and keep the source-stated-answer rule;
+  - no critique format or verifier format is sent by the exam flow;
+  - `{ kind: "critique" }` removal/update is covered wherever the request validator is tested.
 - Run targeted Vitest files during development, then `npm test`, `npx tsc --noEmit`, `npm run build`, and `npm run smoke` before committing.
+
+## Limitations
+
+- Deterministic validation proves that a quote is real and contains the key; it cannot prove semantic entailment for arbitrary prose or catch a real but irrelevant quote. The prompt still instructs the model to use the sentence that states the answer.
+- True/false AI generation is disabled because it cannot be deterministically source-verified without an extra model call. Saved and fallback true/false items remain supported.
+- Theory, essay, and drawing content still relies on rubric scoring rather than a single answer key.
+- No saved papers are retroactively checked.

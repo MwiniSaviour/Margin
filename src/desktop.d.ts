@@ -195,6 +195,7 @@ interface StudyGuideAi {
       responseFormat?:
         | { kind: "test" | "fill" | "definitions" | "mindmap" | "puzzle"; count: number }
         | { kind: "exam"; mode: "quiz" | "exam"; examType: "basic" | "standard"; count: number }
+        | { kind: "exam-repair"; mode: "quiz" | "exam"; examType: "basic" | "standard"; count: number }
         | { kind: "score"; questionId: string; rubricId: "coem" | "theory-short" | "drawing-biology" | "drawing-technical" | "drawing-general" } };
     messages: AiMessage[];
     /** Web search is ignored for local models. Native mode works only with the Gemini API key provider. */

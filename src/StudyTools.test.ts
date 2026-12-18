@@ -622,6 +622,24 @@ describe("Test surface", () => {
     expect(onGenerateTest.mock.calls[0][0].mode).toBe("exam");
   });
 
+  it("keeps a usable partial paper when generation fails with a provider error", async () => {
+    let emit: (paper: ExamPaper | null) => void = () => {};
+    let fail: (error: Error) => void = () => {};
+    await mounting({ tab: "quiz", id: 1 }, {
+      generate: async (_request, onPartial) => {
+        emit = onPartial ?? (() => {});
+        return new Promise<ExamPaper>((_resolve, reject) => { fail = reject; });
+      },
+    });
+    await act(async () => { emit(paperFor([mcq, essay, objective])); });
+    expect(button("Start quiz")?.disabled).toBe(false);
+    await act(async () => { fail(new Error("The response was cut off by the model's output limit.")); });
+    await settle();
+    expect(container.textContent).toContain("Generation stopped after 3 questions. You can still take this paper.");
+    expect(container.textContent).not.toContain("Couldn't generate a paper:");
+    expect(button("Start quiz")?.disabled).toBe(false);
+  });
+
   it("shows the real generation reason and restarts on Retry", async () => {
     await mounting(null);
     onGenerateTest.mockImplementationOnce(async () => { throw new Error("Expected 5 questions, got 2"); });

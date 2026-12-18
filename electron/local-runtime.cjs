@@ -269,7 +269,11 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         throw new Error(`The local request needs about ${planned.promptTokens + MIN_OUTPUT_TOKENS} context tokens, but this model only has ${planned.contextTokens}. Free memory, use a larger-context model, or narrow the question.`);
       }
       const endpoint = allowed.find(entry => entry.baseUrl === new URL(baseUrl).origin);
+      const qwen3 = /qwen3/i.test(String(model));
       const body = JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
+        ...(qwen3 ? (endpoint?.kind === "llama-server"
+          ? { chat_template_kwargs: { enable_thinking: false } }
+          : { think: false }) : {}),
         ...(endpoint?.kind !== "llama-server" ? { options: { num_ctx: contextTokens } } : {}) });
       const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
       const response = await fetchImpl(url, {

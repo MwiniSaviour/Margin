@@ -102,7 +102,7 @@ Every new AI-generated question, including theory/essay/drawing, must have a `so
 
 ## Repair and Drop
 
-- If one or more questions fail validation and the request has not already used its repair attempt, send one repair request containing all failed question numbers, their prompts/kinds, the specific failure reasons, and the instruction to keep the same paper order and replace only those questions with source-stated items. The request uses the existing exam response format and returns a corrected full paper.
+- If one or more questions fail validation and the request has not already used its repair attempt, send one repair request containing all failed question numbers, their prompts/kinds, the specific failure reasons, and the instruction to return replacements in the same order. The request uses the bounded `exam-repair` response format and returns only a `{"questions":[...]}` replacement list, not a full paper; the app merges replacements into the original positions before re-validating. Paper-level errors that are not tied to individual questions keep the full-paper repair path.
 - Re-run parse, blueprint, grounding, pages/prompt diversity, and deterministic validation on the repaired paper.
 - If the repair response is unusable (invalid JSON, wrong structure, or transport failure), fall back to the original paper with the failed questions removed instead of failing the whole generation.
 - If any questions still fail after repair, drop those questions silently.

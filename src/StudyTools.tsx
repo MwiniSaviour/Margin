@@ -990,16 +990,18 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       }
       mergeQuestions(ready.questions);
     };
+    const stopWithPartial = () => {
+      const partial = partialPaperRef.current;
+      if (!partial || partial.questions.length < MIN_START_QUESTIONS) return false;
+      setError(`Generation stopped after ${partial.questions.length} questions. You can still take this paper.`);
+      return true;
+    };
     try {
       const paper = await onGenerateTest({
         mode: request.mode, examType: request.examType, count, pages: request.pages ?? selectedPages,
       }, applyPartial);
       if (!paper) {
-        const partial = partialPaperRef.current as ExamPaper | null;
-        if (partial && partial.questions.length >= MIN_START_QUESTIONS) {
-          setError(`Generation stopped after ${partial.questions.length} questions. You can still take this paper.`);
-          return;
-        }
+        if (stopWithPartial()) return;
         setError("Couldn't generate a paper. Try again.");
         return;
       }
@@ -1011,6 +1013,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       if (runningTestRef.current) mergeQuestions(paper.questions);
       else resetTestState();
     } catch (error) {
+      if (stopWithPartial()) return;
       const detail = error instanceof Error ? error.message.trim() : typeof error === "string" ? error.trim() : "";
       setError(detail ? `Couldn't generate a paper: ${detail}` : "Couldn't generate a paper. Try again.");
     } finally {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -439,6 +440,13 @@ describe("library home page", () => {
     } finally {
       await updateStudyWorkspace(() => ({ id: "workspace", courses: [] }));
     }
+  });
+
+  it("keeps course cards top-aligned so expanding one does not stretch its neighbor", () => {
+    const css = readFileSync("src/styles.css", "utf8");
+    const rule = /\.library-course-grid\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/display:\s*grid/);
+    expect(rule).toMatch(/align-items:\s*start/);
   });
 
   it("shows Continue reading above Recent activity with the resume hint", async () => {

@@ -54,6 +54,23 @@ describe("answer instructions", () => {
     expect(validResponseFormat({ kind: "critique" })).toBe(false);
   });
 
+  it("uses a bounded replacement format for exam repairs", () => {
+    const repair = { kind: "exam-repair", mode: "quiz", examType: "basic", count: 2 };
+    expect(isResponseFormat(repair)).toBe(true);
+    expect(isResponseFormat({ ...repair, count: 0 })).toBe(false);
+    expect(isResponseFormat({ ...repair, count: 31 })).toBe(false);
+    expect(isResponseFormat({ ...repair, mode: "practice" })).toBe(false);
+    const rules = examInstructionsFor(repair, undefined, true);
+    expect(rules).toMatch(/replacement questions/i);
+    expect(rules).toMatch(/"questions"/);
+    expect(rules).toMatch(/Do not include mode, examType, title, instructions, totalMarks, blueprint/i);
+    expect(rules).toMatch(/exact sentence or phrase copied verbatim/i);
+    expect(rules).not.toMatch(/Return exactly 2 questions/);
+    const request = chatRequest("m", { ...doc, responseFormat: repair }, [turn]);
+    expect(request.instructions).toMatch(/replacement questions/i);
+    expect(request.max_tokens).toBeGreaterThan(4096);
+  });
+
   it("hardens full and compact exam instructions for exact sources and MCQ keys", () => {
     const full = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 4 });
     const compact = examInstructionsFor({ kind: "exam", mode: "quiz", examType: "standard", count: 4 }, undefined, true);

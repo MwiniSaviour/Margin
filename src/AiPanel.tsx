@@ -20,7 +20,7 @@ import { usePayments } from "./payments/usePayments";
 import { loadPdf } from "./pdf";
 import { StudyTools, type TestGenerationRequest, type TestScoreRequest } from "./StudyTools";
 import {
-  evaluateBlueprint, EXAM_GENERATION_RULES, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
+  evaluateBlueprint, EXAM_GENERATION_RULES, parseExamPaper, parseExamRepairQuestions, parseExamScore, parsePartialExamPaper, rubricFor,
   type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
 } from "./examSchema";
 import { ungroundedExamQuestions } from "./examGrounding";
@@ -154,6 +154,7 @@ export interface ExamRequest {
   messages: AiMessage[];
   original?: ExamPaper;
   failures?: ExamQuestionFailure[];
+  repairScope?: "paper" | "replacements";
   validator?: ExamDocumentValidator;
   questionId?: string;
   rubricId?: RubricId;
@@ -175,6 +176,10 @@ export function studyQuestionCountFor(prompt: string): number {
 
 export function examResponseFormat(request: TestGenerationRequest) {
   return { kind: "exam" as const, mode: request.mode, examType: request.examType, count: request.count };
+}
+
+export function examRepairResponseFormat(mode: TestMode, examType: ExamType, count: number) {
+  return { kind: "exam-repair" as const, mode, examType, count };
 }
 
 export function scoreResponseFormat(request: TestScoreRequest, rubricId: RubricId) {
@@ -301,23 +306,29 @@ function settleExamPaper(
 }
 
 function examRepairMessage(paper: ExamPaper, failures: ExamQuestionFailure[], globalError: string): string {
-  const lines = [
-    failures.length > 0
-      ? "That paper did not pass answer validation. Keep the same paper order and replace only the failed questions with source-stated items. Return one corrected JSON paper object and nothing else."
-      : "That paper did not pass validation. Fix the paper problem while keeping valid questions, and return one corrected JSON paper object and nothing else.",
-  ];
-  if (globalError) lines.push(`Paper problem: ${globalError}`);
-  if (failures.length > 0) {
-    lines.push("Failed questions:");
-    for (const failure of failures) {
-      const question = paper.questions[failure.index];
-      const details = question ? ` (${question.kind}): ${question.prompt}` : "";
-      lines.push(`- Question ${failure.number} (${failure.id})${details} — ${failure.reason}`);
-    }
+  const failedLines = ["Failed questions:"];
+  for (const failure of failures) {
+    const question = paper.questions[failure.index];
+    const details = question ? ` (${question.kind}): ${question.prompt}` : "";
+    failedLines.push(`- Question ${failure.number} (${failure.id})${details} - ${failure.reason}`);
   }
-  lines.push("Use only mcq or objective for new objective items; every source must be an exact quote from the document that states the answer; correctIndex, correctAnswer and the explanation must agree.");
-  lines.push(`Full paper to correct:\n${JSON.stringify(paper)}`);
-  return lines.join("\n");
+  if (globalError) {
+    const lines = [
+      "That paper did not pass validation. Fix the paper problem while keeping valid questions, and return one corrected JSON paper object and nothing else.",
+      `Paper problem: ${globalError}`,
+    ];
+    if (failures.length > 0) lines.push(...failedLines);
+    lines.push("Use only mcq or objective for new objective items; every source must be an exact quote from the document that states the answer; correctIndex, correctAnswer and the explanation must agree.");
+    lines.push(`Full paper to correct:\n${JSON.stringify(paper)}`);
+    return lines.join("\n");
+  }
+  const amount = failures.length;
+  return [
+    `That paper did not pass answer validation. Replace only the failed questions with source-stated items. Return one JSON object with exactly ${amount} replacement question${amount === 1 ? "" : "s"} in the order listed and nothing else.`,
+    "Do not include the other valid questions, title, instructions, mode, examType, totalMarks or blueprint.",
+    ...failedLines,
+    "Use only mcq or objective for new objective items; every source must be an exact quote from the document that states the answer; correctIndex, correctAnswer and the explanation must agree.",
+  ].join("\n");
 }
 
 export function fallbackExamAfterRepair(request: ExamRequest | null): ExamPaper | null {
@@ -387,6 +398,22 @@ export function finishExamResponse(
     const settled = settleExamPaper(request.original, request.failures ?? [], request, validator);
     return settled.paper ? finishPaper(settled.paper) : fail(settled.error);
   };
+  if (request.phase === "repair" && request.repairScope === "replacements" && request.original && request.failures?.length) {
+    const replacement = parseExamRepairQuestions(raw, request.original, request.failures, request.expected);
+    if (!replacement.ok) return fallbackOriginal(replacement.error);
+    const replacements = new Map(request.failures.map((failure, index) => [failure.index, replacement.questions[index]]));
+    const questions = request.original.questions.map((question, index) => replacements.get(index) ?? question);
+    const merged: ExamPaper = {
+      ...request.original,
+      questions,
+      totalMarks: questions.reduce((sum, question) => sum + question.marks, 0),
+      blueprint: sectionCountsFor(questions),
+    };
+    const issues = examPaperIssues(merged, request, validator);
+    if (issues.globalError) return fallbackOriginal(issues.globalError);
+    const settled = settleExamPaper(merged, issues.failures, request, validator);
+    return settled.paper ? finishPaper(settled.paper) : fail(settled.error);
+  }
   const parsed = parseExamPaper(raw, request.expected);
   if (!parsed.ok) {
     if (request.phase === "repair") return fallbackOriginal(parsed.error);
@@ -402,13 +429,25 @@ export function finishExamResponse(
   if (issues.globalError || issues.failures.length > 0) {
     noteError(issues.globalError || issues.failures[0].reason);
     if (request.attempts > 0) return fail(issues.globalError || issues.failures[0].reason);
+    const repairScope: ExamRequest["repairScope"] = !issues.globalError && issues.failures.length > 0 ? "replacements" : "paper";
+    const repairOptions = repairScope === "replacements"
+      ? {
+          ...request.options,
+          document: {
+            ...request.options.document,
+            responseFormat: examRepairResponseFormat(request.expected.mode, request.expected.examType, issues.failures.length),
+          },
+        }
+      : request.options;
     ask({
       ...request,
       id: crypto.randomUUID(),
       attempts: 1,
       phase: "repair",
+      options: repairOptions,
       original: parsed.paper,
       failures: issues.failures,
+      repairScope,
       validator,
       messages: [...request.messages, { role: "user", content: examRepairMessage(parsed.paper, issues.failures, issues.globalError) }],
     });

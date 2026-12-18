@@ -540,6 +540,46 @@ export function parsePartialExamPaper(
   };
 }
 
+export function parseExamRepairQuestions(
+  raw: unknown,
+  original: ExamPaper,
+  failures: { index: number }[],
+  expected: { mode: TestMode; examType: ExamType; pageCount?: number },
+): { ok: true; questions: ExamQuestion[] } | { ok: false; error: string } {
+  if (!original || !Array.isArray(original.questions) || !failures.length) {
+    return fail("The repair request has no failed questions.");
+  }
+  if (!isTestMode(expected.mode) || !isExamType(expected.examType)) return fail("Unknown test mode or exam type.");
+  const object = extractObject(raw);
+  if (object === null) return fail("The repair response did not contain a JSON object.");
+  const supplied = object.questions;
+  if (!Array.isArray(supplied)) return fail("The repair response did not contain replacement questions.");
+  if (supplied.length !== failures.length) {
+    return fail(`Expected ${failures.length} replacement question${failures.length === 1 ? "" : "s"}, got ${supplied.length}.`);
+  }
+  const allowed = allowedKindsFor(expected.mode, expected.examType);
+  const questions: ExamQuestion[] = [];
+  for (const [position, failure] of failures.entries()) {
+    const originalQuestion = original.questions[failure.index];
+    if (!originalQuestion) return fail("The repair request referenced a missing question.");
+    const rawQuestion = supplied[position];
+    const withMarks = isRecord(rawQuestion) && rawQuestion.marks === undefined
+      ? { ...rawQuestion, marks: originalQuestion.marks }
+      : rawQuestion;
+    const parsed = parseQuestion(withMarks, failure.index, expected.pageCount);
+    if (!parsed.ok) return fail(parsed.error);
+    const reconciled = reconcileDrawingPrompt(parsed.question, expected.mode, expected.examType);
+    if (reconciled.error || !reconciled.question) {
+      return fail(reconciled.error ?? "A replacement question could not be used.");
+    }
+    if (!allowed.includes(reconciled.question.kind)) {
+      return fail(`${blueprints[blueprintKeyFor(expected.mode, expected.examType)].label} cannot include ${reconciled.question.kind} questions.`);
+    }
+    questions.push({ id: originalQuestion.id, ...reconciled.question });
+  }
+  return { ok: true, questions };
+}
+
 export function parseExamPaper(
   raw: unknown,
   expected: { mode: TestMode; examType: ExamType; count?: number; pageCount?: number },

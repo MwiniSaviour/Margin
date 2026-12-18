@@ -154,6 +154,37 @@ describe("local answering", () => {
     expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:11434/v1/chat/completions", expect.objectContaining({ method: "POST" }));
   });
 
+  it("disables Qwen3 thinking on bundled llama-server requests", async () => {
+    const fetch = vi.fn(async () => sse([
+      'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+    ]));
+    const runtime = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
+      endpoints: [{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080" }] });
+    await runtime.ask({ baseUrl: "http://127.0.0.1:8080", model: "qwen3-1.7b-q4",
+      document: { name: "notes.pdf", text: "[Page 1]\nHello.\n\n", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "Generate" }] }, () => {}, new AbortController().signal);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.think).toBeUndefined();
+    expect(body.options).toBeUndefined();
+  });
+
+  it("disables Qwen3 thinking for Ollama but leaves other models unchanged", async () => {
+    const fetch = vi.fn(async () => sse([
+      'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+    ]));
+    const runtime = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
+      endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const ask = (model: string) => runtime.ask({ baseUrl: "http://127.0.0.1:11434", model,
+      document: { name: "notes.pdf", text: "[Page 1]\nHello.\n\n", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "Say hello" }] }, () => {}, new AbortController().signal);
+    await ask("qwen3:1.7b");
+    expect(JSON.parse(fetch.mock.calls[0][1].body).think).toBe(false);
+    await ask("gemma3:4b");
+    expect(JSON.parse(fetch.mock.calls[1][1].body).think).toBeUndefined();
+    expect(JSON.parse(fetch.mock.calls[1][1].body).chat_template_kwargs).toBeUndefined();
+  });
+
   it("lets the runtime report its own failure instead of inventing a memory error", async () => {
     const fetch = vi.fn(async () => new Response("model failed to load", { status: 500 }));
     const runtime = local.createLocalRuntime({ fetch, availableBytes: 100_000_000,

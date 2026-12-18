@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vite
 import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
 import { pagesFromDocumentText } from "./documentText";
 import { achievementBand, achievementFor } from "./TestAchievementCard";
-import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
+import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, recordStudyActivity, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
   answerLeadFor,
@@ -1002,7 +1002,7 @@ describe("Test surface", () => {
     await click(button("Standard"));
     await settle();
     expect(container.querySelector(".test-achievement")).toBeNull();
-    expect(container.textContent).not.toContain("Performance & insights");
+    expect(container.querySelector(".study-insights")?.textContent).toContain("Performance & insights");
     const select = container.querySelector<HTMLButtonElement>(".study-quiz-history-select");
     expect(select?.getAttribute("aria-pressed")).toBe("false");
     await click(select ?? undefined);
@@ -1015,18 +1015,40 @@ describe("Test surface", () => {
     expect(card?.textContent).toContain("Exam accomplishment");
     expect(card?.textContent).toContain("Objective");
     expect(card?.textContent).toContain("Theory");
+    expect(container.querySelector(".study-insights")).toBeNull();
     expect(container.querySelector(".study-review")).toBeNull();
-    expect(select?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector(".study-quiz-history-select")?.getAttribute("aria-pressed")).toBe("true");
     await click(button("Review"));
     expect(container.querySelector(".study-review")).toBeTruthy();
   });
 
-  it("does not render a global performance summary in examination mode", async () => {
+  it("renders exam performance insights until a past attempt is selected", async () => {
     const examPaper = { ...paperFor([mcq]), mode: "exam" as const, examType: "standard" as const };
-    await mounting({ tab: "exam", id: 1 }, { docId: "doc-no-insights", paper: examPaper });
+    await mounting({ tab: "exam", id: 1 }, { docId: "doc-exam-insights", paper: examPaper });
     await settle();
-    expect(container.querySelector(".study-insights")).toBeNull();
-    expect(container.textContent).not.toContain("Performance & insights");
+    const panel = container.querySelector(".study-insights");
+    expect(panel).toBeTruthy();
+    expect(panel?.textContent).toContain("Performance & insights");
+    expect(panel?.textContent).toContain("Exam accuracy");
+    expect(panel?.textContent).toContain("Entrance");
+    expect(panel?.textContent).toContain("Standard");
+    expect(panel?.textContent).toContain("Image-scored");
+    expect(container.querySelector(".test-achievement")).toBeNull();
+  });
+
+  it("renders quiz performance insights when no quiz attempt is selected", async () => {
+    const docId = "doc-quiz-insights";
+    const now = Date.now() - 1_000;
+    await recordStudyActivity({ kind: "quiz", docId, at: now - 1_000, durationMs: 60_000, correct: 8, total: 10 });
+    await recordStudyActivity({ kind: "quiz", docId, at: now, durationMs: 60_000, correct: 6, total: 10 });
+    await mounting({ tab: "quiz", id: 1 }, { docId, persist: true, paper: paperFor([mcq]) });
+    await settle();
+    const panel = container.querySelector(".study-insights");
+    expect(panel?.textContent).toContain("Performance & insights");
+    expect(panel?.textContent).toContain("Quiz accuracy 70%");
+    expect(panel?.textContent).toContain("Quizzes taken 2");
+    expect(panel?.textContent).toContain("Overall accuracy 70%");
+    expect(panel?.textContent).not.toContain("Exam accuracy");
   });
 
   it("Cancel confirmation abandons the active test without recording history", async () => {

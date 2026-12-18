@@ -35,12 +35,15 @@ import {
   emptyDocumentStudy,
   ensureSummaryWindows,
   getDocumentStudy,
+  getStudyActivities,
   normalizeTestAttempt,
   recordStudyActivity,
+  studyInsights,
   updateDocumentStudy,
   type ActiveTestSession,
   type DocumentStudy,
   type ImageAnswer,
+  type StudyInsights,
   type StudyQuestion,
   type SummarySection,
   type TestAnswerValue,
@@ -87,6 +90,7 @@ export interface TestLabels {
   end: string;
   cancel: string;
   lastResult: string;
+  insights: string;
 }
 
 export function testLabels(mode: TestMode): TestLabels {
@@ -98,6 +102,7 @@ export function testLabels(mode: TestMode): TestLabels {
     end: "End",
     cancel: "Cancel",
     lastResult: "Last result",
+    insights: "Performance & insights",
   } : {
     mode: "Practice examination",
     start: "Start examination",
@@ -106,6 +111,7 @@ export function testLabels(mode: TestMode): TestLabels {
     end: "End",
     cancel: "Cancel",
     lastResult: "Last result",
+    insights: "Performance & insights",
   };
 }
 
@@ -607,6 +613,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setInlineHelp(null);
   }, [docId, tab, questionIndex, runningTest, reviewing, mode, examType, reviewAttempt?.id, explainIndex]);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
+  const [insights, setInsights] = useState<StudyInsights | null>(null);
   const labels = testLabels(mode);
   const selectedPages = parseTestPageRange(pageFrom, pageTo, pdf.numPages);
   const activePaper = study?.paper && study.paper.mode === mode && (mode === "quiz" || study.paper.examType === examType) ? study.paper : null;
@@ -784,6 +791,15 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (!study) return;
     setSummaryIndex(index => Math.min(Math.max(0, index), Math.max(0, study.summaries.length - 1)));
   }, [study?.summaries.length]);
+
+  useEffect(() => {
+    if (reviewAttempt) return;
+    let active = true;
+    void getStudyActivities().then(list => {
+      if (active) setInsights(studyInsights(list, new Set([docId])));
+    }).catch(() => { if (active) setInsights(null); });
+    return () => { active = false; };
+  }, [docId, reviewAttempt, study?.quizHistory.length]);
 
   const restoreActiveTest = (session: ActiveTestSession) => {
     const now = Date.now();
@@ -1445,6 +1461,29 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     </div>
   ) : null;
 
+  const insightsPanel = insights ? (
+    <div className="study-insights">
+      <strong>{labels.insights}</strong>
+      <div className="study-insight-grid">
+        {mode === "exam" ? (
+          <>
+            <span>Exam accuracy <strong>{insights.examAccuracy === null ? "—" : `${insights.examAccuracy}%`}</strong></span>
+            <span>Entrance <strong>{insights.examByType.basic.accuracy === null ? "—" : `${insights.examByType.basic.accuracy}%`}</strong></span>
+            <span>Standard <strong>{insights.examByType.standard.accuracy === null ? "—" : `${insights.examByType.standard.accuracy}%`}</strong></span>
+            <span>Image-scored <strong>{insights.imageScoringCount}</strong></span>
+          </>
+        ) : (
+          <>
+            <span>Quiz accuracy <strong>{insights.quizAccuracy === null ? "—" : `${insights.quizAccuracy}%`}</strong></span>
+            <span>Quizzes taken <strong>{insights.quizAttempts}</strong></span>
+            <span>Overall accuracy <strong>{insights.testAccuracy === null ? "—" : `${insights.testAccuracy}%`}</strong></span>
+            <span>Image-scored <strong>{insights.imageScoringCount}</strong></span>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   const cancelConfirmPanel = confirmCancel ? createPortal(
     <Modal title={`${labels.cancel}?`} onClose={() => setConfirmCancel(false)}>
       <div className="password-form">
@@ -1693,6 +1732,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           ) : !runningTest && !reviewing && questions.length === 0 ? (
             <div className="study-tool-empty">
+              {insightsPanel}
               {setupControls}
               {actionButton(labels.makeNew, () => void generateTest())}
               {historyList}
@@ -1771,6 +1811,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           ) : (
             <div className="study-tool-empty">
+              {insightsPanel}
               <strong>{questions.length} questions{questions.length < MIN_START_QUESTIONS && displayProgress !== null ? ` (${MIN_START_QUESTIONS} needed to start)` : ""}</strong>
               <p>{labels.lastResult}: {attempts[0]?.correct ?? 0} of {attempts[0]?.total ?? 0} marks</p>
               {setupControls}

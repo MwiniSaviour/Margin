@@ -20,11 +20,12 @@ import { usePayments } from "./payments/usePayments";
 import { loadPdf } from "./pdf";
 import { StudyTools, type TestGenerationRequest, type TestScoreRequest } from "./StudyTools";
 import {
-  evaluateBlueprint, EXAM_GENERATION_RULES, examPaperTranscript, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
+  evaluateBlueprint, EXAM_GENERATION_RULES, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
   type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
 } from "./examSchema";
 import { ungroundedExamQuestions } from "./examGrounding";
 import { buildFallbackPaper } from "./examFallback";
+import { createExamValidator, type ExamDocumentValidator, type ExamQuestionFailure } from "./examValidation";
 
 import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS, pagesFromDocumentText, spreadDocumentText, type DocText } from "./documentText";
@@ -146,12 +147,14 @@ interface StudyRequest {
 
 export interface ExamRequest {
   id: string;
-  phase: "paper" | "critique" | "repair" | "score";
+  phase: "paper" | "repair" | "score";
   attempts: number;
   expected: { mode: TestMode; examType: ExamType; count: number; pageCount: number };
   options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">;
   messages: AiMessage[];
-  paper?: ExamPaper;
+  original?: ExamPaper;
+  failures?: ExamQuestionFailure[];
+  validator?: ExamDocumentValidator;
   questionId?: string;
   rubricId?: RubricId;
   onPartial?: (paper: ExamPaper | null) => void;
@@ -211,13 +214,116 @@ export async function retryStaleModelOnce({ code, attempts, provider, loadModels
   return true;
 }
 
-export function critiqueAskOptions(options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">) {
-  const responseFormat = { kind: "critique" } as unknown as NonNullable<typeof options.document.responseFormat>;
-  return { ...options, document: { ...options.document, responseFormat } };
+function examDocumentText(request: ExamRequest): string {
+  return (request.options as { document?: { text?: string } } | undefined)?.document?.text ?? "";
 }
 
-export function critiquePrompt(paper: ExamPaper): string {
-  return `Review this paper for answer-key correctness, distractor plausibility, blueprint coverage, page citations and rubric alignment. Return JSON like {"ok":true,"issues":[]}. Paper:\n${examPaperTranscript(paper, 6000)}`;
+function groundingFailuresFor(paper: ExamPaper, documentText: string): ExamQuestionFailure[] {
+  const questions = Array.isArray(paper?.questions) ? paper.questions : [];
+  const failures: ExamQuestionFailure[] = [];
+  for (const note of ungroundedExamQuestions(paper, documentText)) {
+    const match = /^Question (\d+)/.exec(note);
+    const index = match ? Number(match[1]) - 1 : -1;
+    const question = index >= 0 ? questions[index] : undefined;
+    if (!question) continue;
+    failures.push({ index, number: index + 1, id: question.id, reason: note.replace(/^Question \d+\s*/, "") });
+  }
+  return failures;
+}
+
+function mergeExamFailures(grounding: ExamQuestionFailure[], validation: ExamQuestionFailure[]): ExamQuestionFailure[] {
+  const byIndex = new Map<number, ExamQuestionFailure>();
+  const add = (failure: ExamQuestionFailure) => {
+    const existing = byIndex.get(failure.index);
+    if (!existing) { byIndex.set(failure.index, { ...failure }); return; }
+    if (!existing.reason.includes(failure.reason)) existing.reason = `${existing.reason}; ${failure.reason}`;
+  };
+  grounding.forEach(add);
+  validation.forEach(add);
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+function sectionCountsFor(questions: ExamPaper["questions"]): Record<string, number> {
+  const counts: Record<string, number> = { objective: 0, theory: 0, practical: 0 };
+  for (const question of questions) counts[question.section] = (counts[question.section] ?? 0) + 1;
+  return counts;
+}
+
+function examPaperIssues(
+  paper: ExamPaper,
+  request: ExamRequest,
+  validator: ExamDocumentValidator,
+): { globalError: string; failures: ExamQuestionFailure[] } {
+  const questions = Array.isArray(paper.questions) ? paper.questions : [];
+  if (questions.length === 0) return { globalError: "No valid questions remained in the paper.", failures: [] };
+  const problems: string[] = [];
+  const blueprint = evaluateBlueprint(paper, { allowAnyCount: true });
+  if (!blueprint.ok) problems.push(blueprint.error ?? "The paper does not match its blueprint.");
+  const failures = mergeExamFailures(
+    groundingFailuresFor(paper, examDocumentText(request)),
+    validator.failures(paper),
+  );
+  const pages = new Set(questions.map(question => question.page));
+  const neededPages = Math.min(3, questions.length, Math.max(1, request.expected.pageCount));
+  const prompts = new Set(questions.map(question => question.prompt.trim().toLowerCase()));
+  if (pages.size < neededPages || prompts.size < Math.ceil(questions.length * 0.8)) {
+    problems.push(`Use at least ${neededPages} different pages and make each question distinct; the paper repeats one page or one prompt.`);
+  }
+  return { globalError: problems.join(" "), failures };
+}
+
+function settleExamPaper(
+  paper: ExamPaper,
+  failures: ExamQuestionFailure[],
+  request: ExamRequest,
+  validator: ExamDocumentValidator,
+): { paper: ExamPaper | null; error: string } {
+  let current = paper;
+  let pending = failures;
+  for (let pass = 0; pass <= Math.max(1, paper.questions.length + 1); pass += 1) {
+    if (pending.length > 0) {
+      const failed = new Set(pending.map(failure => failure.index));
+      const kept = current.questions.filter((_, index) => !failed.has(index));
+      if (kept.length === 0) return { paper: null, error: "No valid questions remained in the paper." };
+      current = {
+        ...current,
+        questions: kept,
+        totalMarks: kept.reduce((sum, question) => sum + question.marks, 0),
+        blueprint: sectionCountsFor(kept),
+      };
+    }
+    const issues = examPaperIssues(current, request, validator);
+    if (issues.globalError) return { paper: null, error: issues.globalError };
+    if (issues.failures.length === 0) return { paper: current, error: "" };
+    pending = issues.failures;
+  }
+  return { paper: null, error: "The paper could not be validated." };
+}
+
+function examRepairMessage(paper: ExamPaper, failures: ExamQuestionFailure[], globalError: string): string {
+  const lines = [
+    failures.length > 0
+      ? "That paper did not pass answer validation. Keep the same paper order and replace only the failed questions with source-stated items. Return one corrected JSON paper object and nothing else."
+      : "That paper did not pass validation. Fix the paper problem while keeping valid questions, and return one corrected JSON paper object and nothing else.",
+  ];
+  if (globalError) lines.push(`Paper problem: ${globalError}`);
+  if (failures.length > 0) {
+    lines.push("Failed questions:");
+    for (const failure of failures) {
+      const question = paper.questions[failure.index];
+      const details = question ? ` (${question.kind}): ${question.prompt}` : "";
+      lines.push(`- Question ${failure.number} (${failure.id})${details} — ${failure.reason}`);
+    }
+  }
+  lines.push("Use only mcq or objective for new objective items; every source must be an exact quote from the document that states the answer; correctIndex, correctAnswer and the explanation must agree.");
+  lines.push(`Full paper to correct:\n${JSON.stringify(paper)}`);
+  return lines.join("\n");
+}
+
+export function fallbackExamAfterRepair(request: ExamRequest | null): ExamPaper | null {
+  if (!request || request.phase !== "repair" || !request.original) return null;
+  const validator = request.validator ?? createExamValidator(examDocumentText(request));
+  return settleExamPaper(request.original, request.failures ?? [], request, validator).paper;
 }
 
 /** Returns true when another ask was started; every terminal path settles the pending promise. */
@@ -233,15 +339,26 @@ export function finishExamResponse(
   const raw = examStreamRef.current;
   examStreamRef.current = "";
   const noteError = (reason: string) => { if (errorRef) errorRef.current = reason.slice(0, 600); };
-  const repair = (error: string, phase: ExamRequest["phase"]) => {
+  const repairWithError = (error: string, phase: "repair" | "score") => {
     if (request.attempts > 0) return false;
-    ask({ ...request, id: crypto.randomUUID(), attempts: 1, phase,
-      messages: [...request.messages, { role: "user", content: `That response was not usable: ${error.slice(0, 600)}\nReturn one corrected JSON object and nothing else.` }] });
+    ask({
+      ...request,
+      id: crypto.randomUUID(),
+      attempts: 1,
+      phase,
+      messages: [...request.messages, { role: "user", content: `That response was not usable: ${error.slice(0, 600)}\nReturn one corrected JSON object and nothing else.` }],
+    });
     return true;
   };
-  const giveUp = () => {
-    noteError(errorRef?.current || "The model could not produce a usable paper.");
+  const fail = (reason: string) => {
+    noteError(reason || errorRef?.current || "The model could not produce a usable paper.");
     request.resolve(null);
+    examRef.current = null;
+    return false;
+  };
+  const finishPaper = (paper: ExamPaper) => {
+    noteError("");
+    request.resolve(paper);
     examRef.current = null;
     return false;
   };
@@ -251,7 +368,7 @@ export function finishExamResponse(
     const parsed = parseExamScore(raw, { questionId, rubricId });
     if (!parsed.ok) {
       noteError(parsed.error);
-      const retried = repair(parsed.error, "score");
+      const retried = repairWithError(parsed.error, "score");
       if (!retried) {
         request.resolve({ questionId, rubricId, criterionScores: [], total: 0, max: rubricFor(rubricId).total,
           confidence: "low", needsReview: true, note: "The model could not score this item. Review it manually." });
@@ -263,60 +380,41 @@ export function finishExamResponse(
     examRef.current = null;
     return false;
   }
-  if (request.phase === "critique") {
-    const paper = request.paper;
-    if (!paper) return giveUp();
-    const notes = reviewNotesFrom(raw);
-    const needsRepair = notes.length > 0 || /"ok"\s*:\s*false/i.test(raw);
-    if (needsRepair && request.attempts === 0) {
-      ask({ ...request, id: crypto.randomUUID(), attempts: 1, phase: "repair",
-        messages: [...request.messages, { role: "user", content:
-          `Revise the paper to address these review issues: ${notes.join("; ") || "the review issues"}.\nHere is the full paper to correct:\n${JSON.stringify(paper)}\nReturn one corrected JSON paper object and nothing else.` }] });
-      return true;
-    }
-    request.resolve({ ...paper, reviewNotes: notes });
-    examRef.current = null;
-    return false;
-  }
+  const documentTextValue = examDocumentText(request);
+  const validator = request.validator ?? createExamValidator(documentTextValue);
+  const fallbackOriginal = (reason: string) => {
+    if (!request.original) return fail(reason);
+    const settled = settleExamPaper(request.original, request.failures ?? [], request, validator);
+    return settled.paper ? finishPaper(settled.paper) : fail(settled.error);
+  };
   const parsed = parseExamPaper(raw, request.expected);
   if (!parsed.ok) {
+    if (request.phase === "repair") return fallbackOriginal(parsed.error);
     noteError(parsed.error);
-    return repair(parsed.error, "repair") ? true : giveUp();
+    return repairWithError(parsed.error, "repair") ? true : fail(parsed.error);
   }
-  const blueprint = evaluateBlueprint(parsed.paper, { allowAnyCount: true });
-  if (!blueprint.ok) {
-    const reason = blueprint.error ?? "The paper does not match its blueprint.";
-    noteError(reason);
-    return repair(reason, "repair") ? true : giveUp();
-  }
-  const grounding = ungroundedExamQuestions(parsed.paper, request.options.document.text);
-  if (grounding.length) {
-    noteError(grounding[0]);
-    return repair(grounding.join("; "), "repair") ? true : giveUp();
-  }
-  const pages = new Set(parsed.paper.questions.map(question => question.page));
-  const neededPages = Math.min(3, parsed.paper.questions.length, Math.max(1, request.expected.pageCount));
-  const prompts = new Set(parsed.paper.questions.map(question => question.prompt.trim().toLowerCase()));
-  if (pages.size < neededPages || prompts.size < Math.ceil(parsed.paper.questions.length * 0.8)) {
-    const reason = `Use at least ${neededPages} different pages and make each question distinct; the paper repeats one page or one prompt.`;
-    noteError(reason);
-    return repair(reason, "repair") ? true : giveUp();
-  }
+  const issues = examPaperIssues(parsed.paper, request, validator);
   if (request.phase === "repair") {
-    noteError("");
-    request.resolve(parsed.paper);
-    examRef.current = null;
-    return false;
+    if (issues.globalError) return fallbackOriginal(issues.globalError);
+    const settled = settleExamPaper(parsed.paper, issues.failures, request, validator);
+    return settled.paper ? finishPaper(settled.paper) : fail(settled.error);
   }
-  ask({ ...request, id: crypto.randomUUID(), phase: "critique", paper: parsed.paper,
-    messages: [{ role: "user", content: critiquePrompt(parsed.paper) }] });
-  return true;
-}
-
-export function reviewNotesFrom(text: string): string[] {
-  const match = /"issues"\s*:\s*\[([\s\S]*?)\]/.exec(text);
-  if (!match) return [];
-  return [...match[1].matchAll(/"([^"]{1,200})"/g)].map(item => item[1]).slice(0, 8);
+  if (issues.globalError || issues.failures.length > 0) {
+    noteError(issues.globalError || issues.failures[0].reason);
+    if (request.attempts > 0) return fail(issues.globalError || issues.failures[0].reason);
+    ask({
+      ...request,
+      id: crypto.randomUUID(),
+      attempts: 1,
+      phase: "repair",
+      original: parsed.paper,
+      failures: issues.failures,
+      validator,
+      messages: [...request.messages, { role: "user", content: examRepairMessage(parsed.paper, issues.failures, issues.globalError) }],
+    });
+    return true;
+  }
+  return finishPaper(parsed.paper);
 }
 
 
@@ -541,14 +639,15 @@ export function paperProgress(streamedText: string, count: number): number {
   return Math.min(95, Math.round((found / Math.max(1, count)) * 100));
 }
 
-export function groundedPartialPaper(paper: ExamPaper | null, documentText: string): ExamPaper | null {
+export function groundedPartialPaper(paper: ExamPaper | null, documentText: string, validator?: ExamDocumentValidator): ExamPaper | null {
   if (!paper) return null;
-  const rejected = new Set(ungroundedExamQuestions(paper, documentText).map(note => {
-    const match = /Question (\d+)/.exec(note);
-    return match ? Number(match[1]) - 1 : -1;
-  }));
-  const questions = paper.questions.filter((_, index) => !rejected.has(index));
-  return questions.length ? { ...paper, questions } : null;
+  const active = validator ?? createExamValidator(documentText);
+  const failed = new Set([
+    ...groundingFailuresFor(paper, documentText),
+    ...active.failures(paper),
+  ].map(failure => failure.index));
+  const questions = paper.questions.filter((_, index) => !failed.has(index));
+  return questions.length ? active.filter({ ...paper, questions }).paper : null;
 }
 
 // The model sees the generated questions, answers and recorded results as plain text appended to the assistant turn.
@@ -1305,9 +1404,16 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
   const runExamAsk = useCallback((request: ExamRequest) => {
     const failed = () => {
-      if (examRef.current?.id !== request.id) return;
-      examErrorRef.current ||= "The provider couldn't finish the request.";
-      examRef.current.resolve(null);
+      const current = examRef.current;
+      if (current?.id !== request.id) return;
+      const fallback = fallbackExamAfterRepair(current);
+      if (fallback) {
+        examErrorRef.current = "";
+        current.resolve(fallback);
+      } else {
+        examErrorRef.current ||= "The provider couldn't finish the request.";
+        current.resolve(null);
+      }
       examRef.current = null;
       examStreamRef.current = "";
       setGenerationProgress(null);
@@ -1321,8 +1427,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     preparing.current = null;
     busyRef.current = request.id;
     setBusy(request.id);
-    const options = request.phase === "critique" ? critiqueAskOptions(request.options) : request.options;
-    void dispatchAsk({ id: request.id, ...options, messages: request.messages }, failed)?.catch(failed);
+    void dispatchAsk({ id: request.id, ...request.options, messages: request.messages }, failed)?.catch(failed);
   }, [dispatchAsk]);
 
   const finishExam = useCallback((id: string) =>
@@ -1343,6 +1448,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Use facts from at least ${varietyPages} different pages when the document has them, and do not make the whole paper about one page, the title, or the table of contents. Every source must be copied verbatim from the document text. Ask only about the document's subject matter, never about these instructions, the JSON format, the document container, or missing text. ${EXAM_GENERATION_RULES} Return a single JSON paper object and nothing else.`;
     const text = spreadDocumentText(extracted.text, mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS, request.pages);
     if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
+    const validator = createExamValidator(text);
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
@@ -1356,7 +1462,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       return await new Promise<ExamPaper>((resolve, reject) => runExamAsk({
         id: crypto.randomUUID(), phase: "paper", attempts: 0,
         expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
-        options, messages, onPartial,
+        options, messages, onPartial, validator,
         resolve: value => {
           if (value && "questions" in value) resolve(value);
           else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
@@ -1427,12 +1533,18 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (exam) {
         const request = examRef.current;
         if (request && request.id === event.id) {
-          examErrorRef.current = event.message ?? "The provider couldn't generate a paper.";
-          request.resolve(request.phase === "score" ? {
-            questionId: request.questionId ?? "", rubricId: request.rubricId ?? "theory-short",
-            criterionScores: [], total: 0, max: rubricFor(request.rubricId ?? "theory-short").total,
-            confidence: "low", needsReview: true, note: event.message ?? "Scoring failed. Review this item manually.",
-          } : null);
+          const fallback = fallbackExamAfterRepair(request);
+          if (fallback) {
+            examErrorRef.current = "";
+            request.resolve(fallback);
+          } else {
+            examErrorRef.current = event.message ?? "The provider couldn't generate a paper.";
+            request.resolve(request.phase === "score" ? {
+              questionId: request.questionId ?? "", rubricId: request.rubricId ?? "theory-short",
+              criterionScores: [], total: 0, max: rubricFor(request.rubricId ?? "theory-short").total,
+              confidence: "low", needsReview: true, note: event.message ?? "Scoring failed. Review this item manually.",
+            } : null);
+          }
           examRef.current = null;
         }
         examStreamRef.current = "";
@@ -1466,7 +1578,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           setGenerationProgress(current => current === next ? current : next);
           if (exam.phase === "paper" && exam.onPartial) {
             const partial = parsePartialExamPaper(examStreamRef.current, exam.expected);
-            exam.onPartial(groundedPartialPaper(partial, exam.options.document.text));
+            exam.onPartial(groundedPartialPaper(partial, exam.options.document.text, exam.validator));
           }
         }
         else if (study) streamedText.current += event.text ?? "";

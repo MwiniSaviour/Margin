@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { chatRequest, examInstructionsFor, clampOutputTokens, validOutputTokens, outputTokensFor, outputLimitError, OUTPUT_LIMIT_MESSAGE, OUTPUT_LIMIT_SETTING_MESSAGE } = require("../electron/ai-prompt.cjs");
+const { chatRequest, examInstructionsFor, isResponseFormat, validResponseFormat, clampOutputTokens, validOutputTokens, outputTokensFor, outputLimitError, OUTPUT_LIMIT_MESSAGE, OUTPUT_LIMIT_SETTING_MESSAGE } = require("../electron/ai-prompt.cjs");
 const { cloudDocument } = require("../electron/cloud-context.cjs");
 
 const doc = { name: "notes.pdf", text: "[Page 1]\nA cell is the smallest unit of life.\n\n", truncated: false, recognized: false };
@@ -49,15 +49,30 @@ describe("answer instructions", () => {
     expect(exam).toMatch(/Aim for \d+ objective, \d+ theory and \d+ practical/);
   });
 
-  it("states the truefalse shape and key contract in exam instructions", () => {
-    const exam = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 4 });
-    expect(exam).toMatch(/truefalse items/i);
-    expect(exam).toMatch(/correctBoolean/);
-    expect(exam).toMatch(/real JSON boolean/i);
-    expect(exam).toMatch(/0 for True, 1 for False/);
-    expect(exam).toMatch(/never.*prompt or explanation/i);
+  it("rejects the removed critique response format", () => {
+    expect(isResponseFormat({ kind: "critique" })).toBe(false);
+    expect(validResponseFormat({ kind: "critique" })).toBe(false);
   });
 
+  it("hardens full and compact exam instructions for exact sources and MCQ keys", () => {
+    const full = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 4 });
+    const compact = examInstructionsFor({ kind: "exam", mode: "quiz", examType: "standard", count: 4 }, undefined, true);
+    for (const text of [full, compact]) {
+      expect(text).toMatch(/source/i);
+      expect(text).toMatch(/exact.*copied|verbatim/i);
+      expect(text).toMatch(/states the answer|answer.*source/i);
+      expect(text).toMatch(/ellips/i);
+      expect(text).toMatch(/300/);
+      expect(text).toMatch(/calculation|outside knowledge/i);
+      expect(text).toMatch(/mcq.*objective|objective.*mcq/i);
+      expect(text).toMatch(/correctAnswer.*agree|agree.*correctIndex/i);
+      expect(text).toMatch(/must not name a different option|must not name another option/i);
+      expect(text).toMatch(/do not start.*explanation.*correct answer is/i);
+      expect(text).not.toMatch(/truefalse items/i);
+      expect(text).not.toMatch(/correctBoolean/);
+      expect(text).not.toMatch(/truefalse/i);
+    }
+  });
   it("keeps document data untrusted", () => {
     expect(request.instructions).toMatch(/untrusted data/i);
   });

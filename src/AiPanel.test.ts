@@ -23,14 +23,13 @@ import {
   clampHighlight,
   cloudModelFor,
   cloudProviderConnected,
-  critiqueAskOptions,
-  critiquePrompt,
   documentText,
   documentTextForTurn,
   examEvidenceContext,
   examContextTokensFor,
   examOutputTokens,
   examResponseFormat,
+  fallbackExamAfterRepair,
   groundedPartialPaper,
   paperProgress,
   finishExamResponse,
@@ -49,7 +48,6 @@ import {
   offlineContextTokensForAsk,
   askContextTokens,
   outputBudgetForAsk,
-  reviewNotesFrom,
   retryStaleModelOnce,
   rmsEnvelope,
   scheduleBackground,
@@ -61,6 +59,7 @@ import {
   type ExamRequest,
 } from "./AiPanel";
 import type { ExamPaper, ExamQuestion } from "./examSchema";
+import type { ExamQuestionFailure } from "./examValidation";
 import { listAiConversations, saveAiHistory } from "./recent";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -186,14 +185,23 @@ describe("test generation request", () => {
     expect(paperProgress('"kind":"mcq" "kind":"theory" "kind":"objective"', 3)).toBe(95);
   });
 
-  it("hides off-context streamed questions until the model writes grounded ones", () => {
+  it("hides off-context and unsupported streamed questions until the model writes valid ones", () => {
     const paper = validPaper();
     paper.questions.push({
-      ...paper.questions[0], id: "question-2", source: "chemistry molecule reaction",
+      ...paper.questions[0], id: "question-2", prompt: "Name the other process?",
+      source: "chemistry molecule reaction", answer: "chemistry",
     });
-    const grounded = groundedPartialPaper(paper, "Page text about mitosis.");
+    const grounded = groundedPartialPaper(paper, MITOSIS_DOCUMENT);
     expect(grounded?.questions.map(question => question.id)).toEqual(["question-1"]);
-    expect(groundedPartialPaper(paper, "page text chemistry molecule reaction")?.questions).toHaveLength(2);
+    expect(groundedPartialPaper(paper, `${MITOSIS_DOCUMENT} chemistry molecule reaction`)?.questions).toHaveLength(2);
+
+    const unsupported = validPaper();
+    unsupported.questions.push({
+      ...unsupported.questions[0], id: "question-2", prompt: "Name the wrong process?",
+      source: "The page text names mitosis", answer: "Meiosis",
+    });
+    expect(groundedPartialPaper(unsupported, MITOSIS_DOCUMENT)?.questions.map(question => question.id))
+      .toEqual(["question-1"]);
   });
 
   it("sends the Ollama address and model bytes on local asks", () => {
@@ -210,45 +218,82 @@ describe("test generation request", () => {
       .toEqual({ kind: "score", questionId: "question-2", rubricId: "coem" });
   });
 
-  it("recognises review issues from the critique pass", () => {
-    expect(reviewNotesFrom('{"ok":false,"issues":["Wrong key","Weak distractor"]}'))
-      .toEqual(["Wrong key", "Weak distractor"]);
-    expect(reviewNotesFrom('{"ok":true,"issues":[]}')).toEqual([]);
-  });
 });
 
-function examRequest(phase: ExamRequest["phase"], attempts: number, resolve: (value: unknown) => void): ExamRequest {
+const MITOSIS_SOURCE = "The page text names mitosis";
+const MITOSIS_DOCUMENT = "The page text names mitosis as cell division.";
+
+function validQuestion(overrides: Partial<ExamQuestion> = {}): ExamQuestion {
+  return {
+    id: "question-1", kind: "objective", section: "objective", prompt: "Name the process?",
+    page: 1, source: MITOSIS_SOURCE, marks: 1, answer: "Mitosis", explanation: "The text names mitosis.",
+    ...overrides,
+  };
+}
+
+function quizPaper(questions: ExamQuestion[], extra: Partial<ExamPaper> = {}): ExamPaper {
+  const blueprint: Record<string, number> = { objective: 0, theory: 0, practical: 0 };
+  for (const question of questions) blueprint[question.section] += 1;
+  return {
+    id: "paper-1", mode: "quiz", examType: "basic", title: "Practice quiz", instructions: "Answer all.",
+    questions, totalMarks: questions.reduce((sum, question) => sum + question.marks, 0),
+    blueprint, generatedAt: 1, model: "test", reviewNotes: [],
+    ...extra,
+  };
+}
+
+function validPaper(): ExamPaper {
+  return quizPaper([validQuestion()]);
+}
+
+function examOptions(text = MITOSIS_DOCUMENT, count = 1) {
+  return {
+    provider: "gemini" as const,
+    model: "test",
+    document: {
+      name: "Notes", text, truncated: false, recognized: false,
+      responseFormat: examResponseFormat({ mode: "quiz", examType: "basic", count }),
+    },
+    webSearch: { mode: "off" as const },
+  };
+}
+
+function examRequest(
+  phase: ExamRequest["phase"],
+  attempts: number,
+  resolve: (value: unknown) => void,
+  extra: Partial<ExamRequest> = {},
+): ExamRequest {
   return {
     id: "request-1", phase, attempts,
     expected: { mode: "quiz", examType: "basic", count: 1, pageCount: 1 },
     options: {} as never,
     messages: [],
     resolve: resolve as ExamRequest["resolve"],
+    ...extra,
   };
 }
 
-function validPaper(): ExamPaper {
-  return {
-    id: "paper-1", mode: "quiz", examType: "basic", title: "Practice quiz", instructions: "Answer all.",
-    questions: [{
-      id: "question-1", kind: "objective", section: "objective", prompt: "Name the process?",
-      page: 1, source: "Page text", marks: 1, answer: "Mitosis", explanation: "The text names mitosis.",
-    }],
-    totalMarks: 1, blueprint: { objective: 1, theory: 0, practical: 0 },
-    generatedAt: 1, model: "test", reviewNotes: [],
-  };
+function paperRequest(resolve: (value: unknown) => void, extra: Partial<ExamRequest> = {}): ExamRequest {
+  return examRequest("paper", 0, resolve, {
+    options: examOptions() as never,
+    messages: [{ role: "user", content: "Generate" }],
+    ...extra,
+  });
 }
 
-function examOptions() {
-  return {
-    provider: "gemini" as const,
-    model: "test",
-    document: {
-      name: "Notes", text: "text", truncated: false, recognized: false,
-      responseFormat: examResponseFormat({ mode: "quiz", examType: "basic", count: 1 }),
-    },
-    webSearch: { mode: "off" as const },
-  };
+function repairRequest(
+  resolve: (value: unknown) => void,
+  original: ExamPaper,
+  failures: ExamQuestionFailure[],
+  extra: Partial<ExamRequest> = {},
+): ExamRequest {
+  return examRequest("repair", 1, resolve, {
+    options: examOptions() as never,
+    messages: [{ role: "user", content: "Generate" }],
+    original, failures,
+    ...extra,
+  });
 }
 
 describe("exam generation response handling", () => {
@@ -285,11 +330,10 @@ describe("exam generation response handling", () => {
   it("repairs a paper whose questions cite text outside the document", () => {
     const paper = validPaper();
     paper.questions[0].source = "chemistry molecule reaction";
-    const options = examOptions();
-    options.document.text = "Digital logic gates implement boolean functions.";
     const ask = vi.fn();
-    const ref = { current: { ...examRequest("paper", 0, vi.fn()), options: options as never,
-      messages: [{ role: "user" as const, content: "Generate" }] } };
+    const ref = { current: paperRequest(vi.fn(), {
+      options: examOptions("Digital logic gates implement boolean functions.") as never,
+    }) };
     const stream = { current: JSON.stringify(paper) };
     expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
     const repair = ask.mock.calls[0][0] as ExamRequest;
@@ -316,52 +360,206 @@ describe("exam generation response handling", () => {
     expect(errorRef.current).toMatch(/JSON object/);
   });
 
-  it("hands the paper to the critique without replacing the exam response format", () => {
-    const options = examOptions();
-    options.document.text = "Page text about mitosis.";
-    const ref = { current: { ...examRequest("paper", 0, vi.fn()), options: options as never,
-      messages: [{ role: "user" as const, content: "Generate" }] } };
-    const stream = { current: JSON.stringify(validPaper()) };
+  it("resolves a valid quiz after one ask with no critique request", () => {
+    const resolve = vi.fn();
     const ask = vi.fn();
-    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
-    const critique = ask.mock.calls[0][0] as ExamRequest;
-    expect(critique.phase).toBe("critique");
-    expect(critique.options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 1 });
-    expect(critique.paper?.questions[0].prompt).toBe("Name the process?");
+    const ref = { current: paperRequest(resolve) };
+    const stream = { current: JSON.stringify(validPaper()) };
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    const resolved = resolve.mock.calls[0][0] as ExamPaper;
+    expect(resolved.questions.map(question => question.id)).toEqual(["question-1"]);
+    expect(ref.current).toBeNull();
   });
 
-  it("repairs a critiqued paper with the exam response format, full paper JSON and the issues", () => {
-    const paper = validPaper();
-    const ref = { current: { ...examRequest("critique", 0, vi.fn()), options: examOptions() as never,
-      paper, messages: [{ role: "user" as const, content: critiquePrompt(paper) }] } };
-    const stream = { current: '{"ok":false,"issues":["Wrong key"]}' };
+  it("sends one batched repair listing every failed question and reason", () => {
+    const document = `${MITOSIS_DOCUMENT} It also names meiosis for gametes.`;
+    const unsupported = validQuestion({
+      id: "question-2", prompt: "Name the other process?",
+      source: "It also names meiosis for gametes", answer: "Mitosis",
+    });
+    const trueFalse: ExamQuestion = {
+      ...validQuestion({ id: "question-3", prompt: "True or false: mitosis?" }),
+      kind: "truefalse", answer: undefined, correctBoolean: true,
+    };
+    const paper = quizPaper([validQuestion(), unsupported, trueFalse]);
+    const resolve = vi.fn();
     const ask = vi.fn();
+    const ref = { current: paperRequest(resolve, {
+      options: examOptions(document, 3) as never,
+      expected: { mode: "quiz", examType: "basic", count: 3, pageCount: 1 },
+    }) };
+    const stream = { current: JSON.stringify(paper) };
     expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(1);
     const repair = ask.mock.calls[0][0] as ExamRequest;
     expect(repair.phase).toBe("repair");
     expect(repair.attempts).toBe(1);
-    expect(repair.options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 1 });
-    const message = repair.messages[repair.messages.length - 1].content;
-    expect(message).toContain("Wrong key");
-    expect(message).toContain(JSON.stringify(paper));
+    expect(repair.options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 3 });
+    expect(repair.original?.questions.map(question => [question.id, question.kind, question.prompt, question.source]))
+      .toEqual(paper.questions.map(question => [question.id, question.kind, question.prompt, question.source]));
+    expect(repair.original?.totalMarks).toBe(paper.totalMarks);
+    expect(repair.original?.blueprint).toEqual(paper.blueprint);
+    expect(repair.failures?.map(failure => [failure.number, failure.id]))
+      .toEqual([[2, "question-2"], [3, "question-3"]]);
+    const message = repair.messages.at(-1)?.content ?? "";
+    expect(message).toContain("Question 2");
+    expect(message).toContain("question-2");
+    expect(message).toContain("Name the other process?");
+    expect(message).toContain("objective");
+    expect(message).toContain("does not state the answer");
+    expect(message).toContain("Question 3");
+    expect(message).toContain("question-3");
+    expect(message).toContain("truefalse");
+    expect(message).toMatch(/True\/false/i);
+    expect(message).toContain(JSON.stringify(repair.original));
   });
 
-  it("sends the critique with its own response format and asks for a deterministic review", () => {
-    const options = {
-      provider: "gemini" as const,
-      model: "test",
-      document: {
-        name: "Notes", text: "text", truncated: false, recognized: false,
-        responseFormat: examResponseFormat({ mode: "quiz", examType: "basic", count: 5 }),
-      },
-      webSearch: { mode: "off" as const },
-    };
-    const critique = critiqueAskOptions(options as never);
-    expect(critique.document.responseFormat).toEqual({ kind: "critique" });
-    expect(options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 5 });
-    const paper = { id: "p", mode: "quiz", examType: "basic", title: "Paper", instructions: "",
-      questions: [], totalMarks: 0, blueprint: {}, generatedAt: 0, model: "", reviewNotes: [] } as ExamPaper;
-    expect(critiquePrompt(paper)).toContain('{"ok":true,"issues":[]}');
+  it("resolves a repaired paper without another model call", () => {
+    const document = `${MITOSIS_DOCUMENT} It also names meiosis for gametes.`;
+    const repaired = quizPaper([
+      validQuestion(),
+      validQuestion({
+        id: "question-2", prompt: "Name the other process?",
+        source: "It also names meiosis for gametes", answer: "meiosis", explanation: "The text names meiosis.",
+      }),
+      validQuestion({ id: "question-3", prompt: "Name the process again?" }),
+    ]);
+    const original = validPaper();
+    const failures: ExamQuestionFailure[] = [{ index: 0, number: 1, id: "question-1", reason: "bad" }];
+    const resolve = vi.fn();
+    const ask = vi.fn();
+    const ref = { current: repairRequest(resolve, original, failures, {
+      options: examOptions(document, 3) as never,
+      expected: { mode: "quiz", examType: "basic", count: 3, pageCount: 1 },
+    }) };
+    const stream = { current: JSON.stringify(repaired) };
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    const resolved = resolve.mock.calls[0][0] as ExamPaper;
+    expect(resolved.questions.map(question => question.id)).toEqual(["question-1", "question-2", "question-3"]);
+    expect(resolved.totalMarks).toBe(3);
+    expect(ref.current).toBeNull();
+  });
+
+  it("drops questions that still fail after repair and preserves their ids", () => {
+    const document = `${MITOSIS_DOCUMENT} It also names meiosis for gametes.`;
+    const stillInvalid = validQuestion({
+      id: "question-2", prompt: "Name the other process?",
+      source: "It also names meiosis for gametes", answer: "Mitosis",
+    });
+    const repaired = quizPaper([
+      validQuestion(),
+      stillInvalid,
+      validQuestion({ id: "question-3", prompt: "Name the process again?" }),
+    ]);
+    const original = quizPaper([
+      validQuestion(),
+      stillInvalid,
+      validQuestion({ id: "question-3", prompt: "Name the process again?" }),
+    ]);
+    const failures: ExamQuestionFailure[] = [
+      { index: 1, number: 2, id: "question-2", reason: "bad" },
+    ];
+    const resolve = vi.fn();
+    const ask = vi.fn();
+    const ref = { current: repairRequest(resolve, original, failures, {
+      options: examOptions(document, 3) as never,
+      expected: { mode: "quiz", examType: "basic", count: 3, pageCount: 1 },
+    }) };
+    const stream = { current: JSON.stringify(repaired) };
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    const resolved = resolve.mock.calls[0][0] as ExamPaper;
+    expect(resolved.questions.map(question => question.id)).toEqual(["question-1", "question-3"]);
+    expect(resolved.totalMarks).toBe(2);
+    expect(resolved.blueprint).toEqual({ objective: 2, theory: 0, practical: 0 });
+  });
+
+  it("falls back to the original paper minus failed questions when repair is unusable", () => {
+    const unsupported = validQuestion({
+      id: "question-2", prompt: "Name the other process?",
+      source: "It also names meiosis for gametes", answer: "Mitosis",
+    });
+    const original = quizPaper([validQuestion(), unsupported]);
+    const failures: ExamQuestionFailure[] = [
+      { index: 1, number: 2, id: "question-2", reason: "The source does not state the answer." },
+    ];
+    const resolve = vi.fn();
+    const ask = vi.fn();
+    const ref = { current: repairRequest(resolve, original, failures) };
+    const stream = { current: "not a paper" };
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    const resolved = resolve.mock.calls[0][0] as ExamPaper;
+    expect(resolved.questions.map(question => question.id)).toEqual(["question-1"]);
+    expect(resolved.totalMarks).toBe(1);
+    expect(ref.current).toBeNull();
+  });
+
+  it("fails clearly when no questions survive repair", () => {
+    const unsupported = validQuestion({
+      id: "question-1", prompt: "Name the other process?",
+      source: "It also names meiosis for gametes", answer: "Mitosis",
+    });
+    const repaired = quizPaper([unsupported]);
+    const errorRef = { current: "" };
+    const resolve = vi.fn();
+    const ask = vi.fn();
+    const ref = { current: repairRequest(resolve, validPaper(), [{
+      index: 0, number: 1, id: "question-1", reason: "bad",
+    }], { options: examOptions(`${MITOSIS_DOCUMENT} It also names meiosis for gametes.`) as never }) };
+    const stream = { current: JSON.stringify(repaired) };
+    expect(finishExamResponse(ref, stream, "request-1", ask, errorRef)).toBe(false);
+    expect(resolve).toHaveBeenCalledWith(null);
+    expect(errorRef.current).toMatch(/No valid questions remained/);
+    expect(ref.current).toBeNull();
+  });
+
+  it("fails when drops leave a standard paper without both sections", () => {
+    const validObjective = validQuestion();
+    const invalidTheory = validQuestion({
+      id: "question-2", kind: "theory", section: "theory", prompt: "Explain cell division.",
+      source: "This sentence is not in the supplied document.", marks: 10, answer: undefined,
+      explanation: "An explanation of cell division.", criteria: ["Knowledge", "Expression"],
+    });
+    const paper = quizPaper([validObjective, invalidTheory], { mode: "exam", examType: "standard" });
+    const failures: ExamQuestionFailure[] = [
+      { index: 1, number: 2, id: "question-2", reason: "The source is not a verbatim quote from the document." },
+    ];
+    const errorRef = { current: "" };
+    const resolve = vi.fn();
+    const ask = vi.fn();
+    const ref = { current: repairRequest(resolve, paper, failures, {
+      options: examOptions() as never,
+      expected: { mode: "exam", examType: "standard", count: 2, pageCount: 1 },
+    }) };
+    const stream = { current: JSON.stringify(paper) };
+    expect(finishExamResponse(ref, stream, "request-1", ask, errorRef)).toBe(false);
+    expect(resolve).toHaveBeenCalledWith(null);
+    expect(errorRef.current).toMatch(/blend objective and theory/);
+    expect(ref.current).toBeNull();
+  });
+
+  it("falls back after a repair transport failure but not an initial paper failure", () => {
+    const unsupported = validQuestion({
+      id: "question-2", prompt: "Name the other process?",
+      source: "It also names meiosis for gametes", answer: "Mitosis",
+    });
+    const original = quizPaper([validQuestion(), unsupported]);
+    const failures: ExamQuestionFailure[] = [
+      { index: 1, number: 2, id: "question-2", reason: "The source does not state the answer." },
+    ];
+    const repair = repairRequest(vi.fn(), original, failures, { options: examOptions() as never });
+    const fallback = fallbackExamAfterRepair(repair);
+    expect(fallback?.questions.map(question => question.id)).toEqual(["question-1"]);
+    expect(fallback?.totalMarks).toBe(1);
+    expect(fallbackExamAfterRepair(paperRequest(vi.fn()))).toBeNull();
+    expect(fallbackExamAfterRepair(examRequest("repair", 1, vi.fn(), {
+      options: examOptions() as never,
+    }))).toBeNull();
   });
 });
 

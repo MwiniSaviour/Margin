@@ -4,7 +4,7 @@ import { PDFDocument } from "pdf-lib";
 // Use only a synthetic PDF, key, and local responses. The production IPC, stream reader and citations run as usual.
 export async function checkOpenRouter(app, page) {
   const pdf = await PDFDocument.create();
-  pdf.addPage([480, 520]).drawText("Field notes", { x: 38, y: 435, size: 28 });
+  pdf.addPage([480, 520]).drawText("Field notes on coastal birds", { x: 38, y: 435, size: 28 });
   pdf.addPage([480, 520]).drawText("Terns nest along the coast.", { x: 38, y: 435, size: 20 });
   const bytes = Buffer.from(await pdf.save()).toString("base64");
   const previousFrameName = await page.window.locator("iframe.document-reader.active").getAttribute("name");
@@ -85,8 +85,8 @@ export async function checkOpenRouter(app, page) {
       blueprint: { objective: 3, theory: 0, practical: 0 }, totalMarks: 3,
       questions: [1, 2, 3].map(n => ({
         kind: "objective", section: "objective", prompt: `Question ${n}?`, page: n === 1 ? 1 : 2,
-        source: n === 1 ? "Field notes" : "Terns nest along the coast.", marks: 1,
-        explanation: "The document says so.", answer: n === 1 ? "Field notes" : "Along the coast",
+        source: n === 1 ? "Field notes on coastal birds" : "Terns nest along the coast.", marks: 1,
+        explanation: "The document says so.", answer: n === 1 ? "coastal birds" : "Along the coast",
       })),
     };
     const setPaper = paper => app.evaluate((_electron, value) => {
@@ -99,6 +99,7 @@ export async function checkOpenRouter(app, page) {
     await panel.getByRole("spinbutton", { name: "Number of questions" }).fill("3");
     await panel.getByRole("button", { name: "Make a new quiz" }).click();
     await panel.getByText("3 questions").waitFor({ timeout: 30_000 });
+    assert.equal(await app.evaluate(() => globalThis.routerTest.paperCalls), 1);
     const quizRequest = await app.evaluate(() => globalThis.routerTest.paperRequest);
     assert.match(JSON.stringify(quizRequest), /Terns nest along the coast/);
     assert.match(JSON.stringify(quizRequest), /Generate one practice quiz/);
@@ -109,7 +110,7 @@ export async function checkOpenRouter(app, page) {
         { kind: "objective", section: "objective", prompt: "Where do terns nest?", page: 2,
           source: "Terns nest along the coast.", marks: 1, explanation: "The document says so.", answer: "Along the coast" },
         { kind: "theory", section: "theory", prompt: "Explain the field notes title?", page: 1,
-          source: "Field notes", marks: 10, explanation: "Use the document.", criteria: ["Knowledge", "Expression"] },
+          source: "Field notes on coastal birds", marks: 10, explanation: "Use the document.", criteria: ["Knowledge", "Expression"] },
       ],
     });
     await panel.getByRole("button", { name: "Practice examination" }).click();
@@ -117,6 +118,7 @@ export async function checkOpenRouter(app, page) {
     await panel.getByRole("spinbutton", { name: "Number of questions" }).fill("2");
     await panel.getByRole("button", { name: "Make a new examination" }).click();
     await panel.getByText("2 questions").waitFor({ timeout: 30_000 });
+    assert.equal(await app.evaluate(() => globalThis.routerTest.paperCalls), 1);
     const examRequest = await app.evaluate(() => globalThis.routerTest.paperRequest);
     assert.match(JSON.stringify(examRequest), /Terns nest along the coast/);
     assert.match(JSON.stringify(examRequest), /Generate one standard examination/);

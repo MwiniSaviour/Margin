@@ -9,6 +9,12 @@ import {
   sectionsForKind,
   allowedKindsFor,
 } from "./examPatterns";
+import {
+  explicitOptionIndex,
+  normalizeExamText,
+  optionContradiction,
+  uniqueOptionIndex,
+} from "./examValidation";
 import type {
   BloomLevel,
   BlueprintKey,
@@ -188,48 +194,7 @@ function asMarks(value: unknown, fallback = 1): number {
 }
 
 function normalize(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function uniqueOptionIndex(options: string[], text: string): number | null {
-  const haystack = normalize(text);
-  if (!haystack) return null;
-  const positive = new Set<number>();
-  for (const [index, option] of options.entries()) {
-    const needle = normalize(option);
-    if (!needle) continue;
-    const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(needle)}(?=$|[^\\p{L}\\p{N}])`, "gu");
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(haystack))) {
-      const start = match.index + match[1].length;
-      const end = start + needle.length;
-      const before = haystack.slice(Math.max(0, start - 40), start);
-      const after = haystack.slice(end, end + 40);
-      const negated = /\b(?:not|never|no|isn't|aren't|wasn't|weren't|rather than|instead of|unlike|except|excluding|wrong|incorrect)\b[^.!?;:]{0,24}$/i.test(before)
-        || /^\s*(?:is|are|was|were|would be|seems?)?\s*(?:not|never|wrong|incorrect|false)\b/i.test(after);
-      if (!negated) positive.add(index);
-      if (match[0].length === 0) pattern.lastIndex++;
-    }
-  }
-  return positive.size === 1 ? [...positive][0] : null;
-}
-
-function explicitOptionIndex(options: string[], value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const text = normalize(value);
-  if (!text) return null;
-  const exact = options.findIndex(option => normalize(option) === text);
-  if (exact >= 0) return exact;
-  const letter = /^(?:option\s+)?([a-f])(?:[.)\-:]|\s*$)/i.exec(value.trim());
-  if (letter) {
-    const index = letter[1].toUpperCase().charCodeAt(0) - 65;
-    if (index < options.length) return index;
-  }
-  return uniqueOptionIndex(options, value);
+  return normalizeExamText(value);
 }
 
 /**
@@ -386,11 +351,7 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
   if (raw.section !== undefined && raw.section !== section) return fail(`${label} has a section that does not match its kind.`);
   const prompt = asText(raw.prompt, LIMITS.prompt);
   if (prompt === null) return fail(`${label} has no prompt.`);
-  const source = asText(raw.source, LIMITS.source)
-    ?? asText(raw.prompt, LIMITS.source)
-    ?? asText(raw.explanation, LIMITS.source)
-    ?? asText(raw.definition, LIMITS.source)
-    ?? asText(raw.snippet, LIMITS.source);
+  const source = asText(raw.source, LIMITS.source);
   if (source === null) return fail(`${label} has no source.`);
   const page = asPage(raw.page, pageCount);
   if (page === null) return fail(`${label} has an invalid page number.`);
@@ -430,20 +391,22 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     }
     const zeroBased = index === cleaned.length && index > 0 ? index - 1 : index;
     if (zeroBased < 0 || zeroBased >= cleaned.length) return fail(`${label} has an invalid correctIndex.`);
-    const explicitSupplied = [raw.correctAnswer, raw.answer, raw.key]
-      .find(value => typeof value === "string" && value.trim());
-    const explicit = explicitOptionIndex(cleaned, explicitSupplied);
-    const explained = uniqueOptionIndex(cleaned, explanation);
-    let keyIndex = zeroBased;
-    if (explicit !== null && explicit !== zeroBased) {
-      keyIndex = explicit;
-      warn(`answer key did not match correctAnswer; used option ${String.fromCharCode(65 + explicit)} (${cleaned[explicit]}).`);
-    } else if (explicit === null && explained !== null && explained !== zeroBased) {
-      keyIndex = explained;
-      warn(`answer key did not match the explanation; used option ${String.fromCharCode(65 + explained)} (${cleaned[explained]}).`);
+    for (const field of ["correctAnswer", "answer", "key"] as const) {
+      if (raw[field] === undefined) continue;
+      const explicit = explicitOptionIndex(cleaned, raw[field]);
+      if (explicit === null) {
+        return fail(`${label} has a ${field} that does not match exactly one option.`);
+      }
+      if (explicit !== zeroBased) {
+        return fail(`${label} has a ${field} that disagrees with correctIndex.`);
+      }
+    }
+    const contradiction = optionContradiction(cleaned, zeroBased, explanation);
+    if (contradiction !== null) {
+      return fail(`${label} explanation names another option (${String.fromCharCode(65 + contradiction)}) instead of the correctIndex key.`);
     }
     question.options = cleaned;
-    question.correctIndex = keyIndex;
+    question.correctIndex = zeroBased;
   } else if (kind === "truefalse") {
     let key: boolean | null = null;
     if (raw.correctBoolean !== undefined) {
@@ -501,6 +464,10 @@ export function parsePartialExamPaper(
   expected: { mode: TestMode; examType: ExamType; count?: number; pageCount?: number },
 ): ExamPaper | null {
   if (!isTestMode(expected.mode) || !isExamType(expected.examType)) return null;
+  const key = blueprintKeyFor(expected.mode, expected.examType);
+  const count = questionCountForExam(expected.mode, Number.isSafeInteger(expected.count)
+    ? expected.count as number
+    : defaultCount(expected.mode, expected.examType));
   const questionsKey = raw.indexOf('"questions"');
   const arrayStart = raw.indexOf("[", questionsKey < 0 ? 0 : questionsKey);
   if (arrayStart < 0) return null;
@@ -510,6 +477,7 @@ export function parsePartialExamPaper(
   let escaped = false;
   let depth = 0;
   let objectStart = -1;
+  let rawIndex = 0;
   for (let index = arrayStart + 1; index < raw.length; index += 1) {
     const character = raw[index];
     if (inString) {
@@ -527,8 +495,11 @@ export function parsePartialExamPaper(
     if (character !== "}" || depth === 0) continue;
     depth -= 1;
     if (depth !== 0 || objectStart < 0) continue;
+    const currentRawIndex = rawIndex;
+    rawIndex += 1;
+    if (currentRawIndex >= count) break;
     try {
-      const parsed = parseQuestion(JSON.parse(raw.slice(objectStart, index + 1)), questions.length, expected.pageCount);
+      const parsed = parseQuestion(JSON.parse(raw.slice(objectStart, index + 1)), currentRawIndex, expected.pageCount);
       if (!parsed.ok) continue;
       const reconciled = reconcileDrawingPrompt(parsed.question, expected.mode, expected.examType);
       if (!reconciled.question || reconciled.error) continue;
@@ -536,16 +507,12 @@ export function parsePartialExamPaper(
       const prompt = normalize(reconciled.question.prompt);
       if (!prompts.has(prompt)) {
         prompts.add(prompt);
-        questions.push({ id: `question-${questions.length + 1}`, ...reconciled.question });
+        questions.push({ id: `question-${currentRawIndex + 1}`, ...reconciled.question });
       }
     } catch {}
     objectStart = -1;
   }
   if (!questions.length) return null;
-  const key = blueprintKeyFor(expected.mode, expected.examType);
-  const count = questionCountForExam(expected.mode, Number.isSafeInteger(expected.count)
-    ? expected.count as number
-    : defaultCount(expected.mode, expected.examType));
   const kept = questions.slice(0, count);
   const titleMatch = /"title"\s*:\s*("(?:\\.|[^"\\])*")/.exec(raw);
   let title = blueprints[key].label;
@@ -608,7 +575,7 @@ export function parseExamPaper(
     if (keyText && keys.has(keyText)) reviewNotes.push(`Question ${index + 1} repeats an earlier answer.`.slice(0, LIMITS.note));
     prompts.add(prompt);
     if (keyText) keys.add(keyText);
-    questions.push({ id: `question-${questions.length + 1}`, ...reconciled.question });
+    questions.push({ id: `question-${index + 1}`, ...reconciled.question });
   }
   if (questions.length === 0) return fail("No questions in the response.");
 

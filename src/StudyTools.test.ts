@@ -10,6 +10,7 @@ import { achievementBand, achievementFor } from "./TestAchievementCard";
 import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
+  answerLeadFor,
   buildTestHelpRequest,
   clampQuestionCount,
   clueForQuestion,
@@ -19,6 +20,7 @@ import {
   parseTestPageRange,
   parseTestPages,
   scoreObjective,
+  stripDuplicateAnswerLead,
   suggestedTestDurationSeconds,
   StudyTools,
   testLabels,
@@ -276,6 +278,26 @@ describe("Explain and Continue in Ask AI", () => {
   it("explains a quiz answer with its hint and page", () => {
     const detail = explainFor({ id: "q", prompt: "p", choices: ["A", "B"], answer: 1, explanation: "Because.", page: 7, hint: "B" });
     expect(detail).toMatchObject({ answer: "B", explanation: "Because.", page: 7 });
+  });
+
+  it("shows the green answer lead before the explanation and strips a duplicate model lead", () => {
+    const question = { ...mcq, explanation: "The correct answer is A - Alpha. Alpha is named in the passage." };
+    const detail = explainFor(question);
+    expect(detail.lead).toBe("The correct answer is A — Alpha.");
+    expect(detail.explanation).toBe("Alpha is named in the passage.");
+    expect(stripDuplicateAnswerLead(mcq, "The correct answer is B. Alpha is named in the passage."))
+      .toBe("The correct answer is B. Alpha is named in the passage.");
+    expect(explainFor({ ...mcq, explanation: "The correct answer is Beta. Alpha is named in the passage." }).explanation)
+      .toBe("The correct answer is Beta. Alpha is named in the passage.");
+  });
+
+  it("uses the stored key for true/false, objective and local quiz leads and omits open-item leads", () => {
+    expect(answerLeadFor({ ...mcq, kind: "truefalse", correctBoolean: false })).toBe("The correct answer is False.");
+    expect(answerLeadFor(objective)).toBe("The correct answer is Mitosis.");
+    expect(answerLeadFor(essay)).toBe("");
+    expect(answerLeadFor({ id: "q", prompt: "p", choices: ["Alpha", "Beta"], answer: 1, explanation: "Because.", page: 1 }))
+      .toBe("The correct answer is Beta.");
+    expect(answerLeadFor({ ...mcq, options: ["", "Beta"] })).toBe("The correct answer is A.");
   });
 
   it("adds criterion marks and the model note to an exam explanation", () => {
@@ -646,6 +668,10 @@ describe("Test surface", () => {
     expect(button("Next")).toBeFalsy();
     await click(button("Alpha"));
     expect(container.textContent).toContain("Alpha is the term used on page 1.");
+    const feedback = container.querySelector(".study-feedback");
+    const lead = feedback?.querySelector(".study-answer-lead");
+    expect(lead?.textContent).toBe("The correct answer is A — Alpha.");
+    expect(lead?.nextElementSibling?.textContent).toContain("Explanation:");
     expect(button("Ask AI")).toBeTruthy();
     expect(button("Next")?.className).toContain("study-next-button");
     expect(button("Next")?.textContent?.trim()).toBe("Next");
@@ -662,17 +688,42 @@ describe("Test surface", () => {
     expect(container.textContent).toContain("Thinking");
   });
 
-  it("highlights only the chosen wrong MCQ option red", async () => {
+  it("highlights the correct MCQ option after a wrong answer and keeps the wrong selection red", async () => {
     await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq]) });
     await click(button("Start quiz"));
     const choices = [...container.querySelectorAll(".study-choices button")];
+    expect(choices.some(node => node.classList.contains("correct"))).toBe(false);
     await click(choices[1]);
-    const marked = [...container.querySelectorAll(".study-choices button")]
-      .filter(node => node.classList.contains("correct") || node.classList.contains("wrong"));
-    expect(marked).toHaveLength(1);
-    expect(marked[0]).toBe(choices[1]);
-    expect(marked[0].classList.contains("wrong")).toBe(true);
+    expect(choices[0].classList.contains("correct")).toBe(true);
+    expect(choices[1].classList.contains("wrong")).toBe(true);
     expect(container.querySelector(".study-feedback")?.classList.contains("wrong")).toBe(true);
+  });
+
+  it("highlights the correct true/false option after a wrong answer", async () => {
+    const trueFalse: ExamQuestion = { ...mcq, kind: "truefalse", correctBoolean: false, answer: undefined };
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([trueFalse]) });
+    await click(button("Start quiz"));
+    const choices = [...container.querySelectorAll(".study-choices button")];
+    expect(choices.some(node => node.classList.contains("correct"))).toBe(false);
+    await click(choices[0]);
+    expect(choices[1].classList.contains("correct")).toBe(true);
+    expect(choices[0].classList.contains("wrong")).toBe(true);
+  });
+
+  it("shows no correct-answer lead in feedback for a written item", async () => {
+    const written = { ...essay, id: "question-written-feedback", marks: 5 };
+    await mounting({ tab: "exam", id: 1 }, {
+      paper: { ...paperFor([written]), mode: "exam", examType: "standard", blueprint: { objective: 0, theory: 1, practical: 0 } },
+    });
+    await click(button("Start examination"));
+    const area = container.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(area, "My written answer");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    expect(container.querySelector(".study-feedback .study-answer-lead")).toBeNull();
   });
 
   it("uses the stated explanation to repair an off-by-one MCQ key before marking", async () => {
@@ -818,8 +869,15 @@ describe("Test surface", () => {
     await click(button("Review"));
     await click(button("Explain · page 1"));
     const questions = [...container.querySelectorAll(".study-review-question")];
-    expect(questions[0].querySelector(".study-explain")).toBeTruthy();
+    const explain = questions[0].querySelector(".study-explain");
+    expect(explain).toBeTruthy();
+    const lead = explain?.querySelector(".study-answer-lead");
+    const text = explain?.querySelector(".study-explain-text");
+    expect(lead?.textContent).toBe("The correct answer is A — Alpha.");
+    expect(lead && text && (lead.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    expect(text?.textContent).toContain("Explanation:");
     expect(questions[0].textContent).toContain("Alpha is the term used on page 1.");
+    expect(questions[0].textContent).not.toContain("Answer:");
     expect(questions[1].querySelector(".study-explain")).toBeNull();
   });
 

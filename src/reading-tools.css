@@ -2462,6 +2462,9 @@
 .study-feedback.correct { border-color: var(--answer-correct); }
 .study-feedback.wrong { border-color: var(--answer-wrong); }
 .study-feedback p { margin: 0 0 6px; color: var(--text-2); line-height: 1.5; }
+.study-answer-lead { color: var(--answer-correct); font-weight: 600; }
+.study-feedback p.study-answer-lead,
+.study-explain p.study-answer-lead { color: var(--answer-correct); }
 .study-feedback .link { padding-left: 0; color: var(--accent-text); }
 .study-feedback .btn { min-height: 28px; margin-top: 0; font-size: 11px; }
 .study-feedback .btn:not(.study-next-button) { width: 100%; min-height: 31px; margin-top: 7px; font-size: 11.5px; }

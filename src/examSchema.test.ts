@@ -11,6 +11,7 @@ import {
   parseExamScore,
   parsePartialExamPaper,
   questionCountForExam,
+  resolvedMcqCorrectIndex,
   rubricFor,
 } from "./examSchema";
 import type { ExamPaper, QuestionKind } from "./examSchema";
@@ -201,34 +202,61 @@ describe("parseExamPaper", () => {
     expect(parsed.questions[0].page).toBe(3);
   });
 
-  it("repairs an MCQ key that contradicts the answer stated by its explanation", () => {
-    const parsed = parseValid(paper([question("mcq", 1, 1, {
+  it("fails an MCQ whose explanation states a different key than correctIndex", () => {
+    expect(parseExamPaper(paper([question("mcq", 1, 1, {
       prompt: "A binary number system uses ____ as its base.",
       options: ["10", "8", "2", "4"],
       correctIndex: 3,
       source: "The binary number system uses base 2.",
       explanation: "The binary number system uses base 2.",
-    })]), expectedQuiz);
-    expect(parsed.questions[0].correctIndex).toBe(2);
-    expect(parsed.reviewNotes.join(" ")).toMatch(/answer key.*explanation/i);
+    })]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/explanation.*option|option.*explanation/i) });
   });
 
-  it("prefers an explicit correct option text and ignores contradictory mentions", () => {
-    const explicit = parseValid(paper([question("mcq", 1, 1, {
+  it("rejects a contradictory correctAnswer but accepts one that agrees with correctIndex", () => {
+    expect(parseExamPaper(paper([question("mcq", 1, 1, {
       options: ["10", "8", "2", "4"],
       correctIndex: 3,
       correctAnswer: "2",
       explanation: "The binary number system uses base 2.",
-    })]), expectedQuiz);
-    expect(explicit.questions[0].correctIndex).toBe(2);
-    expect(explicit.reviewNotes.join(" ")).toMatch(/answer key.*correctAnswer/i);
+    })]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/correctAnswer/i) });
 
-    const ambiguous = parseValid(paper([question("mcq", 1, 1, {
+    const agreeing = parseValid(paper([question("mcq", 1, 1, {
+      options: ["10", "8", "2", "4"],
+      correctIndex: 2,
+      correctAnswer: "2",
+      source: "The binary number system uses base 2.",
+      explanation: "The binary number system uses base 2.",
+    })]), expectedQuiz);
+    expect(agreeing.questions[0].correctIndex).toBe(2);
+    expect(agreeing.reviewNotes).toEqual([]);
+  });
+
+  it("allows an explanation to mention the key or negate another option", () => {
+    const parsed = parseValid(paper([question("mcq", 1, 1, {
       options: ["2", "4"],
       correctIndex: 0,
+      source: "The binary number system uses base 2.",
       explanation: "Use base 2, not 4.",
     })]), expectedQuiz);
-    expect(ambiguous.questions[0].correctIndex).toBe(0);
+    expect(parsed.questions[0].correctIndex).toBe(0);
+    expect(parsed.reviewNotes).toEqual([]);
+  });
+
+  it("rejects a correctAnswer that does not map to exactly one option", () => {
+    expect(parseExamPaper(paper([question("mcq", 1, 1, {
+      options: ["2", "4"],
+      correctIndex: 0,
+      correctAnswer: "2 or 4",
+    })]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/correctAnswer/i) });
+  });
+
+  it("keeps legacy saved-paper key resolution separate from strict parsing", () => {
+    expect(resolvedMcqCorrectIndex({
+      options: ["10", "8", "2", "4"],
+      correctIndex: 3,
+      source: "The binary number system uses base 2.",
+      explanation: "The binary number system uses base 2.",
+    })).toBe(2);
   });
 
   it("derives theory criteria when the model omits them", () => {
@@ -276,19 +304,29 @@ describe("parseExamPaper", () => {
       .questions[0].correctBoolean).toBe(true);
   });
 
+  it("fails a new paper with a missing source instead of falling back to the prompt", () => {
+    expect(parseExamPaper(paper([{
+      ...question("objective", 1, 1), source: "",
+    }]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/no source/i) });
+    expect(parseExamPaper(paper([{
+      ...question("objective", 1, 1), source: undefined,
+    }]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/no source/i) });
+  });
+
   it("tolerates realistic model output and records review notes instead of failing", () => {
     const loose = parseValid(paper([{
-      ...question("objective", 1, 1), page: "2", marks: 0, source: "", explanation: "", answer: "Mitosis",
+      ...question("objective", 1, 1), page: "2", marks: 0,
+      source: "The cell divides into two.", explanation: "", answer: "Mitosis",
     }]), { ...expectedQuiz, pageCount: 2 });
     expect(loose.questions[0].page).toBe(2);
     expect(loose.questions[0].marks).toBe(1);
-    expect(loose.questions[0].source).toBe("Question 1?");
+    expect(loose.questions[0].source).toBe("The cell divides into two.");
     expect(loose.questions[0].explanation).toBe("Mitosis");
 
     const defined = parseValid(paper([{
-      ...question("objective", 1, 1), source: undefined, explanation: undefined, definition: "A definition from the page",
+      ...question("objective", 1, 1), source: "The cell divides into two.", explanation: undefined, definition: "A definition from the page",
     }]), expectedQuiz);
-    expect(defined.questions[0].source).toBe("Question 1?");
+    expect(defined.questions[0].source).toBe("The cell divides into two.");
     expect(defined.questions[0].explanation).toBe("Answer 1");
 
     const mcq = parseValid(paper([{
@@ -448,6 +486,16 @@ describe("parsePartialExamPaper", () => {
     expect(partial).toMatchObject({ id: "paper-streaming", title: "Streamed paper", mode: "quiz" });
     expect(partial?.questions.map(item => item.id)).toEqual(["question-1", "question-2"]);
     expect(partial?.totalMarks).toBe(2);
+  });
+
+  it("keeps raw-index ids when an earlier question is invalid", () => {
+    const raw = `{"kind":"exam","mode":"quiz","examType":"standard","title":"Streamed paper","questions":[`
+      + `${JSON.stringify(question("mcq", 1, 1, { source: "" }))},`
+      + `${JSON.stringify(question("objective", 2, 1))}`
+      + `]}`;
+    const partial = parsePartialExamPaper(raw, { mode: "quiz", examType: "standard", count: 5, pageCount: 3 });
+    expect(partial?.questions.map(item => item.id)).toEqual(["question-2"]);
+    expect(partial?.totalMarks).toBe(1);
   });
 });
 

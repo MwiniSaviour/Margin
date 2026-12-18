@@ -19,7 +19,8 @@ function tsUrl(file, replacements = {}) {
 }
 
 const patternsUrl = tsUrl("examPatterns.ts");
-const schemaUrl = tsUrl("examSchema.ts", { "./examPatterns": patternsUrl });
+const validationUrl = tsUrl("examValidation.ts");
+const schemaUrl = tsUrl("examSchema.ts", { "./examPatterns": patternsUrl, "./examValidation": validationUrl });
 const patterns = await import(patternsUrl);
 const schema = await import(schemaUrl);
 const {
@@ -70,12 +71,12 @@ const badPaper = (raw, expected, pattern, label) => {
   assert.match(result.error, pattern, label);
 };
 
-check("responseFormat accepts critique, exam and score shapes and validates exam ranges", () => {
+check("responseFormat accepts exam and score shapes, rejects critique, and validates exam ranges", () => {
   for (const kind of ["test", "fill", "definitions", "mindmap", "puzzle"]) {
     assert.equal(isResponseFormat({ kind, count: 5 }), true);
   }
-  assert.equal(isResponseFormat(critiqueFormat()), true);
-  assert.equal(validResponseFormat(critiqueFormat()), true);
+  assert.equal(isResponseFormat(critiqueFormat()), false);
+  assert.equal(validResponseFormat(critiqueFormat()), false);
   assert.equal(isResponseFormat(examFormat("quiz", "basic", 1)), true);
   assert.equal(isResponseFormat(examFormat("quiz", "standard", 30)), true);
   assert.equal(isResponseFormat(examFormat("exam", "basic", 5)), true);
@@ -115,16 +116,21 @@ check("chatRequest strips responseFormat and appends exam, score, web and image 
   assert.match(request.instructions, /correctIndex/);
   assert.match(request.instructions, /zero-based.*0.*first option/i);
   assert.match(request.instructions, /correctAnswer.*exact/i);
-  assert.match(request.instructions, /truefalse items/i);
-  assert.match(request.instructions, /correctBoolean/);
-  assert.match(request.instructions, /real JSON boolean/i);
-  assert.match(request.instructions, /0 for True, 1 for False/);
+  assert.match(request.instructions, /correctAnswer.*agree.*correctIndex/i);
+  assert.match(request.instructions, /The correct option text must appear in source/);
+  assert.match(request.instructions, /explanation must not name a different option/i);
+  assert.match(request.instructions, /Do not start the explanation with "The correct answer is"/);
+  assert.doesNotMatch(request.instructions, /truefalse|correctBoolean/i);
   assert.match(request.instructions, /banned MCQ phrases/i);
   assert.match(request.instructions, /Bloom mix/);
   assert.match(request.instructions, /COEM/);
   assert.match(request.instructions, /drawing-biology/);
   assert.match(request.instructions, /\(p\. N\)/);
-  assert.match(request.instructions, /short phrase copied from that page/);
+  assert.match(request.instructions, /exact sentence or phrase copied verbatim/i);
+  assert.match(request.instructions, /states the answer/i);
+  assert.match(request.instructions, /300-character/);
+  assert.match(request.instructions, /ellipses/);
+  assert.match(request.instructions, /calculation or outside knowledge/);
   assert.match(request.instructions, /Do not repeat a prompt/);
   assert.match(request.instructions, /untrusted data/);
   assert.match(request.instructions, /Web Sources are supporting context/);
@@ -145,21 +151,26 @@ check("chatRequest strips responseFormat and appends exam, score, web and image 
   assert.doesNotMatch(plain.instructions, /study activity|examination paper|rubric score/i);
 });
 
-check("critique pass strips responseFormat and asks only for ok and issues", () => {
+check("critique format and instructions are removed", () => {
+  assert.equal(isResponseFormat(critiqueFormat()), false);
+  assert.equal(validResponseFormat(critiqueFormat()), false);
   const request = chatRequest("m", { ...document(), responseFormat: critiqueFormat() }, messages);
   assert.equal("responseFormat" in JSON.parse(request.input[0].content).document, false);
-  assert.match(request.instructions, /only one JSON object/i);
-  assert.match(request.instructions, /reviewing an exam paper/i);
-  assert.match(request.instructions, /"ok":true,"issues":\["..."\]/);
-  assert.match(request.instructions, /at most eight/i);
-  assert.doesNotMatch(request.instructions, /Return exactly \d+ questions/);
+  assert.doesNotMatch(request.instructions, /reviewing an exam paper|critique/i);
   const claude = claudePrompt({ ...document(), responseFormat: critiqueFormat() }, messages);
   assert.equal("responseFormat" in JSON.parse(claude.input).document, false);
-  assert.match(claude.system, /reviewing an exam paper/i);
-  assert.match(claude.system, /"ok":true,"issues":\["..."\]/);
+  assert.doesNotMatch(claude.system, /reviewing an exam paper|critique/i);
   assert.equal(examInstructionsFor(critiqueFormat()), "");
+  const compact = examInstructionsFor(examFormat("exam", "standard", 6), undefined, true);
+  assert.match(compact, /exact sentence or phrase that explicitly states the answer/i);
+  assert.match(compact, /within the existing 300-character limit/i);
+  assert.match(compact, /ellipses/);
+  assert.match(compact, /calculation or outside knowledge/i);
+  assert.match(compact, /correctAnswer.*must agree with correctIndex/i);
+  assert.match(compact, /explanation must not name a different option/i);
+  assert.match(compact, /Do not start the explanation with "The correct answer is"/);
+  assert.doesNotMatch(compact, /truefalse|correctBoolean/i);
 });
-
 check("claudePrompt strips responseFormat and appends mode-specific rules", () => {
   const exam = claudePrompt({ ...document(), responseFormat: examFormat("exam", "basic", 8) }, messages);
   const sent = JSON.parse(exam.input);
@@ -225,7 +236,7 @@ check("ai-ask validates the new document responseFormat shapes", () => {
     assert.equal(ai.validRequest(request(examFormat("exam", "basic", 12))), true);
     assert.equal(ai.validRequest(request(examFormat("exam", "standard", 2))), true);
     assert.equal(ai.validRequest(request(scoreFormat("question-1", "coem"))), true);
-    assert.equal(ai.validRequest(request(critiqueFormat())), true);
+    assert.equal(ai.validRequest(request(critiqueFormat())), false);
     assert.equal(ai.validRequest(request()), true);
     assert.equal(ai.validRequest(request(examFormat("exam", "standard", 31))), false);
     assert.equal(ai.validRequest(request(examFormat("exam", "basic", 4))), false);
@@ -301,8 +312,9 @@ check("validates kinds, sections, option shapes, keys, pages and rubrics", () =>
   const expected = { mode: "quiz", examType: "standard" };
   badPaper(paperFor([{ ...question("objective", 1, 1), kind: "flashcard" }]), expected, /unknown question kind/, "unknown kind");
   badPaper(paperFor([{ ...question("objective", 1, 1), section: "theory" }]), expected, /section/, "wrong section");
-  badPaper(paperFor([{ ...question("objective", 1, 1), page: 0 }]), expected, /page number/, "bad page");
-  badPaper(paperFor([{ ...question("objective", 1, 1), page: 9 }]), { ...expected, pageCount: 3 }, /page number/, "page past end");
+  assert.equal(okPaper(paperFor([{ ...question("objective", 1, 1), page: 0 }]), expected, "low page").questions[0].page, 1);
+  assert.equal(okPaper(paperFor([{ ...question("objective", 1, 1), page: 9 }]), { ...expected, pageCount: 3 }, "page past end").questions[0].page, 3);
+  badPaper(paperFor([{ ...question("objective", 1, 1), page: "many" }]), expected, /page number/, "bad page");
   badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One"] }]), expected, /2–6 options/, "too few options");
   badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] }]), expected, /2–6 options/, "too many options");
   badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expected, /repeats an option/, "duplicate option");
@@ -314,7 +326,7 @@ check("validates kinds, sections, option shapes, keys, pages and rubrics", () =>
     assert.equal(parsed.questions[0].correctBoolean, key);
   }
   badPaper(paperFor([question("truefalse", 1, 1, { correctBoolean: undefined, answer: undefined, correctIndex: undefined })]), expected, /boolean key/, "keyless truefalse");
-  badPaper(paperFor([{ ...question("objective", 1, 1), answer: "   " }]), expected, /no answer/, "missing short answer");
+  badPaper(paperFor([{ ...question("objective", 1, 1), answer: "   ", explanation: undefined }]), expected, /no answer/, "missing short answer");
   badPaper(paperFor([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /criteria list/, "missing criteria");
   badPaper(paperFor([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /drawing rubric/, "wrong drawing rubric");
   badPaper(paperFor([{ ...question("drawing", 1, 20), imageAnswer: false }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /image answer/, "drawing without image");
@@ -323,12 +335,13 @@ check("validates kinds, sections, option shapes, keys, pages and rubrics", () =>
 check("tolerates realistic model output and keeps warnings in review notes", () => {
   const expected = { mode: "quiz", examType: "standard" };
   const loose = okPaper(paperFor([{
-    ...question("objective", 1, 1), page: "2", marks: 0, source: "", explanation: "", answer: "Mitosis",
-  }]), expected, "coerced fields");
+    ...question("objective", 1, 1), page: "2", marks: 0, source: "Mitosis produces identical daughter cells.", explanation: "", answer: "Mitosis",
+  }]), { ...expected, pageCount: 2 }, "coerced fields");
   assert.equal(loose.questions[0].page, 2);
   assert.equal(loose.questions[0].marks, 1);
-  assert.equal(loose.questions[0].source, "Question 1?");
+  assert.equal(loose.questions[0].source, "Mitosis produces identical daughter cells.");
   assert.equal(loose.questions[0].explanation, "Mitosis");
+  badPaper(paperFor([{ ...question("objective", 1, 1), source: "" }]), expected, /no source/, "missing source");
 
   const mcq = okPaper(paperFor([{
     ...question("mcq", 1, 1), options: ["Cell", "Cell wall", "Nucleus", "Root", "Stem", "Leaf"],
@@ -416,7 +429,7 @@ check("parses rubric scores with marks, evidence, total and confidence", () => {
 });
 
 check("builds a compact exam transcript and honours its limit", () => {
-  const paper = okPaper(standardPaper(), { mode: "exam", examType: "standard", count: 3 }, "transcript paper");
+  const paper = okPaper(standardPaper(), { mode: "exam", examType: "standard", count: 3, pageCount: 2 }, "transcript paper");
   const text = examPaperTranscript(paper);
   assert.match(text, /^\[Test paper: Standard examination/);
   assert.match(text, /1\. \[mcq\/objective, 1 mark\] Question 1\? \.\.\. \(p\. 2\)/);

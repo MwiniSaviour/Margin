@@ -225,6 +225,96 @@ function keyAnswer(question: ExamQuestion): string {
   return question.answer ?? question.explanation;
 }
 
+function sentenceEnd(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+export function answerLeadFor(question: StudyQuestion | ExamQuestion): string {
+  if (!isExamQuestion(question)) {
+    const choice = question.choices?.[question.answer]?.trim() ?? "";
+    return choice ? `The correct answer is ${sentenceEnd(choice)}` : "";
+  }
+  if (question.kind === "mcq") {
+    const index = resolvedMcqCorrectIndex(question);
+    const options = question.options ?? [];
+    if (!Number.isInteger(index) || index < 0 || index >= options.length) return "";
+    const letter = choiceLetter(index);
+    const option = options[index]?.trim() ?? "";
+    return option ? `The correct answer is ${letter} — ${sentenceEnd(option)}` : `The correct answer is ${letter}.`;
+  }
+  if (question.kind === "truefalse") {
+    if (question.correctBoolean === undefined) return "";
+    return `The correct answer is ${question.correctBoolean ? "True" : "False"}.`;
+  }
+  if (question.kind === "objective") {
+    const answer = question.answer?.trim() ?? "";
+    return answer ? `The correct answer is ${sentenceEnd(answer)}` : "";
+  }
+  return "";
+}
+
+function normalizedLeadValue(text: string): string {
+  return text.trim().replace(/^[\s"'`*]+|[\s"'`*]+$/g, "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\s*-\s*/g, " - ")
+    .replace(/\s+/g, " ")
+    .replace(/[.!?;:,]+$/g, "")
+    .trim().toLowerCase();
+}
+
+function answerLeadCandidates(question: StudyQuestion | ExamQuestion): string[] {
+  const candidates = new Set<string>();
+  const add = (value: string | undefined) => {
+    const normalized = normalizedLeadValue(value ?? "");
+    if (normalized) candidates.add(normalized);
+  };
+  if (!isExamQuestion(question)) {
+    add(question.choices?.[question.answer]);
+    return [...candidates];
+  }
+  if (question.kind === "mcq") {
+    const index = resolvedMcqCorrectIndex(question);
+    const options = question.options ?? [];
+    if (!Number.isInteger(index) || index < 0 || index >= options.length) return [];
+    const letter = choiceLetter(index).toLowerCase();
+    const option = options[index]?.trim() ?? "";
+    add(letter);
+    if (option) {
+      add(option);
+      add(`${letter} - ${option}`);
+      add(`${letter}. ${option}`);
+      add(`${letter}) ${option}`);
+      add(`${letter}: ${option}`);
+      add(`${letter} ${option}`);
+      add(`${option} (${letter})`);
+    }
+    return [...candidates];
+  }
+  if (question.kind === "truefalse") {
+    if (question.correctBoolean !== undefined) add(question.correctBoolean ? "True" : "False");
+    return [...candidates];
+  }
+  if (question.kind === "objective") {
+    add(question.answer);
+    return [...candidates];
+  }
+  return [];
+}
+
+export function stripDuplicateAnswerLead(question: StudyQuestion | ExamQuestion, explanation: string): string {
+  if (!explanation) return explanation;
+  const match = /^\s*(?:(?:the\s+)?correct\s+answer\s*(?:is|:)\s*|answer\s*:\s*)([\s\S]*)$/i.exec(explanation);
+  if (!match) return explanation;
+  const rest = match[1];
+  const boundary = /[.!?](?=\s|$)/.exec(rest);
+  const end = boundary ? boundary.index : rest.length;
+  const named = rest.slice(0, end).trim();
+  if (!answerLeadCandidates(question).includes(normalizedLeadValue(named))) return explanation;
+  return rest.slice(boundary ? end + 1 : rest.length).replace(/^\s+/, "");
+}
+
 interface ReviewChoice {
   label: string;
   text: string;
@@ -257,6 +347,7 @@ function reviewChoices(question: ExamQuestion, answer: TestAnswerValue): ReviewC
 }
 
 export interface ExplainDetail {
+  lead: string;
   answer: string;
   explanation: string;
   criteria: string[];
@@ -266,8 +357,9 @@ export interface ExplainDetail {
 export function explainFor(question: StudyQuestion | ExamQuestion, score?: ScoreResult): ExplainDetail {
   if (!isExamQuestion(question)) {
     return {
+      lead: answerLeadFor(question),
       answer: question.hint || question.choices[question.answer] || "",
-      explanation: question.explanation,
+      explanation: stripDuplicateAnswerLead(question, question.explanation ?? ""),
       criteria: [],
       page: question.page,
     };
@@ -276,8 +368,9 @@ export function explainFor(question: StudyQuestion | ExamQuestion, score?: Score
     const label = criterionLabels[criterion.id] ?? criterion.label;
     return `${label}: ${criterion.marks}/${criterion.max}`;
   }) ?? question.criteria?.map(criterion => criterionLabels[criterion] ?? criterion) ?? [];
-  const explanation = score?.note ? `${question.explanation}\n\n${score.note}` : question.explanation;
-  return { answer: keyAnswer(question), explanation, criteria, page: question.page };
+  const ownExplanation = stripDuplicateAnswerLead(question, question.explanation ?? "");
+  const explanation = score?.note ? (ownExplanation ? `${ownExplanation}\n\n${score.note}` : score.note) : ownExplanation;
+  return { lead: answerLeadFor(question), answer: keyAnswer(question), explanation, criteria, page: question.page };
 }
 
 export interface TestHelpContext {
@@ -1369,8 +1462,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       <>
         <div className="study-explain" role="status">
           <strong>Explain · page {detail.page}</strong>
-          <p className="study-explain-text">{detail.explanation}</p>
-          <p className="study-explain-answer">Answer: {detail.answer}</p>
+          {detail.lead && <p className="study-answer-lead">{detail.lead}</p>}
+          {detail.explanation && (
+            <p className="study-explain-text">
+              {detail.lead && <><strong>Explanation:</strong> </>}{detail.explanation}
+            </p>
+          )}
           <div className="study-explain-actions">
             <button className="link small" onClick={() => reveal(detail.page, detail.answer)}>
               <Icon name="file" size={13} /> page {detail.page}
@@ -1392,6 +1489,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   };
 
   const currentQuestion = visibleQuestions[questionIndex];
+  const currentFeedback = currentQuestion && answer !== null ? explainFor(currentQuestion) : null;
   const examQuestion = currentQuestion && isExamQuestion(currentQuestion) ? currentQuestion : null;
   const currentNeedsImage = currentQuestion ? acceptsImageAnswer(currentQuestion, mode, examType) : false;
   const hintText = currentQuestion ? clueForQuestion(currentQuestion) : "";
@@ -1485,8 +1583,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   {(!examQuestion ? (currentQuestion as StudyQuestion).choices : examQuestion.options ?? []).map((choice: string, index: number) => {
                     const correctIndex = !examQuestion ? currentQuestion!.answer : resolvedMcqCorrectIndex(examQuestion);
                     const selected = answer === index;
-                    const correct = selected && index === correctIndex;
-                    const wrong = selected && !correct;
+                    const correct = answer !== null && index === correctIndex;
+                    const wrong = selected && answer !== null && !correct;
                     return <button key={`${currentQuestion.id}-${index}`} className={correct ? "correct" : wrong ? "wrong" : ""}
                       disabled={answer !== null} onClick={() => chooseAnswer(index)}>
                       <span>{String.fromCharCode(65 + index)}</span>{choice}
@@ -1495,11 +1593,13 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                 </div>
               ) : examQuestion.kind === "truefalse" ? (
                 <div className="study-choices" role="group" aria-label="Answer choices">
-                  {[true, false].map(value => (
-                    <button key={String(value)} disabled={answer !== null}
-                      className={answer === value ? value === examQuestion.correctBoolean ? "correct" : "wrong" : ""}
-                      onClick={() => chooseAnswer(value)}>{value ? "True" : "False"}</button>
-                  ))}
+                  {[true, false].map(value => {
+                    const correct = answer !== null && examQuestion.correctBoolean !== undefined && value === examQuestion.correctBoolean;
+                    const wrong = answer !== null && answer === value && value !== examQuestion.correctBoolean;
+                    return <button key={String(value)} disabled={answer !== null}
+                      className={correct ? "correct" : wrong ? "wrong" : ""}
+                      onClick={() => chooseAnswer(value)}>{value ? "True" : "False"}</button>;
+                  })}
                 </div>
               ) : (
                 <div className="study-written-answer">
@@ -1546,9 +1646,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               {answer !== null && (
                 <>
                   <div className={`study-feedback ${!isObjectiveQuestion(currentQuestion) ? "" : scoreObjective(currentQuestion, answer) ? "correct" : "wrong"}`} role="status">
-                    <p>{!isObjectiveQuestion(currentQuestion)
-                      ? "Answer recorded. Written and drawing items are marked when you finish."
-                      : currentQuestion.explanation}</p>
+                    {currentFeedback?.lead && <p className="study-answer-lead">{currentFeedback.lead}</p>}
+                    {!isObjectiveQuestion(currentQuestion) ? (
+                      <p>Answer recorded. Written and drawing items are marked when you finish.</p>
+                    ) : currentFeedback && currentFeedback.explanation ? (
+                      <p>
+                        {currentFeedback.lead && <><strong>Explanation:</strong> </>}{currentFeedback.explanation}
+                      </p>
+                    ) : null}
                     {scoring && <p>Scoring your written answer…</p>}
                     <div className="study-feedback-actions">
                       <button className="link small" onClick={() => setInlineHelp({ location: "feedback", index: questionIndex })}>

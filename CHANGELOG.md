@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.1
+
+- **Pay** now lets you buy or restore studyGuide access from inside the app. Restore with the payment reference from your receipt or the access code you were given.
+- You can enter an optional referral code at checkout when a friend or partner shared one with you.
+- If your access expires, the Ask AI panel now locks straight away and points you to **Pay**.
+
 ## 1.16.1
 
 - In **Pages**, Ctrl-click thumbnails (⌘-click on macOS) to select pages, or Shift-click for a range. Right-click a selected thumbnail to save those pages as a new PDF.

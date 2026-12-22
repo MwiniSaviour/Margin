@@ -950,7 +950,9 @@ export function Welcome({
           <PayPanel status={payments.status} detail={payments.detail} email={payments.email} reference={payments.reference}
             message={payments.message} busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
-            onRemember={payments.remember} onHistory={() => setWelcomeView("history")}
+            onRemember={payments.remember} onRememberAffiliate={payments.rememberAffiliate}
+            affiliateCode={payments.affiliateCode}
+            onHistory={() => setWelcomeView("history")}
             onBack={() => setWelcomeView("dashboard")} />
         ) : (
           <PurchaseHistoryPage onBack={() => setWelcomeView("pay")} />

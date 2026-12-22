@@ -20,13 +20,17 @@ export function createSharedPaymentsApi(options: SharedPaymentsApiOptions) {
   const fetchImpl = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 12_000;
   const request = async (path: string, init: RequestInit = {}) => {
-    const response = await fetchImpl(`${baseUrl}${path}`, {
-      ...init,
-      signal: AbortSignal.timeout(timeoutMs),
-      cache: "no-store",
-    });
-    if (!response.ok) return null;
-    return readJson(response);
+    try {
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      return await readJson(response);
+    } catch {
+      return null;
+    }
   };
 
   return {
@@ -46,6 +50,7 @@ export function createSharedPaymentsApi(options: SharedPaymentsApiOptions) {
       const { accessCode, authorizationUrl, reference, amountPesewas } = data;
       if (typeof accessCode !== "string" || typeof authorizationUrl !== "string"
         || typeof reference !== "string" || typeof amountPesewas !== "number") return null;
+      if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) return null;
       return { accessCode, authorizationUrl, reference, amountPesewas };
     },
     async verify(reference: string, seat?: DeviceSeat): Promise<VerifyResult | null> {

@@ -26,7 +26,12 @@ export async function pollVerification(
   delayMs = 2000,
 ): Promise<VerifyResult | null> {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const result = await verify(reference);
+    let result: VerifyResult | null = null;
+    try {
+      result = await verify(reference);
+    } catch {
+      result = null;
+    }
     if (result && result.status !== "pending") return result;
     if (attempt + 1 < attempts && delayMs > 0) {
       await new Promise(resolve => setTimeout(resolve, delayMs));

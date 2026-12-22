@@ -18,7 +18,7 @@ function memoryStore(initial: Record<string, string> = {}): EntitlementStorage &
 const HASH = "a".repeat(64);
 const claims: LicenseClaims = {
   iss: "scalmint-payments", aud: "studyguide", product: "studyguide",
-  sub: HASH, ref: "PAY-1", kind: "one-time", months: 1,
+  sub: HASH, ref: "SG-1", kind: "one-time", months: 1,
   issuedAt: 0, expiresAt: 30 * DAY, platform: "any",
 };
 
@@ -36,9 +36,10 @@ describe("entitlement", () => {
 
   it("stores a verified license and reports active access", async () => {
     const store = memoryStore();
-    const state = await applyLicense(store, "token", "a@b.com", 1_000, async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }));
-    expect(state.licenseHighWaterMs).toBe(30 * DAY);
-    expect((await entitlementStatus(state, 5_000, async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }))).status).toBe("active");
+    const applied = await applyLicense(store, "token", "a@b.com", 1_000, async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }));
+    expect(applied.accepted).toBe(true);
+    expect(applied.state.licenseHighWaterMs).toBe(30 * DAY);
+    expect((await entitlementStatus(applied.state, 5_000, async (_token, hash) => ({ ...claims, sub: hash ?? claims.sub }))).status).toBe("active");
   });
 
   it("keeps paid access when the clock moves backwards", async () => {
@@ -47,6 +48,18 @@ describe("entitlement", () => {
       email: "", emailHash: HASH, reference: "PAY-1", lastOnlineCheckAt: 30 * DAY,
     };
     expect((await entitlementStatus(state, 1, async () => claims)).status).toBe("active");
+  });
+
+  it("does not extend an expired license when the clock moves backwards", async () => {
+    const state: EntitlementState = {
+      trialStartedAt: 0, licenseToken: "token", licenseHighWaterMs: 30 * DAY,
+      email: "a@b.com", emailHash: HASH, reference: "SG-1", lastOnlineCheckAt: 30 * DAY,
+      lastSeenAt: 31 * DAY,
+    };
+    const status = await entitlementStatus(state, 5 * DAY, async () => claims);
+    expect(status.status).toBe("expired");
+    expect(status.locked).toBe(false);
+    expect(status.graceDaysLeft).toBe(6);
   });
 
   it("reports expired when both trial and license are over", async () => {
@@ -101,4 +114,34 @@ describe("entitlement", () => {
     };
     expect((await entitlementStatus(state, 5 * DAY, async () => null)).locked).toBe(true);
   });
+
+  it("rejects a license for a different purchase reference or plan", async () => {
+    const store = memoryStore();
+    const verify = async (_token: string, hash?: string) => ({ ...claims, sub: hash ?? claims.sub });
+    expect(await applyLicense(store, "token", "a@b.com", 1_000, verify, { reference: "SG-2" })).toMatchObject({ accepted: false });
+    expect(await applyLicense(store, "token", "a@b.com", 1_000, verify, { months: 12 })).toMatchObject({ accepted: false });
+    expect(appliedToken(store)).toBe("");
+  });
+
+  it("does not replace a later valid license with a shorter one", async () => {
+    const store = memoryStore();
+    const longer: LicenseClaims = { ...claims, ref: "SG-1", expiresAt: 60 * DAY };
+    const shorter: LicenseClaims = { ...claims, ref: "SG-2", expiresAt: 20 * DAY };
+    const verify = async (token: string, hash?: string) => {
+      if (token === "longer") return { ...longer, sub: hash ?? longer.sub };
+      if (token === "shorter") return { ...shorter, sub: hash ?? shorter.sub };
+      return null;
+    };
+    const first = await applyLicense(store, "longer", "a@b.com", 1_000, verify);
+    const second = await applyLicense(store, "shorter", "a@b.com", 2_000, verify);
+    expect(first.accepted).toBe(true);
+    expect(second.accepted).toBe(true);
+    expect(second.state.licenseToken).toBe("longer");
+    expect(second.state.licenseHighWaterMs).toBe(60 * DAY);
+    expect(second.state.reference).toBe("SG-1");
+  });
 });
+
+function appliedToken(store: EntitlementStorage): string {
+  return loadState(store, 1_000).licenseToken;
+}

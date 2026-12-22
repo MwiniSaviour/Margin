@@ -9,11 +9,23 @@ import { verifyLicense } from "./license";
 import { createSharedPaymentsApi } from "./sharedApi";
 import { deviceSeat } from "./device";
 import { recordPurchase } from "./history";
+import {
+  captureAffiliateCode,
+  currentAffiliateCode,
+  saveAffiliateCode,
+  type AffiliateStore,
+} from "./affiliate";
 import type { PlanSelection } from "./types";
 
 const browserStore: EntitlementStorage = {
   getItem: key => { try { return localStorage.getItem(key); } catch { return null; } },
   setItem: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
+};
+
+const browserAffiliateStore: AffiliateStore = {
+  getItem: key => { try { return localStorage.getItem(key); } catch { return null; } },
+  setItem: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
+  removeItem: key => { try { localStorage.removeItem(key); } catch {} },
 };
 
 const initialAccess: AccessStatusResult = {
@@ -51,6 +63,9 @@ export function usePayments() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [access, setAccess] = useState<AccessStatusResult | null>(null);
+  const affiliateRef = useMemo(() => (
+    typeof window === "undefined" ? null : captureAffiliateCode(window.location.search, browserAffiliateStore)
+  ), []);
 
   const controller = useMemo(() => {
     if (!api || !config.licenseKeyJwk) return null;
@@ -64,7 +79,7 @@ export function usePayments() {
       api,
       store: browserStore,
       verify: (token, hash, options) => verifyLicense(token, config.licenseKeyJwk!, {
-        nowMs: Date.now(), emailHash: hash, allowExpired: options?.allowExpired,
+        nowMs: options?.nowMs ?? Date.now(), emailHash: hash, allowExpired: options?.allowExpired,
       }),
       openCheckout: async (intent, email) => {
         const key = await api.publicKey();
@@ -72,11 +87,16 @@ export function usePayments() {
         return openCheckout(key, email, intent);
       },
       onPurchase: recordPurchase,
+      affiliateCode: () => currentAffiliateCode(browserAffiliateStore),
     });
-  }, [api, config]);
+  }, [api, config, affiliateRef]);
 
   const remember = useCallback((email: string, reference: string) => {
     saveCredentials(browserStore, email, reference, Date.now());
+  }, []);
+
+  const rememberAffiliate = useCallback((code: string) => {
+    saveAffiliateCode(browserAffiliateStore, code);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -90,19 +110,28 @@ export function usePayments() {
     if (!controller) return;
     setBusy(true);
     setMessage("Waiting for payment");
-    const result = await controller.pay(plan, email);
-    setMessage(result);
-    setBusy(false);
-    void refresh();
+    try {
+      setMessage(await controller.pay(plan, email));
+    } catch {
+      setMessage("Payment could not be verified yet");
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
   }, [controller, refresh]);
 
   const restore = useCallback(async (email: string, reference: string) => {
     if (!controller) return;
     setBusy(true);
     setMessage("Restoring");
-    setMessage(await controller.restore(email, reference));
-    setBusy(false);
-    void refresh();
+    try {
+      setMessage(await controller.restore(email, reference));
+    } catch {
+      setMessage("Restore failed");
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
   }, [controller, refresh]);
 
   const current = controller ? access ?? initialAccess : null;
@@ -115,6 +144,7 @@ export function usePayments() {
     trialDaysLeft: current?.trialDaysLeft ?? 7,
     email: loadState(browserStore, Date.now()).email,
     reference: loadState(browserStore, Date.now()).reference,
-    message, busy, pay, restore, remember,
+    affiliateCode: currentAffiliateCode(browserAffiliateStore) ?? affiliateRef ?? undefined,
+    message, busy, pay, restore, remember, rememberAffiliate,
   };
 }

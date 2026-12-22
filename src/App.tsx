@@ -2842,6 +2842,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             onPay={(plan, email) => void payments.pay(plan, email)}
             onRestore={(email, reference) => void payments.restore(email, reference)}
             onRemember={payments.remember}
+            affiliateCode={payments.affiliateCode}
+            onRememberAffiliate={payments.rememberAffiliate}
           />
         </div>
       )}

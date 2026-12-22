@@ -1,4 +1,4 @@
-import { GRACE_MS, TRIAL_MS, DAY_MS, daysUntil, trialDay } from "./pricing";
+import { GRACE_MS, TRIAL_MS, daysUntil, trialDay } from "./pricing";
 import { emailHash, isEmailHash } from "./identity";
 import type { LicenseClaims } from "./license";
 
@@ -22,8 +22,14 @@ export type AccessStatus = "trial" | "active" | "expired";
 export type LicenseVerifier = (
   token: string,
   emailHash?: string,
-  options?: { allowExpired?: boolean },
+  options?: { allowExpired?: boolean; nowMs?: number },
 ) => Promise<LicenseClaims | null>;
+
+export interface ApplyLicenseResult {
+  accepted: boolean;
+  state: EntitlementState;
+  claims: LicenseClaims | null;
+}
 
 const KEY = "studyguide:entitlement";
 
@@ -81,7 +87,7 @@ export function saveCredentials(
     ...state,
     email: typeof email === "string" ? email.slice(0, 254) : "",
     reference: typeof reference === "string" ? reference.slice(0, 120) : "",
-    lastSeenAt: nowMs,
+    lastSeenAt: Math.max(state.lastSeenAt ?? 0, nowMs),
   });
 }
 
@@ -91,21 +97,38 @@ export async function applyLicense(
   email: string,
   nowMs: number,
   verify: LicenseVerifier,
-): Promise<EntitlementState> {
+  expected: { reference?: string; months?: number } = {},
+): Promise<ApplyLicenseResult> {
   const current = loadState(store, nowMs);
   const hash = await emailHash(email);
-  const claims = await verify(token, hash);
-  if (!claims || !hash || claims.sub !== hash) return current;
-  return saveState(store, {
+  if (!hash) return { accepted: false, state: current, claims: null };
+  const claims = await verify(token, hash, { nowMs });
+  if (!claims || claims.sub !== hash) return { accepted: false, state: current, claims: null };
+  if (expected.reference !== undefined && claims.ref !== expected.reference) {
+    return { accepted: false, state: current, claims: null };
+  }
+  if (expected.months !== undefined && claims.months !== expected.months) {
+    return { accepted: false, state: current, claims: null };
+  }
+  const existing = current.licenseToken && current.emailHash
+    ? await verify(current.licenseToken, current.emailHash, { nowMs })
+    : null;
+  const keepExisting = existing !== null && existing.expiresAt > claims.expiresAt;
+  const state = saveState(store, {
     ...current,
-    licenseToken: token,
-    licenseHighWaterMs: claims.expiresAt,
+    licenseToken: keepExisting ? current.licenseToken : token,
+    licenseHighWaterMs: Math.max(
+      current.licenseHighWaterMs,
+      claims.expiresAt,
+      existing?.expiresAt ?? 0,
+    ),
     emailHash: hash,
     email,
-    reference: claims.ref,
+    reference: keepExisting ? existing.ref : claims.ref,
     lastOnlineCheckAt: nowMs,
-    lastSeenAt: nowMs,
+    lastSeenAt: Math.max(current.lastSeenAt ?? 0, nowMs),
   });
+  return { accepted: true, state, claims };
 }
 
 export interface AccessStatusResult {
@@ -126,33 +149,33 @@ export async function entitlementStatus(
   nowMs: number,
   verify: LicenseVerifier,
 ): Promise<AccessStatusResult> {
-  const day = trialDay(state.trialStartedAt, nowMs);
-  if (typeof state.lastSeenAt === "number" && state.lastSeenAt > nowMs + DAY_MS) {
-    return expired(day, true);
-  }
+  const effectiveNow = Math.max(nowMs, finite(state.lastSeenAt, 0));
+  const day = trialDay(state.trialStartedAt, effectiveNow);
   const hash = isEmailHash(state.emailHash) ? state.emailHash : "";
-  const claims = state.licenseToken && hash ? await verify(state.licenseToken, hash) : null;
-  if (claims && nowMs <= claims.expiresAt) {
+  const claims = state.licenseToken && hash
+    ? await verify(state.licenseToken, hash, { nowMs: effectiveNow })
+    : null;
+  if (claims && effectiveNow <= claims.expiresAt) {
     return {
       status: "active", expiresAt: claims.expiresAt, trialDay: day,
-      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, nowMs), graceDaysLeft: 7, locked: false,
+      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, effectiveNow), graceDaysLeft: 7, locked: false,
     };
   }
   const expiredClaims = state.licenseToken && hash
-    ? await verify(state.licenseToken, hash, { allowExpired: true })
+    ? await verify(state.licenseToken, hash, { allowExpired: true, nowMs: effectiveNow })
     : null;
   if (expiredClaims) {
     const graceUntil = expiredClaims.expiresAt + GRACE_MS;
     return {
       status: "expired", expiresAt: expiredClaims.expiresAt, trialDay: day,
-      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, nowMs),
-      graceDaysLeft: daysUntil(graceUntil, nowMs), locked: nowMs > graceUntil,
+      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, effectiveNow),
+      graceDaysLeft: daysUntil(graceUntil, effectiveNow), locked: effectiveNow > graceUntil,
     };
   }
-  if (nowMs <= state.trialStartedAt + TRIAL_MS) {
+  if (effectiveNow <= state.trialStartedAt + TRIAL_MS) {
     return {
       status: "trial", expiresAt: 0, trialDay: day,
-      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, nowMs), graceDaysLeft: 0, locked: false,
+      trialDaysLeft: daysUntil(state.trialStartedAt + TRIAL_MS, effectiveNow), graceDaysLeft: 0, locked: false,
     };
   }
   return expired(day, true);

@@ -19,6 +19,7 @@ export interface InitializeInput {
   kind: PaymentKind;
   deviceId?: string;
   deviceKind?: DeviceSeat["kind"];
+  affiliateCode?: string;
 }
 
 export interface VerifyResult {

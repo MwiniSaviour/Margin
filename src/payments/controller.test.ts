@@ -181,6 +181,33 @@ describe("payment controller", () => {
     expect(loadState(target, 1).licenseHighWaterMs).toBe(180 * 86_400_000);
   });
 
+  it("restores a license with an operator access code", async () => {
+    const target = store();
+    const license = vi.fn(async () => "jws");
+    const controller = createPaymentController({
+      api: { license } as unknown as ReturnType<typeof createSharedPaymentsApi>,
+      store: target, verify: async (_token, hash) => ({ ...claims, ref: "studyGuide", sub: hash ?? claims.sub }),
+      openCheckout: async () => null, now: () => 1, makeReference,
+    });
+    expect(await controller.restore("a@b.com", "studyGuide")).toBe("License restored");
+    expect(license).toHaveBeenCalledWith("a@b.com", "studyGuide", expect.any(Object));
+    expect(loadState(target, 1).reference).toBe("studyGuide");
+  });
+
+  it("trims whitespace around a restore reference", async () => {
+    const target = store();
+    const license = vi.fn(async () => "jws");
+    const onPurchase = vi.fn();
+    const controller = createPaymentController({
+      api: { license } as unknown as ReturnType<typeof createSharedPaymentsApi>,
+      store: target, verify: verifyGood,
+      openCheckout: async () => null, onPurchase, now: () => 1, makeReference,
+    });
+    expect(await controller.restore(" a@b.com ", "  SG-1  ")).toBe("License restored");
+    expect(license).toHaveBeenCalledWith("a@b.com", "SG-1", expect.any(Object));
+    expect(onPurchase).toHaveBeenCalledWith(expect.objectContaining({ reference: "SG-1" }));
+  });
+
   it("does not claim restore success when the license is rejected", async () => {
     const target = store();
     const onPurchase = vi.fn();

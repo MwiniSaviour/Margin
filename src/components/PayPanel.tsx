@@ -131,9 +131,9 @@ export function PayPanel({
               </div>
             </div>
             <div className="pay-reference-entry">
-              <p>Already have a subscription? Enter the reference number below to continue using.</p>
-              <label className="pay-field gold-field">Reference
-                <input value={reference} onChange={event => updateReference(event.target.value)} placeholder="SG-..." />
+              <p>Already have a subscription or an access code? Enter it below to continue using.</p>
+              <label className="pay-field gold-field">Reference or access code
+                <input value={reference} onChange={event => updateReference(event.target.value)} placeholder="SG-... or access code" />
               </label>
               <div className="pay-row">
                 <button className="pay-secondary" disabled={!online || busy || !email || !reference}
@@ -149,7 +149,7 @@ export function PayPanel({
                   onRememberAffiliate?.(value);
                 }} />
             </label>
-            {savedReference && <p className="pay-reference">Payment reference <strong>{savedReference}</strong></p>}
+            {savedReference && <p className="pay-reference">Reference <strong>{savedReference}</strong></p>}
           </div>
         </div>
         <aside className="pay-brief" aria-label="Subscription guide">
@@ -173,8 +173,8 @@ export function PayPanel({
             <ol>
               <li><span>Enter your email</span><small>Use the address tied to your access.</small></li>
               <li><span>Pick a card and pay</span><small>Card or mobile money, in the secure window.</small></li>
-              <li><span>Keep your reference</span><small>It appears below the cards after payment.</small></li>
-              <li><span>Use on phone and PC</span><small>Enter the same email and reference on each device to download your license.</small></li>
+              <li><span>Keep your reference or access code</span><small>The reference appears below the cards after payment.</small></li>
+              <li><span>Use on phone and PC</span><small>Enter the same email and reference or access code on each device to download your license.</small></li>
             </ol>
           </div>
           <p className="pay-brief-foot">{detail || "Check back when payments are available."}</p>

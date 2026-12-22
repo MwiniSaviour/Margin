@@ -42,7 +42,7 @@ describe("payment screen", () => {
     expect(brief).toContain("Enter your email");
     expect(brief).toContain("Keep your reference");
     expect(container.querySelector(".pay-panel-head")?.textContent).toContain("SUBSCRIPTION STATUS");
-    expect(container.querySelector(".pay-reference-entry")?.textContent).toContain("Already have a subscription?");
+    expect(container.querySelector(".pay-reference-entry")?.textContent).toContain("Already have a subscription or an access code?");
     expect(container.querySelector(".pay-reference-entry button")?.textContent).toContain("Continue with reference");
   });
 
@@ -61,7 +61,7 @@ describe("payment screen", () => {
     expect(container.querySelector(".pay-status")?.className).toContain("expired");
     expect(container.querySelector(".pay-status-detail")?.textContent).toContain("Renew within 2 days");
     expect(container.querySelector(".pay-reference")?.textContent).toContain("SG-TEST-1");
-    expect((container.querySelector('input[placeholder="SG-..."]') as HTMLInputElement).value).toBe("SG-TEST-1");
+    expect((container.querySelector('input[placeholder="SG-... or access code"]') as HTMLInputElement).value).toBe("SG-TEST-1");
   });
 
   it("remembers the email and reference as they are entered", async () => {
@@ -75,7 +75,7 @@ describe("payment screen", () => {
       }));
     });
     const emailInput = container.querySelector('input[type="email"]') as HTMLInputElement;
-    const referenceInput = container.querySelector('input[placeholder="SG-..."]') as HTMLInputElement;
+    const referenceInput = container.querySelector('input[placeholder="SG-... or access code"]') as HTMLInputElement;
     const setValue = (input: HTMLInputElement, value: string) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(input, value);

@@ -20,7 +20,8 @@ export interface PaymentControllerOptions {
   affiliateCode?: () => string | null;
 }
 
-const REFERENCE_PATTERN = /^SG-[A-Z0-9-]{1,80}$/;
+const PAYMENT_REFERENCE_PATTERN = /^SG-[A-Z0-9-]{1,80}$/;
+const ACCESS_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,39}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function randomReference(): string {
@@ -54,7 +55,7 @@ export function createPaymentController(options: PaymentControllerOptions) {
       const address = email.trim();
       if (!validEmail(address)) return "A valid email is required";
       const reference = makeReference();
-      if (!REFERENCE_PATTERN.test(reference)) return "Payment could not start";
+      if (!PAYMENT_REFERENCE_PATTERN.test(reference)) return "Payment could not start";
       const seat = deviceSeat();
       let intent: CheckoutIntent | null;
       try {
@@ -101,23 +102,26 @@ export function createPaymentController(options: PaymentControllerOptions) {
     },
     async restore(email: string, reference: string): Promise<string> {
       const address = email.trim();
-      if (!validEmail(address) || !REFERENCE_PATTERN.test(reference)) return "Restore failed";
+      const code = reference.trim();
+      if (!validEmail(address) || !(PAYMENT_REFERENCE_PATTERN.test(code) || ACCESS_CODE_PATTERN.test(code))) {
+        return "Restore failed";
+      }
       let license: string | null;
       try {
-        license = await options.api.license(address, reference, deviceSeat());
+        license = await options.api.license(address, code, deviceSeat());
       } catch {
         return "Restore failed";
       }
       if (!license) return "Restore failed";
       let applied;
       try {
-        applied = await applyLicense(options.store, license, address, now(), options.verify, { reference });
+        applied = await applyLicense(options.store, license, address, now(), options.verify, { reference: code });
       } catch {
         return "Restore failed";
       }
       if (!applied.accepted) return "Restore failed";
       saveState(options.store, { ...applied.state, email: address });
-      options.onPurchase?.({ reference, email: address, kind: "restore", at: now() });
+      options.onPurchase?.({ reference: code, email: address, kind: "restore", at: now() });
       return "License restored";
     },
   };

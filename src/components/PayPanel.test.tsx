@@ -86,4 +86,15 @@ describe("payment screen", () => {
     await act(async () => { setValue(referenceInput, "SG-NEW"); });
     expect(remember).toHaveBeenCalledWith("new@example.com", "SG-NEW");
   });
+
+  it("does not ask for a referral code", async () => {
+    await act(async () => {
+      root.render(createElement(PayPanel, {
+        status: "Trialing",
+        onBack: () => {},
+      }));
+    });
+    expect(container.querySelector('input[placeholder="SCAL-XXXXXXXX"]')).toBeNull();
+    expect(container.textContent).not.toContain("Referral code");
+  });
 });

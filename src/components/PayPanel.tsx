@@ -18,13 +18,11 @@ export interface PayPanelProps {
   detail?: string;
   email?: string;
   reference?: string;
-  affiliateCode?: string;
   message?: string;
   busy?: boolean;
   onPay?: (plan: PlanSelection, email: string) => void;
   onRestore?: (email: string, reference: string) => void;
   onRemember?: (email: string, reference: string) => void;
-  onRememberAffiliate?: (code: string) => void;
   onHistory?: () => void;
   onBack?: () => void;
 }
@@ -37,12 +35,10 @@ function statusTone(status: string): string {
 
 export function PayPanel({
   status, detail = "", email: savedEmail = "", reference: savedReference = "",
-  affiliateCode: savedAffiliate = "", message = "", busy = false, onPay, onRestore, onRemember,
-  onRememberAffiliate, onHistory, onBack,
+  message = "", busy = false, onPay, onRestore, onRemember, onHistory, onBack,
 }: PayPanelProps) {
   const [email, setEmail] = useState(savedEmail);
   const [reference, setReference] = useState(savedReference);
-  const [affiliate, setAffiliate] = useState(savedAffiliate);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
 
   useEffect(() => {
@@ -62,10 +58,6 @@ export function PayPanel({
   useEffect(() => {
     if (savedReference) setReference(savedReference);
   }, [savedReference]);
-
-  useEffect(() => {
-    if (savedAffiliate) setAffiliate(savedAffiliate);
-  }, [savedAffiliate]);
 
   const updateEmail = (value: string) => {
     setEmail(value);
@@ -141,14 +133,6 @@ export function PayPanel({
                 <span className="pay-message" role="status">{message}</span>
               </div>
             </div>
-            <label className="pay-field gold-field">Referral code (optional)
-              <input value={affiliate} maxLength={13} placeholder="SCAL-XXXXXXXX"
-                onChange={event => {
-                  const value = event.target.value.toUpperCase();
-                  setAffiliate(value);
-                  onRememberAffiliate?.(value);
-                }} />
-            </label>
             {savedReference && <p className="pay-reference">Reference <strong>{savedReference}</strong></p>}
           </div>
         </div>

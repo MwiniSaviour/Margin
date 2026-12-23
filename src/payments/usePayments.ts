@@ -9,12 +9,7 @@ import { verifyLicense } from "./license";
 import { createSharedPaymentsApi } from "./sharedApi";
 import { deviceSeat } from "./device";
 import { recordPurchase } from "./history";
-import {
-  captureAffiliateCode,
-  currentAffiliateCode,
-  saveAffiliateCode,
-  type AffiliateStore,
-} from "./affiliate";
+import { captureAffiliateCode, currentAffiliateCode, type AffiliateStore } from "./affiliate";
 import type { PlanSelection } from "./types";
 
 const browserStore: EntitlementStorage = {
@@ -95,10 +90,6 @@ export function usePayments() {
     saveCredentials(browserStore, email, reference, Date.now());
   }, []);
 
-  const rememberAffiliate = useCallback((code: string) => {
-    saveAffiliateCode(browserAffiliateStore, code);
-  }, []);
-
   const refresh = useCallback(async () => {
     if (!controller) return;
     setAccess(await controller.status());
@@ -144,7 +135,6 @@ export function usePayments() {
     trialDaysLeft: current?.trialDaysLeft ?? 7,
     email: loadState(browserStore, Date.now()).email,
     reference: loadState(browserStore, Date.now()).reference,
-    affiliateCode: currentAffiliateCode(browserAffiliateStore) ?? affiliateRef ?? undefined,
-    message, busy, pay, restore, remember, rememberAffiliate,
+    message, busy, pay, restore, remember,
   };
 }

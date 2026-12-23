@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.2
+
+- The **Pay** screen no longer asks for a referral code. Continue with your payment reference or access code to restore access.
+
 ## 1.17.1
 
 - **Pay** now lets you buy or restore studyGuide access from inside the app. Restore with the payment reference from your receipt or the access code you were given.

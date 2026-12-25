@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMobileAi, MOBILE_DOCUMENT_CHARS, MOBILE_HISTORY_TURNS, MOBILE_IDLE_UNLOAD_MS, PHONE_CONTEXT_TOKENS, type MobilePlugin } from "./mobileAi";
+import { phoneDownloadModel } from "./phoneModels";
 
 function pluginStub() {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
@@ -102,6 +103,72 @@ describe("mobile AI adapter", () => {
     expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "Download a model in Models to use Ask AI offline." });
   });
 
+  it("calls the native offlineEnsure first and trusts its result", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      offlineEnsure: vi.fn(async () => ({ ok: true, prepared: true, backend: "cpu" })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    expect(await ai.offlineEnsure!()).toEqual({ ok: true });
+    expect(plugin.offlineEnsure).toHaveBeenCalledOnce();
+    expect(plugin.status).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a native offlineEnsure failure instead of running the status fallback", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "", budget: { ok: true } })),
+      offlineEnsure: vi.fn(async () => ({ ok: false, error: "That model is not on this device." })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    expect(await ai.offlineEnsure!()).toEqual({ ok: false, error: "That model is not on this device." });
+    expect(plugin.offlineEnsure).toHaveBeenCalledOnce();
+    expect(plugin.status).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a thrown native offlineEnsure failure without its stack trace", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      offlineEnsure: vi.fn(async () => { throw new Error("java.lang.IllegalStateException: boom\n\tat Foo.kt:12"); }),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    expect(await createMobileAi(plugin).offlineEnsure!())
+      .toEqual({ ok: false, error: "boom" });
+  });
+
+  it("carries prepare freshness and probe details through offline status", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: false, needsPrepare: true, backend: "cpu", maxNumTokens: 2048,
+        probeBackend: "gpu", probeError: "gpu not supported", probeTimedOut: false,
+        probeFailures: [{ backend: "gpu", error: "gpu not supported", timedOut: false }] })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.needsPrepare).toBe(true);
+    expect(status.probeBackend).toBe("gpu");
+    expect(status.probeError).toBe("gpu not supported");
+    expect(status.probeTimedOut).toBe(false);
+    expect(status.probeFailures).toEqual([{ backend: "gpu", error: "gpu not supported", timedOut: false }]);
+  });
+
   it("reports a phone-sized context window and engine prepared state", async () => {
     const plugin = {
       status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
@@ -115,6 +182,38 @@ describe("mobile AI adapter", () => {
     const status = await createMobileAi(plugin).offlineStatus();
     expect(status.runtime.contextTokens).toBe(2048);
     expect(status.prepared).toBe(true);
+  });
+
+  it("carries measured decode rate and first-token latency into offline status", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: true, backend: "gpu", maxNumTokens: 2048,
+        decodeTokensPerSecond: 6.23, timeToFirstTokenSeconds: 1.42 })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.backend).toBe("gpu");
+    expect(status.decodeTokensPerSecond).toBe(6.23);
+    expect(status.timeToFirstTokenSeconds).toBe(1.42);
+  });
+
+  it("omits measurements when the runtime has not reported them", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [{ path: "models/q.gguf", name: "q", bytes: 500 }], active: "",
+        budget: { ok: true }, prepared: true })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const status = await createMobileAi(plugin).offlineStatus();
+    expect(status.decodeTokensPerSecond).toBeUndefined();
+    expect(status.timeToFirstTokenSeconds).toBeUndefined();
   });
 
   it("imports a local model through the native file picker", async () => {
@@ -158,6 +257,37 @@ describe("mobile AI adapter", () => {
     expect(catalog[0].installed).toBe(true);
   });
 
+  it("marks the active phone model as selected in the catalog", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [
+        { path: "models/old.gguf", name: "Old", bytes: 300 },
+        { path: "models/new.gguf", name: "New", bytes: 400 },
+      ], active: "models/new.gguf", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const catalog = await createMobileAi(plugin).offlineCatalog();
+    expect(catalog.find(model => model.id === "models/new.gguf")?.selected).toBe(true);
+    expect(catalog.find(model => model.id === "models/old.gguf")?.selected).toBe(false);
+  });
+
+  it("passes the selected model path as a named bridge argument", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      selectModel: vi.fn(async () => ({ models: [], active: "models/gemma.gguf", budget: { ok: true } })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    expect(await createMobileAi(plugin).offlineSelect("models/gemma.gguf")).toEqual({ ok: true });
+    expect(plugin.selectModel).toHaveBeenCalledWith({ path: "models/gemma.gguf" });
+  });
+
   it("reports verification state of a detected phone model", async () => {
     const plugin = {
       status: vi.fn(async () => ({ models: [{ path: "models/raw.gguf", name: "raw", bytes: 300, verified: false }], active: "", budget: { ok: true } })),
@@ -188,7 +318,75 @@ describe("mobile AI adapter", () => {
     const result = await ai.hfScan("qwen", 1_000_000_000);
     expect(result.ok).toBe(true);
     expect(result.models?.[0].id).toBe("org/qwen.litertlm");
-    expect(plugin.hfSearch).toHaveBeenCalledWith("qwen", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenCalledWith({ query: "qwen", maxBytes: 1_000_000_000 });
+  });
+
+  it("normalizes the drawer's default and empty HF queries to qwen and maps results", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, models: [
+        { id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false },
+      ] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    const result = await ai.hfScan("chat", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenCalledWith({ query: "qwen", maxBytes: 1_000_000_000 });
+    expect(result.models).toEqual([{
+      id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false,
+    }]);
+    await ai.hfScan("", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith({ query: "qwen", maxBytes: 1_000_000_000 });
+    await ai.hfScan("   ", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith({ query: "qwen", maxBytes: 1_000_000_000 });
+    await ai.hfScan("llama", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith({ query: "llama", maxBytes: 1_000_000_000 });
+  });
+
+  it("trims HF queries and treats Chat case-insensitively as the default", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, models: [] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const ai = createMobileAi(plugin);
+    await ai.hfScan("  Chat  ", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith({ query: "qwen", maxBytes: 1_000_000_000 });
+    await ai.hfScan("  llama  ", 1_000_000_000);
+    expect(plugin.hfSearch).toHaveBeenLastCalledWith({ query: "llama", maxBytes: 1_000_000_000 });
+  });
+
+  it("surfaces failed HF lookups as a notice without dropping successful models", async () => {
+    const makePlugin = (failedLookups: number) => ({
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      hfSearch: vi.fn(async () => ({ ok: true, failedLookups, models: [
+        { id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false },
+      ] })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin);
+    const result = await createMobileAi(makePlugin(2)).hfScan("qwen", 1_000_000_000);
+    expect(result.ok).toBe(true);
+    expect(result.models).toEqual([{ id: "org/qwen.litertlm", downloads: 12, size: 400_000_000, ollamaCompatible: false }]);
+    expect(result.error).toMatch(/2 models couldn't be checked/);
+    const oneFailed = await createMobileAi(makePlugin(1)).hfScan("qwen", 1_000_000_000);
+    expect(oneFailed.ok).toBe(true);
+    expect(oneFailed.models).toHaveLength(1);
+    expect(oneFailed.error).toMatch(/1 model couldn't be checked/);
+    const clean = await createMobileAi(makePlugin(0)).hfScan("qwen", 1_000_000_000);
+    expect(clean.ok).toBe(true);
+    expect(clean.error).toBeUndefined();
   });
 
   it("pulls a pinned Hugging Face file into phone storage", async () => {
@@ -251,6 +449,45 @@ describe("mobile AI adapter", () => {
     await ai.hfPull("org/model");
     expect(updates[0].total).toBe(123_456_789);
     stop();
+  });
+
+  it("routes GGUF models through our llama.cpp engine", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      llamaAsk: vi.fn(async () => ({ ok: true, engine: "llama.cpp" })),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    await createMobileAi(plugin).ask({ id: "g1", provider: "local", model: "models/bonsai-2-4B.gguf",
+      document: { name: "d.pdf", text: "hello", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "Explain this" }] });
+    expect(plugin.llamaAsk).toHaveBeenCalledWith(expect.objectContaining({
+      id: "g1", ggufPath: "models/bonsai-2-4B.gguf", question: "Explain this", nCtx: 2048,
+    }));
+    const request = (plugin.llamaAsk as ReturnType<typeof vi.fn>).mock.calls[0][0] as { threads: number };
+    expect(request.threads).toBeGreaterThanOrEqual(2);
+    expect(request.threads).toBeLessThanOrEqual(6);
+    expect(plugin.ask).not.toHaveBeenCalled();
+  });
+
+  it("clamps max output tokens to the phone llama.cpp cap", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      llamaAsk: vi.fn(async () => ({ ok: true, engine: "llama.cpp" })),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    await createMobileAi(plugin).ask({ id: "g2", provider: "local", model: "models/bonsai-2-4B.gguf",
+      maxOutputTokens: 4096,
+      document: { name: "d.pdf", text: "hello", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "Explain this" }] });
+    expect(plugin.llamaAsk).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 2048 }));
   });
 
   it("forwards cancellation and vision requests", async () => {
@@ -349,14 +586,15 @@ describe("mobile AI adapter", () => {
     } as unknown as MobilePlugin;
     const ai = createMobileAi(plugin);
     const catalog = await ai.offlineCatalog();
-    expect(catalog[0]).toMatchObject({ name: "Qwen3 0.6B", installed: false });
+    expect(catalog[0]).toMatchObject({ name: phoneDownloadModel().name, installed: false });
     const updates: { at: number; total: number }[] = [];
     const stop = ai.onOfflineProgress(update => updates.push({ at: update.at, total: update.total }));
     await Promise.resolve();
     expect(await ai.offlineDownload(catalog[0].id)).toEqual({ ok: true });
-    expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ name: "Qwen3 0.6B" }));
+    expect(plugin.download).toHaveBeenCalledWith(expect.objectContaining({ name: phoneDownloadModel().name }));
     bridge.progress?.({ percent: 50 });
-    expect(updates[0]).toEqual({ at: 307_118_080, total: 614_236_160 });
+    const total = phoneDownloadModel().bytes;
+    expect(updates[0]).toEqual({ at: Math.round(total * 50 / 100), total });
     stop();
   });
 

@@ -98,8 +98,20 @@ interface OfflineRuntimeStatus {
   selectedModel?: string;
   modelUnavailableReason?: string;
   prepared?: boolean;
+  /** True when the cached engine is missing or stale and needs preparing again. */
+  needsPrepare?: boolean;
   verified?: boolean;
   backend?: string;
+  /** Backend whose probe failed before the engine fell back to CPU. */
+  probeBackend?: string;
+  /** Short reason the preferred backend could not be used. */
+  probeError?: string;
+  probeTimedOut?: boolean;
+  probeFailures?: { backend: string; error?: string; timedOut?: boolean }[];
+  /** Measured during prepare(); absent until the runtime has reported a decode rate. */
+  decodeTokensPerSecond?: number;
+  /** Time to the first streamed token measured during prepare(), in seconds. */
+  timeToFirstTokenSeconds?: number;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";
@@ -200,6 +212,9 @@ interface StudyGuideAi {
     messages: AiMessage[];
     /** Web search is ignored for local models. Native mode works only with the Gemini API key provider. */
     webSearch?: { mode: WebSearchMode; query?: string } }): Promise<boolean>;
+  /** Optional llama.cpp fallback: only used when a GGUF path is supplied. Default answers still use ask(). */
+  llamaAsk?(request: { id: string; ggufPath: string; question?: string; document?: { name: string; text: string }; messages?: AiMessage[];
+    nCtx?: number; threads?: number; maxTokens?: number }): Promise<{ ok: boolean; engine?: string; error?: string }>;
   cancel(id: string): Promise<boolean>;
   onEvent(callback: (event: AiEvent) => void): () => void;
 }

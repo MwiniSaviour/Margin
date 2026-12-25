@@ -26,6 +26,7 @@ import {
   documentText,
   documentTextForTurn,
   examEvidenceContext,
+  examAskContextTokens,
   examContextTokensFor,
   examOutputTokens,
   examRepairResponseFormat,
@@ -46,6 +47,8 @@ import {
   nextConversationGeneration,
   nextWebNotice,
   OFFLINE_EXAM_CONTEXT_TOKENS,
+  OFFLINE_EXAM_OUTPUT_TOKENS,
+  MIN_EXAM_CONTEXT_TOKENS,
   offlineContextTokensForAsk,
   askContextTokens,
   outputBudgetForAsk,
@@ -719,6 +722,21 @@ describe("offline runtime setup messaging", () => {
     expect(text()).toContain("is installed");
   });
 
+  it("shows measured decode speed, first-token latency and backend once installed", async () => {
+    await renderSetup({
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "gpu",
+        decodeTokensPerSecond: 6.24, timeToFirstTokenSeconds: 1.42 }),
+    });
+    expect(text()).toContain("is installed");
+    expect(text()).toContain("Probe (32 tokens): 6.2 tok/s · first token 1.4 s · GPU");
+  });
+
+  it("shows no measured line when no measurement is available", async () => {
+    await renderSetup({ offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu" }) });
+    expect(text()).toContain("is installed");
+    expect(text()).not.toContain("Probe (32 tokens):");
+  });
+
   it("hides local endpoint errors while the built-in model is downloading", async () => {
     await renderSetup({
       statuses: [failed("ollama", "http://127.0.0.1:11434", "net::ERR_CONNECTION_REFUSED"),
@@ -825,6 +843,75 @@ describe("offline runtime setup messaging", () => {
     expect(text()).toContain("Download Small model");
     await act(async () => { container.querySelector<HTMLButtonElement>(".btn.primary")?.click(); });
     expect(onDownload).toHaveBeenCalledWith("small");
+  });
+
+  it("shows a preparing status for the first download before byte progress arrives", async () => {
+    await renderSetup({
+      busy: true, progress: null,
+      offline: offlineStatus({ model: null }),
+      catalog: [{ id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+        installed: false, selected: false }],
+    });
+    expect(container.querySelector(".local-progress")).not.toBeNull();
+    expect(text()).toContain("Preparing model");
+    expect([...container.querySelectorAll("button")].map(button => button.textContent)).not.toContain("Download Small model");
+  });
+
+  it("shows a real percentage for the first download with a null model once bytes are known", async () => {
+    await renderSetup({
+      busy: true, progress: { at: 250_000_000, total: 1_000_000_000 },
+      offline: offlineStatus({ model: null }),
+      catalog: [{ id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+        installed: false, selected: false }],
+    });
+    expect(container.querySelector(".local-progress")).not.toBeNull();
+    expect(text()).toContain("25%");
+    expect(text()).toContain("1.0 GB");
+    expect([...container.querySelectorAll("button")].map(button => button.textContent)).not.toContain("Download Small model");
+  });
+
+  it("fills the progress bar to the real percentage when resuming without a progress event", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "resuming", partialBytes: 450_000_000 }) });
+    const bar = container.querySelector<HTMLElement>(".local-progress > div span")!;
+    expect(bar.style.width).toBe("45%");
+    expect(bar.style.opacity).toBe("1");
+    expect(text()).toContain("Resuming download… 45% of 1.0 GB");
+  });
+
+  it("shows a complete bar while verifying before any progress event arrives", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "verifying" }) });
+    const bar = container.querySelector<HTMLElement>(".local-progress > div span")!;
+    expect(bar.style.width).toBe("100%");
+    expect(bar.style.opacity).toBe("1");
+    expect(text()).toContain("Verifying the model");
+  });
+
+  it("shows a busy preparing state while offline ensure is pending", async () => {
+    await renderSetup({
+      preparing: true,
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu", prepared: false, needsPrepare: true }),
+    });
+    expect(container.querySelector(".local-progress")).not.toBeNull();
+    expect(text()).toContain("Preparing offline AI");
+  });
+
+  it("explains a GPU probe fallback in plain language without an exception dump", async () => {
+    await renderSetup({
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu",
+        probeBackend: "gpu", probeError: "java.lang.IllegalStateException: GPU not supported\n\tat LiteRt.kt:42",
+        probeTimedOut: false }),
+    });
+    expect(text()).toContain("GPU was unavailable: GPU not supported. Using CPU.");
+    expect(text()).not.toContain("java.lang.IllegalStateException");
+    expect(text()).not.toContain("LiteRt.kt:42");
+  });
+
+  it("explains a timed-out probe without a raw exception message", async () => {
+    await renderSetup({
+      offline: offlineStatus({ installed: true, modelState: "ready", backend: "cpu",
+        probeBackend: "gpu", probeError: "", probeTimedOut: true }),
+    });
+    expect(text()).toContain("GPU was unavailable: it timed out. Using CPU.");
   });
 });
 
@@ -978,7 +1065,7 @@ describe("voice controls", () => {
 
 describe("Ask AI panel renderer", () => {
   type StubEvent = { id: string; type: string; text?: string; message?: string; code?: string };
-  type StubAsk = { id: string; provider?: string; model?: string; document?: { text?: string } };
+  type StubAsk = { id: string; provider?: string; model?: string; document?: { text?: string }; contextTokens?: number; maxOutputTokens?: number };
   let root: Root;
   let container: HTMLElement;
   let listeners: Set<(event: StubEvent) => void>;
@@ -1055,6 +1142,134 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { for (const fn of [...listeners]) fn({ id: asks.at(-1)?.id ?? "id-1", type, ...extra }); });
   };
   const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+  const scanInModelsDrawer = async (models: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[], error?: string) => {
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      hfScan: async () => ({ ok: true, models, ...(error ? { error } : {}) }),
+    });
+    await mount();
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[title="Choose a model"]')!.click(); });
+    await act(async () => {
+      [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Add a model")!.click();
+    });
+    await act(async () => {
+      [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Scan for models"))!.click();
+    });
+    return () => document.body.querySelector(".model-drawer")!;
+  };
+
+  it("keeps the offline download busy after byte progress reaches 100% until the native call resolves", async () => {
+    let emitProgress: (progress: { id: string; at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string }) => void = () => {};
+    let finishDownload: () => void = () => {};
+    const download = new Promise<void>(resolve => { finishDownload = resolve; });
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [],
+      offlineStatus: async () => ({
+        totalRamBytes: 16_000_000_000, model: null, installed: false, modelState: "missing",
+        runtime: { state: "stopped", baseUrl: "", token: "", modelPath: "", error: "" },
+      }),
+      offlineCatalog: async () => [{ id: "small", name: "Small model", sizeBytes: 1_000_000_000, contextTokens: 4096,
+        installed: false, selected: false }],
+      offlineDownload: async () => { await download; return { ok: true }; },
+      onOfflineProgress: (callback: typeof emitProgress) => { emitProgress = callback; return () => {}; },
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    await mount();
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("Download Small model");
+
+    await act(async () => { container.querySelector<HTMLButtonElement>(".btn.primary")?.click(); });
+    expect(container.textContent).toContain("Preparing model");
+
+    await act(async () => { emitProgress({ id: "small", at: 1_000_000_000, total: 1_000_000_000, phase: "download" }); });
+    const buttons = () => [...container.querySelectorAll("button")].map(button => button.textContent);
+    expect(buttons()).toContain("Cancel");
+    expect(container.textContent).not.toContain("Download Small model");
+
+    await act(async () => { finishDownload(); await Promise.resolve(); });
+    expect(buttons()).not.toContain("Cancel");
+    expect(container.textContent).toContain("Download Small model");
+  });
+
+  it("shows a preparing state in the setup card while native offline ensure is pending", async () => {
+    let finishEnsure!: (value: { ok: boolean }) => void;
+    const ensuring = new Promise<{ ok: boolean }>(resolve => { finishEnsure = resolve; });
+    const installed = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "q", name: "Qwen", sizeBytes: 500_000_000, contextTokens: 2048, license: "" },
+      installed: true, modelState: "ready", prepared: false, needsPrepare: true, backend: "cpu",
+      runtime: { state: "ready", baseUrl: "phone", token: "", modelPath: "q", contextTokens: 2048, error: "" },
+    };
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [],
+      offlineStatus: async () => installed,
+      offlineCatalog: async () => [],
+      offlineEnsure: () => ensuring,
+      onOfflineProgress: () => () => {},
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    await mount();
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("Preparing offline AI");
+    await act(async () => { finishEnsure({ ok: true }); await Promise.resolve(); });
+    expect(container.textContent).not.toContain("Preparing offline AI");
+  });
+
+  it("falls back to the built-in runtime when the saved Ollama runtime is no longer reachable", async () => {
+    const installed = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "q", name: "Qwen", sizeBytes: 500_000_000, contextTokens: 2048, license: "" },
+      installed: true, modelState: "ready", prepared: true, needsPrepare: false, backend: "cpu",
+      runtime: { state: "ready", baseUrl: "phone", token: "", modelPath: "q", contextTokens: 2048, error: "" },
+    };
+    (window as unknown as { studyGuideDesktop: { platform?: string } }).studyGuideDesktop.platform = "android";
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [
+        { kind: "llama-server", baseUrl: "phone", ok: true, models: [{ id: "q", name: "Qwen", bytes: 500_000_000, source: "phone" }] },
+        { kind: "ollama", baseUrl: "http://127.0.0.1:11434", ok: false, models: [] },
+      ],
+      offlineStatus: async () => installed,
+      offlineCatalog: async () => [],
+      offlineEnsure: async () => ({ ok: true }),
+      onOfflineProgress: () => () => {},
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    localStorage.setItem("studyguide:offline-runtime", "ollama");
+    localStorage.setItem("studyguide:local-model", JSON.stringify({
+      id: "bonsai-2:4B", name: "bonsai-2:4B", baseUrl: "http://127.0.0.1:11434", bytes: 0,
+    }));
+    await mount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(localStorage.getItem("studyguide:offline-runtime")).toBe("bundled");
+  });
+
+  it("generates a bundled offline exam with a request-driven context instead of the 2048 chat window", async () => {
+    const installed = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "q", name: "Qwen", sizeBytes: 500_000_000, contextTokens: 2048, license: "" },
+      installed: true, modelState: "ready", prepared: true, needsPrepare: false, backend: "cpu",
+      runtime: { state: "ready", baseUrl: "phone", token: "", modelPath: "q", contextTokens: 2048, error: "" },
+    };
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [],
+      offlineStatus: async () => installed,
+      offlineCatalog: async () => [],
+      offlineEnsure: async () => ({ ok: true }),
+      onOfflineProgress: () => () => {},
+      ask: async (request: StubAsk) => { asks.push(request); },
+    });
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    await mount();
+    await act(async () => { await Promise.resolve(); });
+    const generate = [...container.querySelectorAll("button")]
+      .find(button => button.textContent === "Generate quiz from course")!;
+    expect(generate).toBeDefined();
+    await act(async () => { generate.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(asks).toHaveLength(1);
+    expect(asks[0].contextTokens).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(asks[0].maxOutputTokens).toBe(OFFLINE_EXAM_OUTPUT_TOKENS);
+    expect(container.textContent).not.toContain("only has 2048 context tokens");
+  });
 
   it("opens the Models panel with Local and Cloud tabs", async () => {
     await mount();
@@ -1068,6 +1283,28 @@ describe("Ask AI panel renderer", () => {
     await act(async () => { setter.call(select, "custom"); select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(document.body.querySelector('input[aria-label="API key"]')).not.toBeNull();
     expect(document.body.querySelector('input[aria-label="Endpoint address"]')).not.toBeNull();
+  });
+
+  it("explains an empty model scan instead of showing only the live timestamp", async () => {
+    const drawer = await scanInModelsDrawer([]);
+    expect(drawer().textContent).toContain("live ·");
+    expect(drawer().textContent).toContain("No models found — try another search.");
+  });
+
+  it("renders a scanned model in the Models drawer", async () => {
+    const drawer = await scanInModelsDrawer([{
+      id: "Qwen/Qwen3-0.6B", downloads: 1234, size: 600_000_000, ollamaCompatible: true,
+    }]);
+    expect(drawer().textContent).toContain("Qwen/Qwen3-0.6B");
+    expect(drawer().textContent).not.toContain("No models found");
+  });
+
+  it("shows a partial-failure notice alongside successful scan results", async () => {
+    const drawer = await scanInModelsDrawer([{
+      id: "Qwen/Qwen3-0.6B", downloads: 1234, size: 600_000_000, ollamaCompatible: true,
+    }], "2 models couldn't be checked");
+    expect(drawer().textContent).toContain("Qwen/Qwen3-0.6B");
+    expect(drawer().textContent).toContain("2 models couldn't be checked");
   });
 
   it("clears a web notice when the answer finishes or is stopped", async () => {
@@ -1181,16 +1418,22 @@ describe("renderer helper transitions", () => {
     expect(cloudModelFor("agy", "", [], [{ id: "claude-sonnet" }])).toBe("claude-sonnet");
   });
 
-  it("uses the offline runtime's real context window", () => {
+  it("uses the offline runtime's real chat window and sizes exams independently", () => {
     expect(offlineContextTokensForAsk(null)).toBe(4096);
     expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 } } as never)).toBe(8192);
     expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 }, runtime: { contextTokens: 2048 } } as never)).toBe(2048);
-    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(2048);
-    expect(examContextTokensFor(null, "bundled")).toBe(8192);
-    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "ollama")).toBe(8192);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 }, model: { contextTokens: 2048 } } as never, "bundled")).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(examContextTokensFor({ runtime: { contextTokens: 8192 } } as never, "bundled")).toBe(8192);
+    expect(examContextTokensFor(null, "bundled")).toBe(OFFLINE_EXAM_CONTEXT_TOKENS);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "ollama")).toBe(OFFLINE_EXAM_CONTEXT_TOKENS);
     expect(askContextTokens(null, 4096, "ollama", { contextTokens: 32768 })).toBe(32768);
     expect(askContextTokens(null, 4096, "ollama")).toBe(4096);
     expect(askContextTokens({ runtime: { contextTokens: 2048 } } as never, 4096, "bundled")).toBe(2048);
+    expect(examAskContextTokens({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(MIN_EXAM_CONTEXT_TOKENS);
+    expect(examAskContextTokens({ runtime: { contextTokens: 2048 } } as never, "ollama", { contextTokens: 32768 })).toBe(32768);
+    expect(OFFLINE_EXAM_OUTPUT_TOKENS).toBe(2048);
+    expect(MIN_EXAM_CONTEXT_TOKENS + OFFLINE_EXAM_OUTPUT_TOKENS).toBeLessThanOrEqual(OFFLINE_EXAM_CONTEXT_TOKENS);
   });
 
   it("keeps a page-only image context in history and only keeps the newest context", () => {

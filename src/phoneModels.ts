@@ -92,10 +92,10 @@ export interface PhoneDownloadModel {
 export const PHONE_DOWNLOAD_MODELS: PhoneDownloadModel[] = [
   {
     id: "qwen3-0.6b-litert",
-    name: "Qwen3 0.6B",
-    url: "https://huggingface.co/emmkei/Qwen3-0.6B.litertlm/resolve/acbd6c0bb3a3f2acccfed2ebda9a04de68418fe0/Qwen3-0.6B.litertlm",
-    sha256: "555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4",
-    bytes: 614_236_160,
+    name: "Qwen3 0.6B (official)",
+    url: "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm",
+    sha256: "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108",
+    bytes: 613_722_264,
     paramsB: 0.6,
     quant: "Q8",
     kind: "chat",

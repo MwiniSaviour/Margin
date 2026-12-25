@@ -119,7 +119,7 @@ describe("saving a restored text discussion", () => {
   let container: HTMLElement;
   let listeners: Set<(event: AiEvent) => void>;
   let askedId: string | undefined;
-  let asks: { id: string; messages?: { role: string; content: string }[] }[];
+  let asks: { id: string; model?: string; baseUrl?: string; messages?: { role: string; content: string }[] }[];
   let onSaveDiscussion: ReturnType<typeof vi.fn<(saved: QuickSavePayload) => void>>;
   let onSave: ReturnType<typeof vi.fn<(answer: string) => void>>;
 
@@ -177,6 +177,31 @@ describe("saving a restored text discussion", () => {
     expect(asks).toHaveLength(1);
     expect(asks[0].messages?.[0].content).toContain(QUICK_INITIAL_PROMPT);
     expect(stopButton()).not.toBeNull();
+  });
+
+  it("uses and prepares the built-in phone runtime when Ollama is not available", async () => {
+    localStorage.setItem("studyguide:ai-mode", "offline");
+    const ensure = vi.fn(async () => ({ ok: true }));
+    Object.assign((window as unknown as { studyGuideDesktop: { ai: object } }).studyGuideDesktop.ai, {
+      localStatus: async () => [{ kind: "llama-server", baseUrl: "phone", ok: true,
+        models: [{ id: "models/qwen.litertlm", name: "Qwen", bytes: 500, source: "phone" }] }],
+      offlineEnsure: ensure,
+    });
+    await act(async () => {
+      container.remove();
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      root.render(createElement(QuickDiscuss, {
+        passage: textPassage, stageWidth: 900, stageHeight: 700, onClose: () => {},
+        onSaveDiscussion, onSave,
+      }));
+    });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(ensure).toHaveBeenCalledOnce();
+    expect(asks).toHaveLength(1);
+    expect(asks[0].model).toBe("models/qwen.litertlm");
+    expect(asks[0].baseUrl).toBe("phone");
   });
 
   it("passes every turn and the passage to onSaveDiscussion", async () => {

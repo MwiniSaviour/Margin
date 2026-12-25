@@ -606,7 +606,7 @@ export const MAX_HIGHLIGHT_CHARS = 12_000;
 export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
 export const OFFLINE_EXAM_CONTEXT_CHARS = 4_000;
 export const OFFLINE_EXAM_CONTEXT_TOKENS = 8192;
-export const OFFLINE_EXAM_OUTPUT_TOKENS = 4096;
+export const OFFLINE_EXAM_OUTPUT_TOKENS = 2048;
 export const MIN_EXAM_CONTEXT_TOKENS = 4096;
 
 type IdleWindow = Window & {
@@ -764,7 +764,19 @@ export function askContextTokens(
 }
 
 export function examContextTokensFor(offline: OfflineRuntimeStatus | null, runtimeChoice: "bundled" | "ollama"): number {
-  return offlineContextTokensForAsk(offline, OFFLINE_EXAM_CONTEXT_TOKENS, runtimeChoice);
+  const reported = offlineContextTokensForAsk(offline, OFFLINE_EXAM_CONTEXT_TOKENS, runtimeChoice);
+  if (runtimeChoice === "ollama") return reported;
+  return Math.min(OFFLINE_EXAM_CONTEXT_TOKENS, Math.max(MIN_EXAM_CONTEXT_TOKENS, reported));
+}
+
+export function examAskContextTokens(
+  offline: OfflineRuntimeStatus | null,
+  runtimeChoice: "bundled" | "ollama",
+  localModel?: { contextTokens?: number } | null,
+): number {
+  const examContextTokens = examContextTokensFor(offline, runtimeChoice);
+  return runtimeChoice === "bundled" ? examContextTokens
+    : askContextTokens(offline, examContextTokens, runtimeChoice, localModel);
 }
 
 
@@ -905,12 +917,44 @@ function friendlyLocalError(error?: string) {
   return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
 }
 
-export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {
+export function measuredPerformanceLine(offline: OfflineRuntimeStatus | null): string {
+  const rate = offline?.decodeTokensPerSecond;
+  const firstToken = offline?.timeToFirstTokenSeconds;
+  const parts: string[] = [];
+  if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) parts.push(`${rate.toFixed(1)} tok/s`);
+  if (typeof firstToken === "number" && Number.isFinite(firstToken) && firstToken > 0) parts.push(`first token ${firstToken.toFixed(1)} s`);
+  if (!parts.length) return "";
+  if (offline?.backend) parts.push(offline.backend.toUpperCase());
+  return `Probe (32 tokens): ${parts.join(" · ")}`;
+}
+
+function shortProbeReason(error?: string): string {
+  const line = (error ?? "").split("\n")[0].trim();
+  const plain = line.replace(/^[A-Za-z][\w.$]*(?:Exception|Error):\s*/, "").trim();
+  return plain.length > 120 ? `${plain.slice(0, 117)}…` : plain;
+}
+
+/** One plain-language line explaining a backend probe fallback; never a raw exception dump. */
+export function probeFallbackLine(offline: OfflineRuntimeStatus | null): string {
+  if (!offline) return "";
+  const failure = offline.probeError || offline.probeTimedOut || offline.probeBackend
+    ? { backend: offline.probeBackend ?? "", error: offline.probeError ?? "", timedOut: offline.probeTimedOut === true }
+    : offline.probeFailures?.at(-1);
+  if (!failure || (!failure.error && !failure.timedOut)) return "";
+  const reason = shortProbeReason(failure.error) || (failure.timedOut ? "it timed out" : "the check failed");
+  const backend = (failure.backend ?? "").trim();
+  if (backend && backend.toLowerCase() !== "cpu") return `${backend.toUpperCase()} was unavailable: ${reason}. Using CPU.`;
+  return `The offline engine had a problem: ${reason}.`;
+}
+
+export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, preparing = false, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onChange }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
   catalog: OfflineCatalogModel[];
   runtimeChoice: "bundled" | "ollama";
   busy: boolean;
+  /** Native offlineEnsure is preparing the cached engine; show a busy state without a cancel button. */
+  preparing?: boolean;
   progress: { at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null;
   error: string;
   onDownload: (id?: string) => void;
@@ -925,18 +969,26 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
   const failures = runtimeChoice === "ollama" && !busy
     ? statuses.filter(status => !status.ok && status.error && status.kind === "ollama") : [];
   const model = offline?.model;
+  const measured = measuredPerformanceLine(offline);
+  const probeLine = probeFallbackLine(offline);
   const failedSetup = offline?.modelState === "error" || offline?.modelState === "damaged";
   const resuming = offline?.modelState === "resuming" || progress?.phase === "resume";
   const partial = !resuming && !progress && !failedSetup && !offline?.installed
     && (offline?.partialBytes ?? 0) > 0;
   const verifying = offline?.modelState === "verifying" || progress?.phase === "verify";
   const total = progress?.total || model?.sizeBytes || 0;
-  const at = progress?.at ?? (resuming || partial ? offline?.partialBytes ?? 0 : 0);
+  const at = progress?.at ?? (verifying ? total : resuming || partial ? offline?.partialBytes ?? 0 : 0);
   const percent = total ? Math.min(100, Math.round(at / total * 100)) : 0;
-  const inProgress = busy || resuming || verifying || offline?.modelState === "downloading";
+  const inProgress = busy || preparing || resuming || verifying || offline?.modelState === "downloading";
+  const showProgress = inProgress || !!progress;
+  const hasBytes = !!progress && total > 0;
+  const hasPartial = (resuming || partial) && total > 0 && (offline?.partialBytes ?? 0) > 0;
+  const indeterminate = !hasBytes && !hasPartial && !verifying;
   const progressText = verifying ? "Verifying the model…"
     : resuming ? `Resuming download… ${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
-      : `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`;
+      : !indeterminate ? `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
+      : preparing ? "Preparing offline AI…"
+      : "Preparing model…";
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
     <p>Questions, page passages and answers stay on this device.</p>
@@ -946,24 +998,25 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
         {offline?.installed && runtimeChoice === "bundled" && <small>Ready</small>}
         {!offline?.installed && runtimeChoice === "ollama" && models.length > 0 && <small>Ollama selected</small>}
       </div>
-      {!model ? (
+      {showProgress ? (
+        <div className="local-progress" role="status">
+          <div><span style={{ width: indeterminate ? "100%" : `${percent}%`, opacity: indeterminate ? 0.35 : 1 }} /></div>
+          <small>{progressText}</small>
+          {busy && <button className="link small" onClick={onCancel}>Cancel</button>}
+        </div>
+      ) : !model ? (
         <>
           <p className="fine">{offline?.modelUnavailableReason || "No built-in model is available. Reading and OCR still work."}</p>
-          {catalog.length > 0 && (
+          {!busy && catalog.length > 0 && (
             <div className="ai-card-actions">
               <button className="btn primary" onClick={() => onDownload(catalog[0].id)}>Download {catalog[0].name}</button>
             </div>
           )}
         </>
-      ) : inProgress ? (
-        <div className="local-progress" role="status">
-          <div><span style={{ width: `${percent}%` }} /></div>
-          <small>{progressText}</small>
-          {busy && <button className="link small" onClick={onCancel}>Cancel</button>}
-        </div>
       ) : offline?.installed ? (
         <>
           <p className="fine">{model.name} is installed. No internet is used after setup.</p>
+          {measured && <p className="fine">{measured}</p>}
           <div className="ai-card-actions">
             {runtimeChoice !== "bundled" && <button className="btn primary" onClick={onChooseBundled}>Use built-in instead</button>}
             <button className="btn ghost" onClick={onRemove}>Remove model</button>
@@ -984,6 +1037,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
           </div>
         </>
       )}
+      {probeLine && <p className="fine">{probeLine}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {!error && progress?.error && <p className="fine">{progress.error}</p>}
       {offline?.runtimeError && <p className="form-error" role="alert">{offline.runtimeError}</p>}
@@ -1062,6 +1116,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [bundledModels, setBundledModels] = useState<BundledCatalogEntry[]>([]);
   const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
+  const [offlineEnsuring, setOfflineEnsuring] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
@@ -1263,16 +1318,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const stop = ai.onOfflineProgress?.(progress => {
       if (!current) return;
       setOfflineProgress({ at: progress.at, total: progress.total, phase: progress.phase, error: progress.error });
-      if (progress.at >= progress.total && !progress.error && progress.phase !== "verify") setOfflineBusy(false);
     });
     return () => { current = false; window.clearInterval(timer); stop?.(); };
   }, [ai, mode]);
   useEffect(() => {
     if (!ai?.offlineEnsure || mode !== "offline" || runtimeChoice !== "bundled" || !offline?.installed) return;
     let current = true;
+    setOfflineEnsuring(true);
     void ai.offlineEnsure().then(result => {
-      if (current && !result.ok && result.error) setSetupError(result.error);
-    }).catch(() => { /* The ask path reports its own runtime error. */ });
+      if (!current) return;
+      if (!result.ok && result.error) setSetupError(result.error);
+      void ai.offlineStatus?.().then(value => { if (current) setOffline(value); }).catch(() => {});
+    }).catch(() => { /* The ask path reports its own runtime error. */ })
+      .finally(() => { if (current) setOfflineEnsuring(false); });
     return () => { current = false; };
   }, [ai, mode, runtimeChoice, offline?.installed]);
   useEffect(() => {
@@ -1361,7 +1419,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     custom: cloudProviderConnected(status, "custom", "custom", geminiMode),
   };
   const phoneRuntime = availableLocal.some(entry => entry.baseUrl === "phone");
-  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!(offline?.installed || (phoneRuntime && localModel));
+  const offlineReady = runtimeChoice === "ollama" ? !!localModel
+    : !!(offline?.installed && !offline.needsPrepare || (phoneRuntime && localModel));
   const ready = loaded && (mode === "offline" ? offlineReady : cloudProviderConnected(status, provider, askProvider, geminiMode));
   useEffect(() => {
     setSetupError(null);
@@ -1491,7 +1550,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokens, runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+      contextTokens: mode === "offline" ? examAskContextTokens(offline, runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
@@ -1536,7 +1595,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokensFor(offline, runtimeChoice), runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+      contextTokens: mode === "offline" ? examAskContextTokens(offline, runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       image: imageCapable ? request.image : undefined,
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
       webSearch: { mode: effectiveWebModeValue, query: "" },
@@ -1955,6 +2014,25 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
   };
 
+  const importModels = async () => {
+    if (!ai?.importLocalModel) return;
+    setOfflineBusy(true);
+    setOfflineError("");
+    try {
+      const result = await ai.importLocalModel();
+      if (!result.ok) setOfflineError(result.error || "The model could not be imported.");
+      else {
+        setRuntimeChoice("bundled");
+        writeSetting("studyguide:offline-runtime", "bundled");
+      }
+    } catch (error) {
+      setOfflineError(error instanceof Error ? error.message : "The model could not be imported.");
+    } finally {
+      setOfflineBusy(false);
+      await refreshOffline();
+    }
+  };
+
   const cancelOffline = async () => {
     await ai?.offlineCancel?.();
     setOfflineBusy(false);
@@ -1979,6 +2057,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setRuntimeChoice("bundled");
     writeSetting("studyguide:offline-runtime", "bundled");
   };
+
+  useEffect(() => {
+    const platform = window.studyGuideDesktop?.platform;
+    if (platform !== "android" && platform !== "ios") return;
+    if (mode !== "offline" || runtimeChoice !== "ollama" || localStatuses.length === 0) return;
+    if (localStatuses.some(entry => entry.ok && entry.baseUrl !== "phone")) return;
+    setRuntimeChoice("bundled");
+    writeSetting("studyguide:offline-runtime", "bundled");
+  }, [mode, runtimeChoice, localStatuses]);
 
   const selectBundled = async (id: string) => {
     if (!ai?.offlineSelect) return;
@@ -2462,6 +2549,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (result.ok) {
         setHfResults((result.models ?? []) as HfSearchEntry[]);
         setHfScannedAt(Date.now());
+        if (result.error) setHfNotice(result.error);
       } else setHfNotice(result.error || "Couldn't check for models.");
     } finally { setHfBusy(false); }
   };
@@ -2588,7 +2676,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
               onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
-            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={(id) => void downloadOffline(id)} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onChange={() => setModelDrawer(true)} />
+            <LocalSetup statuses={localStatuses} offline={offline} catalog={bundledModels} runtimeChoice={runtimeChoice} busy={offlineBusy} preparing={offlineEnsuring} progress={offlineProgress} error={offlineError} onDownload={(id) => void downloadOffline(id)} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onChange={() => setModelDrawer(true)} />
           ) : (
             <p className="ai-checking">Checking offline AI.</p>
           )
@@ -2913,8 +3001,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             <div className="model-search">
               <input aria-label="Search models" placeholder="Search models" value={hfQuery} onChange={event => setHfQuery(event.target.value)} />
               <button className="btn ghost" disabled={hfBusy} onClick={() => void scanModels()}>{hfBusy ? "Scanning…" : "Scan for models"}</button>
+              <button className="btn ghost" disabled={offlineBusy} onClick={() => void importModels()}>Import model files</button>
             </div>
+            <p className="fine">Import one or more .gguf or .litertlm files. They stay on this phone.</p>
             {hfScannedAt && <p className="fine">live · {new Date(hfScannedAt).toLocaleTimeString()}</p>}
+            {hfScannedAt && hfResults.length === 0 && <p className="fine">No models found — try another search.</p>}
             <div className="model-results">
               {hfResults.map(entry => {
                 const reason = hfPullBlockReason(entry, window.studyGuideDesktop?.platform === "android");

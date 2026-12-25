@@ -14,8 +14,15 @@ export interface MobilePluginStatus {
   active: string;
   budget: { ok: boolean };
   prepared?: boolean;
+  needsPrepare?: boolean;
   backend?: string;
   maxNumTokens?: number;
+  decodeTokensPerSecond?: number;
+  timeToFirstTokenSeconds?: number;
+  probeBackend?: string;
+  probeError?: string;
+  probeTimedOut?: boolean;
+  probeFailures?: { backend: string; error?: string; timedOut?: boolean }[];
   remote?: LocalRuntimeStatus[];
 }
 
@@ -38,6 +45,7 @@ export const MOBILE_HISTORY_TURN_CHARS = 1_200;
 export const MOBILE_CONTEXT_CHARS = 4_000;
 export const MOBILE_IDLE_UNLOAD_MS = 60_000;
 export const PHONE_CONTEXT_TOKENS = 2048;
+export const PHONE_MAX_OUTPUT_TOKENS = 2048;
 
 type AskRequest = Parameters<StudyGuideAi["ask"]>[0];
 
@@ -111,6 +119,10 @@ function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
   return result;
 }
 
+function measuredNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntimeStatus> {
   let status: MobilePluginStatus | null = null;
   let bridgeError = false;
@@ -126,6 +138,8 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
   const chosen = models.find(model => (model.id || model.path || model.name) === active) ?? models[0] ?? null;
   const id = chosen ? (chosen.id || chosen.path || chosen.name) : "";
   const unverified = chosen?.verified === false;
+  const decodeTokensPerSecond = measuredNumber(status?.decodeTokensPerSecond);
+  const timeToFirstTokenSeconds = measuredNumber(status?.timeToFirstTokenSeconds);
   return {
     totalRamBytes: 0,
     selectedModel: id,
@@ -138,6 +152,17 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
     prepared: status?.prepared === true,
     verified: chosen?.verified === true,
     backend: status?.backend || "cpu",
+    ...(status?.needsPrepare !== undefined ? { needsPrepare: status.needsPrepare === true } : {}),
+    ...(status?.probeBackend ? { probeBackend: status.probeBackend } : {}),
+    ...(status?.probeError ? { probeError: status.probeError } : {}),
+    ...(status?.probeTimedOut !== undefined ? { probeTimedOut: status.probeTimedOut === true } : {}),
+    ...(Array.isArray(status?.probeFailures) ? { probeFailures: status.probeFailures.map(failure => ({
+      backend: String(failure?.backend ?? ""),
+      ...(failure?.error ? { error: String(failure.error) } : {}),
+      timedOut: failure?.timedOut === true,
+    })) } : {}),
+    ...(decodeTokensPerSecond !== undefined ? { decodeTokensPerSecond } : {}),
+    ...(timeToFirstTokenSeconds !== undefined ? { timeToFirstTokenSeconds } : {}),
     installed: !!chosen,
     modelState: !chosen ? "missing" : unverified ? "damaged" : budgetOk ? "ready" : "error",
     runtime: { state: chosen && budgetOk && !unverified ? "ready" : "stopped", baseUrl: "phone", token: "", modelPath: id,
@@ -147,16 +172,19 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
 
 export interface MobilePlugin {
   status(): Promise<MobilePluginStatus>;
+  offlineEnsure?(): Promise<{ ok: boolean; error?: string; backend?: string; prepared?: boolean }>;
   takeIncomingFile?(): Promise<{ name?: string; mime?: string; data?: string } | null>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   ask(request: Parameters<StudyGuideAi["ask"]>[0]): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
-  hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string }>;
-  hfModel?(id: string): Promise<HfPhoneFile>;
+  selectModel?(request: { path: string }): Promise<MobilePluginStatus>;
+  llamaAsk?(request: Record<string, unknown>): Promise<{ ok: boolean; engine?: string; error?: string }>;
+  hfSearch?(request: { query: string; maxBytes: number }): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
+  hfModel?(request: { id: string }): Promise<HfPhoneFile>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
-  remove?(path: string): Promise<boolean>;
+  remove?(request: { path: string }): Promise<boolean>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
   addListener(name: "aiEvent" | "downloadProgress", callback: (event: AiEvent | { percent: number }) => void): Promise<{ remove(): void }>;
   speech?(request: { text: string; model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
@@ -167,7 +195,7 @@ export interface MobilePlugin {
   pauseReading?(): Promise<ReadingActionResult>;
   resumeReading?(): Promise<ReadingActionResult>;
   stopReading?(): Promise<ReadingActionResult>;
-  setReadingRate?(rate: number): Promise<ReadingActionResult>;
+  setReadingRate?(request: { rate: number }): Promise<ReadingActionResult>;
 }
 
 export interface ReadingActionResult { ok: boolean; error?: string }
@@ -224,21 +252,62 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     localStatus: async endpoints => runtimeStatuses(await plugin.localStatus(endpoints)),
     offlineCatalog: async () => {
       let installed: PhoneRuntimeModel[] = [];
-      try { installed = (await plugin.status())?.models ?? []; }
+      let active = "";
+      try {
+        const status = await plugin.status();
+        installed = status?.models ?? [];
+        active = status?.active ?? "";
+      }
       catch { /* A bridge that is not ready yet simply has no installed models. */ }
-      return PHONE_DOWNLOAD_MODELS.map(model => ({
+      const catalog = PHONE_DOWNLOAD_MODELS.map(model => ({
         id: model.id,
         name: model.name,
         sizeBytes: model.bytes,
         contextTokens: 4096,
         description: "Downloads once, then runs fully offline on this phone.",
-        installed: installed.length > 0,
-        selected: false,
+        installed: installed.some(entry => /qwen3-0\.6b/i.test(entry.path ?? entry.name) && /\.litertlm$/i.test(entry.path ?? "")),
+        selected: !!active && /qwen3-0\.6b/i.test(active) && /\.litertlm$/i.test(active) && /qwen3-0\.6b/i.test(model.id),
       }));
+      const seen = new Set(catalog.map(model => model.id));
+      for (const model of installed) {
+        const id = model.id || model.path || model.name;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const gguf = /\.gguf$/i.test(id);
+        catalog.unshift({
+          id,
+          name: model.name || id,
+          sizeBytes: Number(model.bytes) || 0,
+          contextTokens: gguf ? PHONE_CONTEXT_TOKENS : 4096,
+          description: gguf ? "GGUF · runs on the built-in llama.cpp engine." : "Already on this phone.",
+          installed: true,
+          selected: !!active && (active === id || active === (model.path ?? "") || active === (model.name ?? "")),
+        });
+      }
+      return catalog;
     },
-    offlineSelect: async () => ({ ok: true }),
+    offlineSelect: async id => {
+      if (!plugin.selectModel) return { ok: true };
+      try {
+        await plugin.selectModel({ path: id });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "That model couldn't be selected." };
+      }
+    },
     offlineStatus: () => mobileOfflineStatus(plugin),
     offlineEnsure: async () => {
+      if (plugin.offlineEnsure) {
+        try {
+          const result = await plugin.offlineEnsure();
+          if (!result.ok) return { ok: false, error: result.error || "The phone AI runtime is not ready yet." };
+          return { ok: true };
+        } catch (error) {
+          const firstLine = (error instanceof Error ? error.message : "").split("\n")[0].trim();
+          const message = firstLine.replace(/^(?:[\w$.]+(?:Exception|Error):\s*)+/, "").trim();
+          return { ok: false, error: message || "The phone AI runtime is not ready yet." };
+        }
+      }
       try {
         const status = await plugin.status();
         if (!Array.isArray(status?.models) || !status.models.length) {
@@ -288,7 +357,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         const status = await plugin.status();
         const chosen = status?.models?.[0];
         if (!chosen) return { ok: true };
-        return { ok: await plugin.remove(chosen.path ?? chosen.name ?? "") };
+        return { ok: await plugin.remove({ path: chosen.path ?? chosen.name ?? "" }) };
       } catch {
         return { ok: false, error: "The model could not be removed." };
       }
@@ -318,13 +387,22 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     localRoute: async () => ({ ok: true, names: [] }),
     hfScan: async (query, maxBytes) => {
       if (!plugin.hfSearch) return { ok: false, error: "Model browsing is unavailable here." };
+      const trimmed = query?.trim() ?? "";
+      const search = !trimmed || trimmed.toLowerCase() === "chat" ? "qwen" : trimmed;
       try {
-        const result = await plugin.hfSearch(query, Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000);
+        const result = await plugin.hfSearch({ query: search, maxBytes: Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000 });
         if (!result.ok) return { ok: false, error: result.error || "Model browsing failed." };
-        return { ok: true, models: (result.models ?? []).map(model => ({
-          id: model.id, downloads: Number(model.downloads) || 0,
-          size: Number(model.size) || 0, ollamaCompatible: false,
-        })) };
+        const failedLookups = Number(result.failedLookups) || 0;
+        return {
+          ok: true,
+          models: (result.models ?? []).map(model => ({
+            id: model.id, downloads: Number(model.downloads) || 0,
+            size: Number(model.size) || 0, ollamaCompatible: false,
+          })),
+          ...(failedLookups > 0
+            ? { error: `${failedLookups} model${failedLookups === 1 ? "" : "s"} couldn't be checked.` }
+            : {}),
+        };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : "Model browsing failed." };
       }
@@ -332,7 +410,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     hfPull: async (id) => {
       if (!plugin.hfModel || !plugin.download) return { ok: false, error: "Model downloads are unavailable here." };
       try {
-        const file = await plugin.hfModel(id);
+        const file = await plugin.hfModel({ id });
         if (!file.ok) return { ok: false, error: file.error || "That model could not be resolved." };
         downloadId = id;
         downloadBytes = file.bytes;
@@ -354,9 +432,30 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     pauseReading: plugin.pauseReading ? () => plugin.pauseReading!() : undefined,
     resumeReading: plugin.resumeReading ? () => plugin.resumeReading!() : undefined,
     stopReading: plugin.stopReading ? () => plugin.stopReading!() : undefined,
-    setReadingRate: plugin.setReadingRate ? rate => plugin.setReadingRate!(rate) : undefined,
+    setReadingRate: plugin.setReadingRate ? rate => plugin.setReadingRate!({ rate }) : undefined,
     ask: request => {
       cancelIdleUnload();
+      if (plugin.llamaAsk && /\.gguf$/i.test(request.model)) {
+        const capped = capMobileAsk(request);
+        const llamaRequest = {
+          id: request.id,
+          ggufPath: request.model,
+          question: capped.messages.at(-1)?.content ?? "",
+          document: capped.document,
+          messages: capped.messages,
+          nCtx: PHONE_CONTEXT_TOKENS,
+          threads: Math.max(2, Math.min(6, navigator.hardwareConcurrency || 4)),
+          maxTokens: Math.max(1, Math.min(request.maxOutputTokens ?? PHONE_MAX_OUTPUT_TOKENS, PHONE_MAX_OUTPUT_TOKENS)),
+          moeCacheBytes: 0,
+        };
+        return plugin.llamaAsk(llamaRequest).then(result => {
+          if (!result.ok && result.error) throw new Error(result.error);
+          return true;
+        }).catch(error => {
+          scheduleIdleUnload();
+          throw error;
+        });
+      }
       return plugin.ask(capMobileAsk(request)).catch(error => {
         scheduleIdleUnload();
         throw error;

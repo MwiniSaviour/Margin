@@ -1,0 +1,9 @@
+{
+  "redirects": [
+    {
+      "source": "/downloads/studyguide-installer.exe",
+      "destination": "https://github.com/MwiniSaviour/studyGuide/releases/latest/download/studyGuide-Setup.exe",
+      "statusCode": 301
+    }
+  ]
+}

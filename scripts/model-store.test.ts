@@ -34,7 +34,7 @@ function streamResponse(chunks: Buffer[], init: { status?: number; headers?: Rec
 
 describe("bundled model store", () => {
   it("reports missing, then downloads and verifies a model", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     expect(await store.modelStatus(dir, model)).toMatchObject({ state: "missing" });
     const progress = [];
     const result = await store.downloadModel({
@@ -49,7 +49,7 @@ describe("bundled model store", () => {
   });
 
   it("rejects a checksum mismatch and leaves no model behind", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     const wrong = Buffer.alloc(bytes.length, 7);
     await expect(store.downloadModel({
       dir, model, availableBytes: ampleSpace,
@@ -60,7 +60,7 @@ describe("bundled model store", () => {
   });
 
   it("refuses a download that does not fit on disk", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     await expect(store.downloadModel({
       dir, model,
       availableBytes: 100,
@@ -69,7 +69,7 @@ describe("bundled model store", () => {
   });
 
   it("removes downloaded and partial files", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     await store.downloadModel({
       dir, model, availableBytes: ampleSpace,
       fetch: async () => response(bytes, { status: 200 }),
@@ -81,13 +81,13 @@ describe("bundled model store", () => {
 
 describe("bundled model download recovery", () => {
   it("reports the size of an interrupted partial file", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     partial(dir, 7);
     expect(await store.modelStatus(dir, model)).toMatchObject({ state: "missing", partialBytes: 7 });
   });
 
   it("resumes with a byte range when the server answers 206", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     const cut = 9;
     partial(dir, cut);
     const fetch = vi.fn(async (_url: string, options: any) => {
@@ -102,7 +102,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("restarts from zero when the server ignores the range and answers 200", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     partial(dir, 5);
     const progress: any[] = [];
     const fetch = vi.fn(async (_url: string, options: any) => {
@@ -115,7 +115,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("discards a partial file when a 206 starts at the wrong offset", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     partial(dir, 5);
     let call = 0;
     const fetch = vi.fn(async (_url: string, options: any) => {
@@ -133,7 +133,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("discards a partial file and restarts after 416 or an oversized part", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     partial(dir, 5);
     let call = 0;
     const fetch416 = vi.fn(async (_url: string, options: any) => {
@@ -144,7 +144,7 @@ describe("bundled model download recovery", () => {
     await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch: fetch416, backoffMs: 1 });
     expect(readFileSync(store.modelPath(dir, model))).toEqual(bytes);
 
-    const other = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const other = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     writeFileSync(partPath(other), Buffer.concat([bytes, bytes]));
     const fetchBig = vi.fn(async (_url: string, options: any) => {
       expect(options?.headers?.Range).toBeUndefined();
@@ -155,7 +155,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("retries a mid-stream reset and resumes from the bytes already saved", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     const cut = 9;
     const progress: any[] = [];
     let call = 0;
@@ -174,7 +174,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("retries a stalled download after the per-chunk idle timeout", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     const cut = 9;
     let call = 0;
     const fetch = vi.fn(async (_url: string, options: any) => {
@@ -189,7 +189,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("cleans the partial file after an HTTP error", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     partial(dir, 5);
     const fetch = vi.fn(async () => streamResponse([], { status: 500 }));
     await expect(store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1 })).rejects.toThrow(/HTTP 500/);
@@ -197,7 +197,7 @@ describe("bundled model download recovery", () => {
   });
 
   it("cleans the partial file when the download is cancelled", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "margin-model-"));
     const controller = new AbortController();
     const fetch = vi.fn(async () => streamResponse([bytes.subarray(0, 9)], { stall: true }));
     const pending = store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, signal: controller.signal, idleMs: 1000, backoffMs: 1 });

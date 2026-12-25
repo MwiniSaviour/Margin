@@ -1,4 +1,4 @@
-package app.studyguide.reader.phone
+package app.margin.reader.phone
 
 import android.Manifest
 import android.app.Activity
@@ -184,7 +184,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     companion object { const val MAX_NUM_TOKENS = 2048 }
 
     private val engineLock = Any()
-    private val prefs = context.getSharedPreferences("studyguide-litert", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("margin-litert", Context.MODE_PRIVATE)
     private var engine: Engine? = null
     private var activePath: String? = null
     private var activeBackend = "cpu"
@@ -325,14 +325,14 @@ private fun promptFrom(document: JSONObject, messages: JSArray): String {
         val message = messages.optJSONObject(i) ?: continue
         history.append(message.optString("role", "user")).append(": ").append(message.optString("content", "")).append('\n')
     }
-    return "You are the reading assistant in studyGuide. Answer the latest question from the document.\n\n" +
+    return "You are the reading assistant in Margin. Answer the latest question from the document.\n\n" +
         "[Document ${document.optString("name", "document")}]\n${text.take(1_500_000)}\n\n$history"
 }
 
-@CapacitorPlugin(name = "StudyGuideAi", permissions = [
+@CapacitorPlugin(name = "MarginAi", permissions = [
     Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO]),
 ])
-class StudyGuideAiPlugin : Plugin() {
+class MarginAiPlugin : Plugin() {
     companion object {
         private const val MAX_INCOMING_BYTES = 64 * 1024 * 1024
 
@@ -829,7 +829,7 @@ class StudyGuideAiPlugin : Plugin() {
             .putExtra(ReadingService.EXTRA_FILE, file.absolutePath)
             .putExtra(ReadingService.EXTRA_START, call.getInt("start", 0) ?: 0)
             .putExtra(ReadingService.EXTRA_RATE, (call.getDouble("rate") ?: 1.0).toFloat())
-            .putExtra(ReadingService.EXTRA_TITLE, call.getString("title") ?: "studyGuide")
+            .putExtra(ReadingService.EXTRA_TITLE, call.getString("title") ?: "Margin")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             activity?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 41)
@@ -914,7 +914,7 @@ class StudyGuideAiPlugin : Plugin() {
             if (status != TextToSpeech.SUCCESS) activity?.runOnUiThread { call.reject("Speech is unavailable.") }
         }.also { textToSpeech = it }
         speak.language = Locale.getDefault()
-        speak.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "studyguide-read")
+        speak.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "margin-read")
         call.resolve(JSObject().put("ok", true))
     }
 

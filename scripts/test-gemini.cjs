@@ -20,7 +20,7 @@ const flashModel = {
 };
 
 function fixture(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "studyguide-test-gemini-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "margin-test-gemini-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const file = name => path.join(home, name);
   const safeStorage = {

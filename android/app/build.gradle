@@ -9,10 +9,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "app.studyguide.reader.phone"
+    namespace = "app.margin.reader.phone"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.studyguide.reader.phone"
+        applicationId "app.margin.reader.phone"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "1.0"

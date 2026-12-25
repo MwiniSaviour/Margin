@@ -6,7 +6,7 @@
 
 ## 1.17.1
 
-- **Pay** now lets you buy or restore studyGuide access from inside the app. Restore with the payment reference from your receipt or the access code you were given.
+- **Pay** now lets you buy or restore Margin access from inside the app. Restore with the payment reference from your receipt or the access code you were given.
 - You can enter an optional referral code at checkout when a friend or partner shared one with you.
 - If your access expires, the Ask AI panel now locks straight away and points you to **Pay**.
 
@@ -20,7 +20,7 @@
 - Keyboard shortcuts no longer act on the document behind an open dialog.
 - The list of matching pages in search marks the right words in documents that use ligatures such as “ﬁ”.
 - Accented letters, Chinese, Japanese and Korean text, and emoji stay intact in Claude's answers.
-- Opening a link never shares a client certificate from your computer with the site. On Linux without a keyring, your ChatGPT sign-in lasts until you close studyGuide instead of being saved unprotected.
+- Opening a link never shares a client certificate from your computer with the site. On Linux without a keyring, your ChatGPT sign-in lasts until you close Margin instead of being saved unprotected.
 
 ## 1.16.0
 
@@ -30,7 +30,7 @@
 - In **Settings → General → Scan languages**, choose from 123 language and script options. Download the ones you need once and use them offline.
 - After following a link inside a PDF, use **More → Back** to return to the spot you were reading. **Forward** takes you to the link destination again.
 - **Print** previews each page at its own proportions. **Advanced** adds poster tiling, booklet printing, and multiple pages per sheet.
-- On macOS, studyGuide can find Claude Code installed in standard Homebrew or npm locations when you open studyGuide from the Dock.
+- On macOS, Margin can find Claude Code installed in standard Homebrew or npm locations when you open Margin from the Dock.
 
 ## 1.15.2
 
@@ -39,7 +39,7 @@
 
 ## 1.15.1
 
-- After you update studyGuide, **What's new** shows the changes once. If you skip versions, it includes the releases you missed.
+- After you update Margin, **What's new** shows the changes once. If you skip versions, it includes the releases you missed.
 - Open **Settings → About → View changelog** to browse five releases at a time. Expand a version to read its notes, or follow **View releases on GitHub**.
 - Closing the Ask AI panel now stops the answer in progress.
 
@@ -65,18 +65,18 @@
 
 ## 1.12.2
 
-- studyGuide starts recognizing scanned text in the background when you open a PDF. Jumping to a page gives it priority.
+- Margin starts recognizing scanned text in the background when you open a PDF. Jumping to a page gives it priority.
   A message above the page controls shows when its text is still being prepared.
 - Text selections stay visible on scans in **PDF dark mode**. You can start or end a drag just outside the printed words.
 - Three-digit page numbers fit in the page field, and the macOS unsaved-work prompt shows the Mac save shortcut.
 
 ## 1.12.1
 
-- On Windows, click **Restart** once to update. studyGuide shows a progress message and reopens the updated copy when installation finishes.
+- On Windows, click **Restart** once to update. Margin shows a progress message and reopens the updated copy when installation finishes.
 
 ## 1.12.0
 
-- Select, copy, and highlight English text on scanned pages in the PDF you already have open. studyGuide runs OCR
+- Select, copy, and highlight English text on scanned pages in the PDF you already have open. Margin runs OCR
   on your device as those pages come into view, even offline.
 - Open **⋯ → PDF dark mode** to dim the pages while keeping photos and figures in color.
 
@@ -89,11 +89,11 @@
 
 ## 1.10.9
 
-- Opening a Word document now checks the source and converted PDF before reusing a saved copy. studyGuide also
+- Opening a Word document now checks the source and converted PDF before reusing a saved copy. Margin also
   protects private output files and limits the work a document can cause during conversion.
 - PDF imports enforce the size limit before buffering the whole file and accept up to 10,000 pages. Desktop URL
   imports check the address they actually connect to, including redirects and images on imported webpages.
-- Recent previews, annotations and Ask AI conversations follow the full document contents. studyGuide keeps older
+- Recent previews, annotations and Ask AI conversations follow the full document contents. Margin keeps older
   records for PDFs over 2 MiB on disk when it cannot safely match them. Ask AI keeps document text separate from its instructions.
 - The release process verifies the source tag, build and platform artifacts. Linux package users receive a second
   trusted apt key through an update signed by the existing key. Install this release before the signing-key switch.
@@ -105,8 +105,8 @@
 - A pasted or dropped link fills in **Open from URL** instead of opening straight away, so you can check it first.
 - Links and webpages can't reach your computer or local network (your router, a NAS, a dev server) unless you say so.
   Before, a web address that only pointed there by name got through.
-- Word documents that studyGuide converts itself are read in a separate process. A document built to use up memory now
-  fails with a message instead of closing studyGuide. LibreOffice converts with macros and linked content turned off.
+- Word documents that Margin converts itself are read in a separate process. A document built to use up memory now
+  fails with a message instead of closing Margin. LibreOffice converts with macros and linked content turned off.
 
 ## 1.10.7
 
@@ -115,19 +115,19 @@
 
 ## 1.10.6
 
-- Open Word documents (.docx and .doc) in studyGuide: right-click and choose **Open with → studyGuide**, use **Open**, or drop
-  one in. studyGuide converts it to a PDF, saves it next to the original ("Report.docx" gets "Report.pdf"), and opens it.
+- Open Word documents (.docx and .doc) in Margin: right-click and choose **Open with → Margin**, use **Open**, or drop
+  one in. Margin converts it to a PDF, saves it next to the original ("Report.docx" gets "Report.pdf"), and opens it.
   It uses Microsoft Word or LibreOffice when installed, otherwise its own converter for .docx. Word stays the
   default app for double-clicking.
 
 ## 1.10.5
 
 - Ask AI shows equations as math, in answers and in saved chats.
-- Printing no longer marks unsaved highlights and signatures as saved, so studyGuide still asks before you open another
+- Printing no longer marks unsaved highlights and signatures as saved, so Margin still asks before you open another
   document over them.
 - Highlighting text on a page that's still loading works. Before, it could drop the highlight and your selection.
 - Opening a PDF uses less memory by avoiding an extra copy of the document.
-- Downloads include fewer unused resources without changing studyGuide's language or PDF support.
+- Downloads include fewer unused resources without changing Margin's language or PDF support.
 - The Ask AI welcome card stays inside its panel instead of covering the document.
 
 ## 1.10.3
@@ -141,14 +141,14 @@
 
 ## 1.10.2
 
-- **What's new** in Settings shows this changelog inside studyGuide.
+- **What's new** in Settings shows this changelog inside Margin.
 - Opening, saving, or printing a document that fails now says so instead of doing nothing, and a Recent entry that
-  can no longer be read is removed with a message. On the desktop, if printing fails, studyGuide saves a copy instead.
-- Opening a PDF from your file manager no longer freezes studyGuide while it loads, and files over 300 MB are refused with
+  can no longer be read is removed with a message. On the desktop, if printing fails, Margin saves a copy instead.
+- Opening a PDF from your file manager no longer freezes Margin while it loads, and files over 300 MB are refused with
   a message (the same limit as links).
 - PDFs over 50 MB still open normally but aren't kept in Recent, so it no longer stores gigabytes of copies on disk.
 - Smaller fixes: downloaded and converted files never get a name Windows reserves (like `CON.pdf`); on macOS, opening
-  the install folder shows the folder containing studyGuide rather than the inside of the app; the ChatGPT sign-in ignores
+  the install folder shows the folder containing Margin rather than the inside of the app; the ChatGPT sign-in ignores
   malformed requests instead of failing; and the browser edition gets the same content security policy and 300 MB
   link limit as the desktop app.
 
@@ -171,7 +171,7 @@
 
 ## 1.9.0
 
-- **Linux .deb installs now update with the rest of your system.** The package adds studyGuide's signed apt repository,
+- **Linux .deb installs now update with the rest of your system.** The package adds Margin's signed apt repository,
   so new versions arrive through your regular software updates (or `sudo apt update && sudo apt upgrade`). Install
   this .deb once to switch over.
 - Every release is checked to make sure Windows, macOS, and Linux all get the same version, before and after it's
@@ -182,7 +182,7 @@
 ## 1.8.2
 
 - **Ask AI conversations stay with each document.** Your questions and answers are saved with the document on this
-  computer, alongside its highlights and notes, and are there when you reopen it (even after restarting studyGuide). The **+**
+  computer, alongside its highlights and notes, and are there when you reopen it (even after restarting Margin). The **+**
   button starts a fresh conversation. Password-protected documents are never stored.
 - Switching documents with the Ask AI panel open no longer carries the previous conversation over.
 
@@ -194,7 +194,7 @@
 
 ## 1.8.0
 
-- **studyGuide now runs on macOS and Linux.** Download a universal DMG for Mac (Apple Silicon and Intel), or a `.deb`
+- **Margin now runs on macOS and Linux.** Download a universal DMG for Mac (Apple Silicon and Intel), or a `.deb`
   (Ubuntu, Debian) or AppImage for Linux. Macs get native window buttons, ⌘ shortcuts, and "Open With" from Finder;
   Linux gets a desktop entry and PDF file association. AppImages update themselves; Macs show when a new version is out.
 - Releases are now built and checked on GitHub Actions for all three platforms, and CI runs an end-to-end smoke test
@@ -210,7 +210,7 @@
 
 ## 1.6.0
 
-- **Drop a webpage, get a PDF.** Drop, paste, or enter (Ctrl+Shift+O) a link to any webpage and studyGuide converts it to a
+- **Drop a webpage, get a PDF.** Drop, paste, or enter (Ctrl+Shift+O) a link to any webpage and Margin converts it to a
   PDF you can highlight, take notes on, and ask AI about, with the page's layout, images, and selectable text. PDF
   links still open directly.
 
@@ -225,7 +225,7 @@
 - Click any highlight to change its color, edit its note, ask AI about it, or **Remove** it in one click (or press Delete).
 - Night reading keeps photos, figures, and other images in their true colors, on pages and thumbnails alike.
 - A cleaner top bar: Notes, Ask AI, and Search stay visible; Save a copy, Print, Document info, Night reading, Focus
-  mode, Dark theme, Keyboard shortcuts, and About studyGuide moved into the **⋯** menu.
+  mode, Dark theme, Keyboard shortcuts, and About Margin moved into the **⋯** menu.
 
 ## 1.4.0
 
@@ -240,13 +240,12 @@
 
 ## 1.3.2
 
-- studyGuide now lives in the Forward Future GitHub organization: source at github.com/Forward-Future/studyguide, downloads and
-  updates at github.com/Forward-Future/studyguide-releases. Installed copies switch over automatically.
+- Margin source, downloads, and updates live at github.com/MwiniSaviour/Margin. Installed copies switch over automatically.
 
 ## 1.3.1
 
-- studyGuide is now open source under the MIT License.
-- Security hardening: a strict Content Security Policy, main-process calls accepted only from studyGuide's own page,
+- Margin is now open source under the MIT License.
+- Security hardening: a strict Content Security Policy, main-process calls accepted only from Margin's own page,
   locked-down subframes, Electron fuses (no `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, or inspector flags; app code must
   load from an integrity-checked archive), XFA forms disabled, and Electron 45.1.0.
 - Link downloads no longer follow redirects from a public site into local-network addresses; the size limit is now 300 MB.
@@ -255,8 +254,8 @@
 
 ## 1.3.0
 
-- Drop a PDF link anywhere in studyGuide, paste one with Ctrl+V outside a text field, or choose **Open from URL**
-  (Ctrl+Shift+O). studyGuide downloads it and opens it automatically. Redirects are followed, the file name comes from the
+- Drop a PDF link anywhere in Margin, paste one with Ctrl+V outside a text field, or choose **Open from URL**
+  (Ctrl+Shift+O). Margin downloads it and opens it automatically. Redirects are followed, the file name comes from the
   server or the final URL, and failed downloads show a clear error while keeping the current document open.
 - Night reading remembers its on/off setting across documents and restarts, independently of the interface theme.
 
@@ -264,11 +263,11 @@
 
 - Handwritten signatures: capture dark ink on white paper with your camera, or upload a PNG, JPEG, or WebP photo.
   Crop and adjust ink sensitivity to remove the paper background. Processing stays on your device.
-- studyGuide checks each page for PDF signature fields and likely signature lines. Suggestions never sign automatically;
+- Margin checks each page for PDF signature fields and likely signature lines. Suggestions never sign automatically;
   you review and approve each placement. Signatures are embedded as visual stamp annotations, not cryptographic
   signatures.
 - Remembering a signature is optional, and you can forget it at any time.
-- **About studyGuide** has an Automatic updates toggle, saved across restarts. Manual checks remain available when it's off.
+- **About Margin** has an Automatic updates toggle, saved across restarts. Manual checks remain available when it's off.
 - Restart-to-update runs silently, without the Setup wizard.
 
 ## 1.1.1
@@ -280,7 +279,7 @@
 - Reopens the last document at startup and remembers each document's page, position, zoom, rotation, sidebar, and
   two-page mode.
 - Find shows matching-page snippets and match counts.
-- **About studyGuide** shows the version, edition, installation folder, and update status.
+- **About Margin** shows the version, edition, installation folder, and update status.
 - Restores the window's size, position, and maximized state.
 
 ## 1.0.2

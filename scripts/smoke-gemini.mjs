@@ -8,7 +8,7 @@ export async function checkGemini(app, page) {
   pdf.addPage([480, 520]).drawText("The comet reaches perihelion in April.", { x: 38, y: 435, size: 20 });
   const bytes = Buffer.from(await pdf.save()).toString("base64");
   await app.evaluate(({ webContents, net, safeStorage }, bytes) => {
-    const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://studyguide/"));
+    const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://margin/"));
     const fetch = net.fetch;
     const methods = ["isAsyncEncryptionAvailable", "encryptStringAsync", "decryptStringAsync"];
     if (process.platform === "linux") methods.push("getSelectedStorageBackend");
@@ -43,7 +43,7 @@ export async function checkGemini(app, page) {
         + 'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"(p. 2)."}]},"finishReason":"STOP"}]}\n\n');
     };
     state.restore = () => { net.fetch = fetch; Object.assign(safeStorage, original); };
-    target.send("studyguide:open-file", { name: "Observatory log.pdf", data: Buffer.from(bytes, "base64") });
+    target.send("margin:open-file", { name: "Observatory log.pdf", data: Buffer.from(bytes, "base64") });
   }, bytes);
   try {
     await page.window.waitForFunction(() => document.title.startsWith("Observatory log.pdf"));

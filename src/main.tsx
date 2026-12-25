@@ -19,16 +19,16 @@ window.addEventListener("unhandledrejection", event => {
   recordReaderError(event.reason, "unhandledrejection");
 });
 
-const savedTheme = localStorage.getItem("studyguide:theme");
+const savedTheme = localStorage.getItem("margin:theme");
 document.documentElement.dataset.theme = ["light", "dark", "porcelain", "midnight"].includes(savedTheme ?? "") ? savedTheme! : "midnight";
 
 const root = document.getElementById("root")!;
 const reader = (window.frameElement as ReaderFrame | null)?.readerContext;
 if (reader) {
-  const desktop = window.parent.studyGuideDesktop;
+  const desktop = window.parent.marginDesktop;
   if (desktop) {
-    window.studyGuideDesktop = { ...desktop, installUpdate: () => {
-      if (reader.tabs.all.some(tab => tab.dirty) && !window.parent.confirm("Restart studyGuide and discard unsaved changes?")) return;
+    window.marginDesktop = { ...desktop, installUpdate: () => {
+      if (reader.tabs.all.some(tab => tab.dirty) && !window.parent.confirm("Restart Margin and discard unsaved changes?")) return;
       desktop.installUpdate();
     } };
     document.documentElement.classList.add("desktop", `platform-${desktop.platform}`);

@@ -11,8 +11,8 @@ export interface PomodoroSettings {
   volume: number;
 }
 
-const KEY = "studyguide:pomodoro-settings";
-const CHANNEL = "studyguide:pomodoro-changed";
+const KEY = "margin:pomodoro-settings";
+const CHANNEL = "margin:pomodoro-changed";
 
 export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   focusMinutes: 25,

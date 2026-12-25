@@ -1,8 +1,8 @@
-# Background Vision Notes for studyGuide — Design Spec
+# Background Vision Notes for Margin — Design Spec
 
 **Date:** 2026-12-03
 **Status:** Approved design — implementation follows spec review
-**Product:** studyGuide (desktop, offline-first, local AI preferred)
+**Product:** Margin (desktop, offline-first, local AI preferred)
 
 ## 1. Problem and goals
 
@@ -43,7 +43,7 @@ Non-goals:
 ### 3.2 Main process
 
 - **`electron/local-runtime.cjs`** gains `describe({ baseUrl, model, image, question }, emit, signal)`. It posts an OpenAI-style Chat Completions request with `messages` containing a `user` part of type `image_url` (base64 data URL) plus a fixed instruction: describe charts, figures, tables and layout concisely, and say when the page is mostly text. Reuses `readAnswer` from `chat-completions.cjs`, the loopback guard, timeout and cancellation.
-- New IPC handlers `studyguide:vision-status` and `studyguide:vision-describe` are registered from `electron/ai.cjs` and exposed through `window.studyGuideDesktop.ai` in `electron/preload.cjs`. No new protocol and no cloud path.
+- New IPC handlers `margin:vision-status` and `margin:vision-describe` are registered from `electron/ai.cjs` and exposed through `window.marginDesktop.ai` in `electron/preload.cjs`. No new protocol and no cloud path.
 
 ### 3.3 Context flow
 

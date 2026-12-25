@@ -1,6 +1,6 @@
 # Third-party notices
 
-studyGuide is licensed under the [MIT License](LICENSE). It includes the following third-party software, each under its
+Margin is licensed under the [MIT License](LICENSE). It includes the following third-party software, each under its
 own license. Full license texts ship with the components: pdf.js asset licenses are in `pdfjs/` alongside the files
 they cover, and Electron's and Chromium's licenses are in the app's installation folder (`LICENSE.electron.txt`,
 `LICENSES.chromium.html`). Bundled JavaScript and font licenses are in `licenses/THIRD_PARTY_LICENSES.md`.
@@ -29,7 +29,7 @@ they cover, and Electron's and Chromium's licenses are in the app's installation
 | [electron-updater](https://github.com/electron-userland/electron-builder) and its dependencies | MIT, ISC, BlueOak-1.0.0, Python-2.0 | electron-builder contributors and others |
 | [mammoth](https://github.com/mwilliamson/mammoth.js) (Word document conversion) and its dependencies | BSD-2-Clause, MIT, ISC, Zlib, Python-2.0; JSZip under MIT (of MIT OR GPL-3.0-or-later) | Michael Williamson and others |
 
-The sample document (`public/sample.pdf`) was written for studyGuide and is covered by studyGuide's MIT License.
+The sample document (`public/sample.pdf`) was written for Margin and is covered by Margin's MIT License.
 
 ## remark-math and rehype-katex
 

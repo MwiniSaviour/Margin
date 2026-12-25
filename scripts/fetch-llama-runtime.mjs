@@ -61,13 +61,13 @@ function findBinary(dir, runtimeName) {
 }
 
 async function main() {
-  if (process.env.STUDYGUIDE_SKIP_RUNTIME_FETCH === "1") { console.log("Runtime fetch skipped."); return; }
+  if (process.env.MARGIN_SKIP_RUNTIME_FETCH === "1") { console.log("Runtime fetch skipped."); return; }
   const key = `${process.platform}-${process.arch}`;
   const asset = assets[key];
   if (!asset) throw new Error(`No llama.cpp runtime asset is mapped for ${key}.`);
   const windows = process.platform === "win32";
   const sourceName = windows ? "llama-server.exe" : "llama-server";
-  const runtimeName = windows ? "studyguide-runtime.exe" : "llama-server";
+  const runtimeName = windows ? "margin-runtime.exe" : "llama-server";
   const root = path.resolve(import.meta.dirname, "..");
   const target = path.join(root, "build", "llama-server", key);
   const existing = path.join(target, runtimeName);

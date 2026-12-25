@@ -6,7 +6,7 @@ import type { LicenseClaims } from "./license";
 import type { CheckoutIntent, PlanSelection, VerifyResult } from "./types";
 
 const claims: LicenseClaims = {
-  iss: "scalmint-payments", aud: "studyguide", product: "studyguide",
+  iss: "scalmint-payments", aud: "margin", product: "margin",
   sub: "hash", ref: "SG-1", kind: "one-time", months: 6,
   issuedAt: 0, expiresAt: 180 * 86_400_000, platform: "any",
 };
@@ -186,12 +186,12 @@ describe("payment controller", () => {
     const license = vi.fn(async () => "jws");
     const controller = createPaymentController({
       api: { license } as unknown as ReturnType<typeof createSharedPaymentsApi>,
-      store: target, verify: async (_token, hash) => ({ ...claims, ref: "studyGuide", sub: hash ?? claims.sub }),
+      store: target, verify: async (_token, hash) => ({ ...claims, ref: "Margin", sub: hash ?? claims.sub }),
       openCheckout: async () => null, now: () => 1, makeReference,
     });
-    expect(await controller.restore("a@b.com", "studyGuide")).toBe("License restored");
-    expect(license).toHaveBeenCalledWith("a@b.com", "studyGuide", expect.any(Object));
-    expect(loadState(target, 1).reference).toBe("studyGuide");
+    expect(await controller.restore("a@b.com", "Margin")).toBe("License restored");
+    expect(license).toHaveBeenCalledWith("a@b.com", "Margin", expect.any(Object));
+    expect(loadState(target, 1).reference).toBe("Margin");
   });
 
   it("trims whitespace around a restore reference", async () => {

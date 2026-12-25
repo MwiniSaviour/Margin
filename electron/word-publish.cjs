@@ -16,11 +16,11 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $acl = [Security.AccessControl.FileSecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl', 'Allow'))
-$inputFile = [IO.File]::OpenRead($env:STUDYGUIDE_SOURCE)
+$inputFile = [IO.File]::OpenRead($env:MARGIN_SOURCE)
 $created = $false
 try {
   $rights = [Security.AccessControl.FileSystemRights]'Write, ReadPermissions'
-  $outputFile = [IO.FileStream]::new($env:STUDYGUIDE_TARGET, 'CreateNew', $rights, 'None', 65536, 'None', $acl)
+  $outputFile = [IO.FileStream]::new($env:MARGIN_TARGET, 'CreateNew', $rights, 'None', 65536, 'None', $acl)
   $created = $true
   try {
     if (-not $outputFile.GetAccessControl().AreAccessRulesProtected) { throw 'Cannot keep this PDF private.' }
@@ -29,7 +29,7 @@ try {
   for ($i = 1; $i -le 99; $i++) {
     $suffix = if ($i -eq 1) { '' } else { " ($i)" }
     try {
-      [IO.File]::Move($env:STUDYGUIDE_TARGET, $env:STUDYGUIDE_STEM + $suffix + '.pdf')
+      [IO.File]::Move($env:MARGIN_TARGET, $env:MARGIN_STEM + $suffix + '.pdf')
       $created = $false
       Write-Output $i
       break
@@ -37,7 +37,7 @@ try {
   }
 } finally {
   $inputFile.Dispose()
-  if ($created) { [IO.File]::Delete($env:STUDYGUIDE_TARGET) }
+  if ($created) { [IO.File]::Delete($env:MARGIN_TARGET) }
 }
 `;
 
@@ -61,8 +61,8 @@ async function publish({ location, ready }) {
 
   if (process.platform === "win32") {
     const { stdout } = await promisify(execFile)(systemPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PRIVATE_COPY], {
-      windowsHide: true, timeout: 60_000, env: { ...process.env, STUDYGUIDE_SOURCE: ready, STUDYGUIDE_STEM: path.parse(location.name).name,
-        STUDYGUIDE_TARGET: ".studyguide-" + crypto.randomUUID() + ".tmp" },
+      windowsHide: true, timeout: 60_000, env: { ...process.env, MARGIN_SOURCE: ready, MARGIN_STEM: path.parse(location.name).name,
+        MARGIN_TARGET: ".margin-" + crypto.randomUUID() + ".tmp" },
     });
     return Number(stdout.trim()) || null;
   }

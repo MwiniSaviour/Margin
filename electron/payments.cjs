@@ -21,7 +21,7 @@ function isCheckoutUrlAllowed(url) {
 }
 
 function registerPayments(handle, parentWindow) {
-  handle("studyguide:payments-checkout", async (_event, url) => {
+  handle("margin:payments-checkout", async (_event, url) => {
     if (!isCheckoutUrlAllowed(url)) throw new Error("Checkout address not allowed");
     const parent = parentWindow();
     const checkout = new BrowserWindow({

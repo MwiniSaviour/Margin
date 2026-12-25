@@ -1,10 +1,10 @@
-# studyGuide Paystack entitlement design
+# Margin Paystack entitlement design
 
 Date: 2026-12-11
 
 ## Context
 
-studyGuide ships as an Electron desktop app and a Capacitor Android app. The user wants a single paid entitlement that can be bought from either platform and restored on the other, with a 7-day free trial and Paystack checkout inside the app (iframe/webview), not an external browser.
+Margin ships as an Electron desktop app and a Capacitor Android app. The user wants a single paid entitlement that can be bought from either platform and restored on the other, with a 7-day free trial and Paystack checkout inside the app (iframe/webview), not an external browser.
 
 Paystack secrets exist in the Scalmint/Flash ecosystem, not in this repository. The shared API pattern is the Flash app under `C:\Users\pc\Desktop\New folder (2)`: server-only Paystack secret, public key endpoint, transaction initialize, and verify endpoint. The canonical shared payment API is implemented in the ScalMint Next.js app (not the Hono ScalMart backend), at `https://www.scalmint.com`. This project consumes that shared API and never stores a Paystack secret.
 
@@ -25,7 +25,7 @@ Paystack secrets exist in the Scalmint/Flash ecosystem, not in this repository. 
 - No Paystack secret key in the desktop or mobile bundle.
 - No device-locked or reverse-bound license.
 - No calendar-month alignment; months are fixed 30-day periods.
-- No full account system in studyGuide; identity is email + payment reference.
+- No full account system in Margin; identity is email + payment reference.
 - No redesign of the library, reader, or study tools outside the new sidebar/pay surface.
 
 ## Architecture
@@ -37,7 +37,7 @@ Paystack secrets exist in the Scalmint/Flash ecosystem, not in this repository. 
 The shared API owns:
 
 - `GET /api/payments/public-key` → `{ key: "pk_..." }`.
-- `POST /api/payments/initialize` → accepts `{ email, months, reference, kind: "one-time" | "subscription", product: "studyguide" }`, recomputes `amountPesewas` server-side from `months`, and returns `{ accessCode, authorizationUrl, reference, amountPesewas }`.
+- `POST /api/payments/initialize` → accepts `{ email, months, reference, kind: "one-time" | "subscription", product: "margin" }`, recomputes `amountPesewas` server-side from `months`, and returns `{ accessCode, authorizationUrl, reference, amountPesewas }`.
 - `GET /api/payments/verify?reference=...` → returns `{ status, amountPesewas, reference, license? }`; when `status === "success"`, `license` is a signed JWS.
 - `GET /api/payments/license?email=...&reference=...` → returns `{ license }` for restore.
 - `GET /api/payments/license-key` → returns the pinned public key/JWKS metadata when rotation is needed.
@@ -110,8 +110,8 @@ No long explanatory paragraphs.
 Signed JWS claims:
 
 - `iss: "scalmint-payments"`
-- `aud: "studyguide"`
-- `product: "studyguide"`
+- `aud: "margin"`
+- `product: "margin"`
 - `sub`: sha256 of normalized buyer email
 - `ref`: Paystack reference
 - `kind`: `one-time` | `subscription`
@@ -155,7 +155,7 @@ Validation:
 
 ## Rollout
 
-- Feature flag `studyguide:payments-enabled` defaults off until shared endpoints are confirmed live.
+- Feature flag `margin:payments-enabled` defaults off until shared endpoints are confirmed live.
 - When off, `Pay` shows `Payments are not available yet` and trial proceeds normally.
 - When on, all flows above apply.
 

@@ -40,7 +40,7 @@ export function completedTransientTurns(messages: Turn[]): Turn[] {
 }
 
 export function InlineTestHelp({ request, onClose }: { request: InlineTestHelpRequest; onClose: () => void }) {
-  const ai = window.studyGuideDesktop?.ai;
+  const ai = window.marginDesktop?.ai;
   const [messages, setMessages] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,8 +76,8 @@ export function InlineTestHelp({ request, onClose }: { request: InlineTestHelpRe
     const assistantTurn: Turn = { role: "assistant", content: "" };
     if (!ai) {
       setMessages(list => options.retry
-        ? [...before, userTurn, { ...assistantTurn, error: "Ask AI is available in the studyGuide desktop app." }]
-        : [...list, userTurn, { ...assistantTurn, error: "Ask AI is available in the studyGuide desktop app." }]);
+        ? [...before, userTurn, { ...assistantTurn, error: "Ask AI is available in the Margin desktop app." }]
+        : [...list, userTurn, { ...assistantTurn, error: "Ask AI is available in the Margin desktop app." }]);
       return;
     }
     const token = ++requestToken.current;

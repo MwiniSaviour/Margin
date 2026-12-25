@@ -65,7 +65,7 @@ export function usePayments() {
   const controller = useMemo(() => {
     if (!api || !config.licenseKeyJwk) return null;
     const openCheckout = createCheckoutFlow({
-      openCheckout: window.studyGuideDesktop?.payments?.openCheckout,
+      openCheckout: window.marginDesktop?.payments?.openCheckout,
       inline: (key, email, intent) => openPaystackInline(window, key, email, intent),
       verify: reference => pollVerification(current => api.verify(current, deviceSeat()), reference),
       onCheckoutClosed: () => setMessage("Checking payment"),

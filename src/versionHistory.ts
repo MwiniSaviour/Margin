@@ -1,4 +1,4 @@
-import { openStudyGuideDatabase } from "./recent";
+import { openMarginDatabase } from "./recent";
 
 export type PdfChange =
   | { kind: "text"; page: number; before: string; after: string }
@@ -18,7 +18,7 @@ export interface PdfVersion {
 
 interface Snapshot { id: string; name: string; data: Blob }
 const familyRange = (family: string) => IDBKeyRange.bound([family, 0], [family, Infinity]);
-export const HISTORY_CHANNEL = "studyguide:version-history";
+export const HISTORY_CHANNEL = "margin:version-history";
 
 function result<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -28,7 +28,7 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 async function transaction<T>(mode: IDBTransactionMode, run: (tx: IDBTransaction) => Promise<T>) {
-  const db = await openStudyGuideDatabase();
+  const db = await openMarginDatabase();
   const tx = db.transaction(["versions", "versionPdfs"], mode);
   const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();

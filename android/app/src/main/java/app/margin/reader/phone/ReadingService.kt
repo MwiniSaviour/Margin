@@ -1,4 +1,4 @@
-package app.studyguide.reader.phone
+package app.margin.reader.phone
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -26,15 +26,15 @@ import java.util.Locale
  */
 class ReadingService : Service(), TextToSpeech.OnInitListener {
     companion object {
-        const val ACTION_START = "app.studyguide.reader.phone.READ_START"
-        const val ACTION_PAUSE = "app.studyguide.reader.phone.READ_PAUSE"
-        const val ACTION_RESUME = "app.studyguide.reader.phone.READ_RESUME"
-        const val ACTION_TOGGLE = "app.studyguide.reader.phone.READ_TOGGLE"
-        const val ACTION_STOP = "app.studyguide.reader.phone.READ_STOP"
-        const val ACTION_PREVIOUS = "app.studyguide.reader.phone.READ_PREVIOUS"
-        const val ACTION_NEXT = "app.studyguide.reader.phone.READ_NEXT"
-        const val ACTION_RATE = "app.studyguide.reader.phone.READ_RATE"
-        const val ACTION_PROGRESS = "app.studyguide.reader.phone.READ_PROGRESS"
+        const val ACTION_START = "app.margin.reader.phone.READ_START"
+        const val ACTION_PAUSE = "app.margin.reader.phone.READ_PAUSE"
+        const val ACTION_RESUME = "app.margin.reader.phone.READ_RESUME"
+        const val ACTION_TOGGLE = "app.margin.reader.phone.READ_TOGGLE"
+        const val ACTION_STOP = "app.margin.reader.phone.READ_STOP"
+        const val ACTION_PREVIOUS = "app.margin.reader.phone.READ_PREVIOUS"
+        const val ACTION_NEXT = "app.margin.reader.phone.READ_NEXT"
+        const val ACTION_RATE = "app.margin.reader.phone.READ_RATE"
+        const val ACTION_PROGRESS = "app.margin.reader.phone.READ_PROGRESS"
 
         const val EXTRA_FILE = "reading_file"
         const val EXTRA_START = "start"
@@ -42,9 +42,9 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_TITLE = "title"
 
         @Volatile var running = false
-        private const val CHANNEL = "studyguide-reading"
+        private const val CHANNEL = "margin-reading"
         private const val NOTIFICATION_ID = 41
-        private const val PREFS = "studyguide-reading"
+        private const val PREFS = "margin-reading"
     }
 
     private lateinit var tts: TextToSpeech
@@ -56,7 +56,7 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
     private var pages: List<Int> = emptyList()
     private var index = 0
     private var rate = 1f
-    private var title = "studyGuide"
+    private var title = "Margin"
     private var wake: PowerManager.WakeLock? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -68,7 +68,7 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
             setShowBadge(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        session = MediaSession(this, "studyGuideReading").apply {
+        session = MediaSession(this, "MarginReading").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = resumeReading()
                 override fun onPause() = pauseReading()
@@ -150,7 +150,7 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
                     pages = pageNumbers
                     index = intent.getIntExtra(EXTRA_START, 0).coerceIn(0, (chunks.size - 1).coerceAtLeast(0))
                     rate = intent.getFloatExtra(EXTRA_RATE, 1f).coerceIn(0.5f, 3f)
-                    title = intent.getStringExtra(EXTRA_TITLE) ?: "studyGuide"
+                    title = intent.getStringExtra(EXTRA_TITLE) ?: "Margin"
                     playing = chunks.isNotEmpty()
                     persist()
                 }
@@ -214,7 +214,7 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
         }
         if (wake == null) {
             wake = (getSystemService(POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "studyGuide:reading")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Margin:reading")
                 .apply { setReferenceCounted(false); acquire() }
         }
     }
@@ -367,7 +367,7 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
         pages = (0 until pageArray.length()).map { pageArray.optInt(it, 1) }
         index = prefs.getInt("index", 0).coerceIn(0, (chunks.size - 1).coerceAtLeast(0))
         rate = prefs.getFloat("rate", 1f)
-        title = prefs.getString("title", "studyGuide") ?: "studyGuide"
+        title = prefs.getString("title", "Margin") ?: "Margin"
         playing = prefs.getBoolean("playing", false)
         return chunks.isNotEmpty()
     }

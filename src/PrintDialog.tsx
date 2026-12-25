@@ -104,7 +104,7 @@ export function PrintDialog({ pdf, currentPage, name, onPrint, onClose }: {
   useEffect(() => {
     if (!advanced) return;
     let cancelled = false;
-    void window.studyGuideDesktop?.getPrinters().then(result => {
+    void window.marginDesktop?.getPrinters().then(result => {
       if (!cancelled) setPrinters(result);
     }).catch(() => { if (!cancelled) setMessage("Printer list unavailable. Choose a printer in the system dialog."); });
     return () => { cancelled = true; };
@@ -134,7 +134,7 @@ export function PrintDialog({ pdf, currentPage, name, onPrint, onClose }: {
   }, [pdf, sheet, settings]);
 
   const submit = async () => {
-    if (!window.studyGuideDesktop || busy || budgetError || !layout.sheets.length || copies < 1 || copies > 999 || !Number.isInteger(copies)) return;
+    if (!window.marginDesktop || busy || budgetError || !layout.sheets.length || copies < 1 || copies > 999 || !Number.isInteger(copies)) return;
     const controller = new AbortController(); job.current = controller;
     setBusy(true); setError(""); setMessage("");
     try {
@@ -152,7 +152,7 @@ export function PrintDialog({ pdf, currentPage, name, onPrint, onClose }: {
       }
       controller.signal.throwIfAborted();
       setProgress("Waiting for the system print dialog…");
-      const result = await window.studyGuideDesktop.printSheets({ images, paper: settings.paper, dpi: settings.dpi,
+      const result = await window.marginDesktop.printSheets({ images, paper: settings.paper, dpi: settings.dpi,
         landscape: layout.sheets[0].width > layout.sheets[0].height, copies, printer, booklet: settings.mode === "booklet" });
       if (controller.signal.aborted) return;
       if (result.ok) { setMessage("Print job accepted by the system."); }
@@ -223,7 +223,7 @@ export function PrintDialog({ pdf, currentPage, name, onPrint, onClose }: {
           {(layout.error || budgetError || error || !Number.isInteger(copies) || copies < 1 || copies > 999) && <p className="form-error" role="alert">{layout.error || budgetError || error || "Copies must be between 1 and 999."}</p>}
           <p className="print-status" role="status">{progress || message}</p>
           <div className="form-actions"><button className="btn ghost" onClick={close} disabled={busy && progress.startsWith("Waiting")}>{busy ? "Cancel preparation" : "Cancel"}</button>
-            <button className="btn primary" onClick={() => void submit()} disabled={busy || !window.studyGuideDesktop || !preview || !sheet || !!layout.error || !!budgetError || !Number.isInteger(copies) || copies < 1 || copies > 999}>Continue to print…</button></div>
+            <button className="btn primary" onClick={() => void submit()} disabled={busy || !window.marginDesktop || !preview || !sheet || !!layout.error || !!budgetError || !Number.isInteger(copies) || copies < 1 || copies > 999}>Continue to print…</button></div>
         </>}
       </div>
     </div>

@@ -24,7 +24,7 @@ function validatePrintJob(job) {
 
 function printHtml(job) {
   validatePrintJob(job);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>studyGuide print</title><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Margin print</title><style>
     @page { size: ${job.paper} ${job.landscape ? "landscape" : "portrait"}; margin: 0; }
     * { box-sizing: border-box; } html, body { margin: 0; padding: 0; }
     .sheet { width: 100vw; height: 100vh; break-after: page; overflow: hidden; }
@@ -35,8 +35,8 @@ function printHtml(job) {
 function registerPrinting(handle, getOwner) {
   const { BrowserWindow } = require("electron");
   let printing = false;
-  handle("studyguide:printers", async () => (await getOwner().webContents.getPrintersAsync()).map(p => ({ name: p.name, displayName: p.displayName, isDefault: p.isDefault })));
-  handle("studyguide:print-sheets", async (_event, job) => {
+  handle("margin:printers", async () => (await getOwner().webContents.getPrintersAsync()).map(p => ({ name: p.name, displayName: p.displayName, isDefault: p.isDefault })));
+  handle("margin:print-sheets", async (_event, job) => {
     if (printing) return { ok: false, error: "Another print dialog is already open." };
     validatePrintJob(job);
     printing = true;
@@ -45,18 +45,18 @@ function registerPrinting(handle, getOwner) {
       const owner = getOwner();
       if (job.printer && !(await owner.webContents.getPrintersAsync()).some(p => p.name === job.printer)) throw new Error("The selected printer is no longer available.");
       printWindow = new BrowserWindow({ show: false, parent: owner, width: 800, height: 1000,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: `studyguide-print-${randomUUID()}` } });
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: `margin-print-${randomUUID()}` } });
       printWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       printWindow.webContents.on("will-navigate", event => event.preventDefault());
       printWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
       // Large high-DPI jobs exceed Chromium's URL length limit. Serve the in-memory
       // document through this window's private session, without encoding it into the URL.
       const printSession = printWindow.webContents.session;
-      printSession.protocol.handle("studyguide-print", request => request.url === "studyguide-print://job/index.html"
+      printSession.protocol.handle("margin-print", request => request.url === "margin-print://job/index.html"
         ? new Response(printHtml(job), { headers: { "Content-Type": "text/html; charset=utf-8" } })
         : new Response("Not found", { status: 404 }));
-      try { await printWindow.loadURL("studyguide-print://job/index.html"); }
-      finally { printSession.protocol.unhandle("studyguide-print"); }
+      try { await printWindow.loadURL("margin-print://job/index.html"); }
+      finally { printSession.protocol.unhandle("margin-print"); }
       await printWindow.webContents.executeJavaScript("Promise.all([...document.images].map(image => image.decode()))");
       return await new Promise(resolve => {
         printWindow.webContents.print({ silent: false, printBackground: true, deviceName: job.printer,

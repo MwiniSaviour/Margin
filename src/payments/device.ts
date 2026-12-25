@@ -1,10 +1,10 @@
 import type { DeviceSeat } from "./types";
 
-const DEVICE_KEY = "studyguide:device-id";
+const DEVICE_KEY = "margin:device-id";
 
 export function deviceSeat(): DeviceSeat {
   const doc = typeof document !== "undefined" ? document : null;
-  const desktop = typeof window !== "undefined" ? window.studyGuideDesktop : undefined;
+  const desktop = typeof window !== "undefined" ? window.marginDesktop : undefined;
   const platform = desktop?.platform ?? "";
   const kind = doc?.documentElement.classList.contains("phone") || platform === "android" || platform === "ios" ? "phone" : "pc";
   let id = "";

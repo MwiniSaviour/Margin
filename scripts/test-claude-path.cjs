@@ -9,7 +9,7 @@ const { findClaude, claudeChildPath, installFolders } = require("../electron/cla
 const GUI_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter);
 
 function folder(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "studyguide-claude-test-")));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "margin-claude-test-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

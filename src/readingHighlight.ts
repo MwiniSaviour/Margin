@@ -1,4 +1,4 @@
-const HIGHLIGHT_NAME = "studyguide-read-word";
+const HIGHLIGHT_NAME = "margin-read-word";
 
 export interface WordSpan {
   start: number;

@@ -13,8 +13,8 @@ old_keyring_sha256=0db7d3c67250b9fe85b973caa32a686945bfc49f5a4c84848ce592e6ae103
 # Keep signing with the installed clients' key throughout the bridge. At cutover change
 # this to $successor together with the protected secret. Both public keys can remain installed.
 signer=$old
-keyring="$repo/build/linux/studyguide-archive-keyring.gpg"
-deb=studyGuide-linux-amd64.deb
+keyring="$repo/build/linux/margin-archive-keyring.gpg"
+deb=Margin-linux-amd64.deb
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -27,12 +27,12 @@ if [[ $# == 0 ]]; then
   (cd "$metadata" && dpkg-scanpackages --multiversion . /dev/null > Packages)
   gzip -9nc "$metadata/Packages" > "$metadata/Packages.gz"
   (cd "$metadata" && apt-ftparchive \
-    -o APT::FTPArchive::Release::Origin="studyGuide" \
-    -o APT::FTPArchive::Release::Label="studyGuide" \
+    -o APT::FTPArchive::Release::Origin="Margin" \
+    -o APT::FTPArchive::Release::Label="Margin" \
     -o APT::FTPArchive::Release::Suite="stable" \
     -o APT::FTPArchive::Release::Codename="stable" \
     -o APT::FTPArchive::Release::Architectures="amd64" \
-    -o APT::FTPArchive::Release::Description="studyGuide PDF reader" \
+    -o APT::FTPArchive::Release::Description="Margin PDF reader" \
     release . > "$work/Release")
   mv "$work/Release" "$metadata/Release"
 
@@ -64,7 +64,7 @@ primary_fingerprints() {
 actual=$(primary_fingerprints "$keyring") || fail "Could not read the public archive keyring"
 expected=$(printf '%s\n' "$old" "$successor" | LC_ALL=C sort)
 [[ $actual == "$expected" ]] || fail "Archive keyring does not contain exactly the two pinned public keys"
-gpg --batch --dearmor --output "$work/dearmored.gpg" "$repo/build/linux/studyguide-archive-keyring.asc"
+gpg --batch --dearmor --output "$work/dearmored.gpg" "$repo/build/linux/margin-archive-keyring.asc"
 cmp "$keyring" "$work/dearmored.gpg" || fail "Armored and binary archive keyrings differ"
 
 # An installed pre-bridge client trusts only the old key. A signature by the successor
@@ -82,7 +82,7 @@ gpgv --keyring "$work/signer.gpg" --output "$work/verified-Release" "$metadata/I
 cmp "$work/verified-Release" "$metadata/Release" || fail "InRelease and Release have different contents"
 gpgv --keyring "$work/signer.gpg" "$metadata/Release.gpg" "$metadata/Release"
 python3 "$repo/scripts/verify-apt-index.py" "$metadata" "$artifacts/$deb" "$repo/package.json"
-dpkg-deb --fsys-tarfile "$artifacts/$deb" | tar -xO ./opt/studyGuide/resources/studyguide-archive-keyring.gpg > "$work/packaged.gpg"
+dpkg-deb --fsys-tarfile "$artifacts/$deb" | tar -xO ./opt/Margin/resources/margin-archive-keyring.gpg > "$work/packaged.gpg"
 cmp "$keyring" "$work/packaged.gpg" || fail "The .deb's keyring differs from the checked-in public keyring"
 
 if [[ $# == 0 ]]; then

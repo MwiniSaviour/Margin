@@ -9,7 +9,7 @@ export async function checkOpenRouter(app, page) {
   const bytes = Buffer.from(await pdf.save()).toString("base64");
   const previousFrameName = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await app.evaluate(({ webContents, net, safeStorage }, bytes) => {
-    const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://studyguide/"));
+    const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://margin/"));
     const fetch = net.fetch;
     const methods = ["isAsyncEncryptionAvailable", "encryptStringAsync", "decryptStringAsync"];
     if (process.platform === "linux") methods.push("getSelectedStorageBackend");
@@ -46,7 +46,7 @@ export async function checkOpenRouter(app, page) {
         + 'data: {"choices":[{"delta":{"content":"(p. 2)."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
     };
     state.restore = () => { net.fetch = fetch; Object.assign(safeStorage, original); };
-    target.send("studyguide:open-file", { name: "Field notes.pdf", data: Buffer.from(bytes, "base64") });
+    target.send("margin:open-file", { name: "Field notes.pdf", data: Buffer.from(bytes, "base64") });
   }, bytes);
   try {
     await page.window.waitForFunction(() => document.title.startsWith("Field notes.pdf"));

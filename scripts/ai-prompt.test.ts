@@ -185,9 +185,9 @@ describe("bounded cloud context", () => {
 });
 
 describe("settings field", () => {
-  it("binds Response length to studyguide:ai-max-output with a 1024-16384 range", () => {
+  it("binds Response length to margin:ai-max-output with a 1024-16384 range", () => {
     const source = readFileSync(new URL("../src/SettingsDialog.tsx", import.meta.url), "utf8");
-    expect(source).toContain('"studyguide:ai-max-output"');
+    expect(source).toContain('"margin:ai-max-output"');
     expect(source).toContain("DEFAULT_MAX_OUTPUT = 4096");
     expect(source).toContain("MIN_MAX_OUTPUT = 1024");
     expect(source).toContain("MAX_MAX_OUTPUT = 16384");

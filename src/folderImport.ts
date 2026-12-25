@@ -66,7 +66,7 @@ export function buildFolderTree(files: FolderFile[]): FolderNode[] {
 }
 
 async function desktopSource(): Promise<{ name: string; files: FolderFile[] } | null> {
-  const picked = await window.studyGuideDesktop!.pickCourseFolder();
+  const picked = await window.marginDesktop!.pickCourseFolder();
   if (!picked) return null;
   return {
     name: picked.name,
@@ -134,7 +134,7 @@ function selectionFromFiles(name: string, input: FolderFile[]): FolderSelection 
 }
 
 export async function pickCourseFolder(): Promise<FolderSelection | null> {
-  const picked = window.studyGuideDesktop ? await desktopSource()
+  const picked = window.marginDesktop ? await desktopSource()
     : mobileSource ? await mobileSource.pick()
       : await browserSource();
   if (!picked) return null;

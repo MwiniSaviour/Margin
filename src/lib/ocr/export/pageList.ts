@@ -2,7 +2,7 @@
 // A copy opened again reads this back, so those pages aren't offered for recognition a second time.
 
 /** The document info entry that holds the list. */
-export const PAGES_KEY = "StudyGuideOcrPages";
+export const PAGES_KEY = "MarginOcrPages";
 
 /** More than any real list needs; a PDF is untrusted, so what is read from it is bounded. */
 const MAX_LIST_LENGTH = 100_000;

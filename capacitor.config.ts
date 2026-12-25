@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "app.studyguide.reader.phone",
-  appName: "studyGuide",
+  appId: "app.margin.reader.phone",
+  appName: "Margin",
   webDir: "dist",
   backgroundColor: "#171717",
   server: {

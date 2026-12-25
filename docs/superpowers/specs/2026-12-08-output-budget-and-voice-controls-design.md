@@ -33,7 +33,7 @@ Status: Approved for implementation
 - `electron/gemini.cjs`: add `generationConfig: { maxOutputTokens }` and a bounded `thinkingConfig.thinkingBudget` for thinking models.
 - `electron/openrouter.cjs`, `electron/custom-endpoint.cjs`, `electron/local-runtime.cjs`: add `max_tokens`.
 - Map `finish_reason:"length"` / `MAX_TOKENS` to "The response was cut off by the model's output limit. Try a shorter answer or increase the response length setting." Keep context-length errors distinct.
-- Add a user setting `studyguide:ai-max-output` (default 4096, range 1024-16384) surfaced in Ask AI settings and passed with ask requests.
+- Add a user setting `margin:ai-max-output` (default 4096, range 1024-16384) surfaced in Ask AI settings and passed with ask requests.
 
 ### Bounded context
 

@@ -94,7 +94,7 @@ export function PayPanel({
             </label>
             <div className="pay-card-options">
               <div className="pay-card-option silver">
-                <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">studyGuide</span></span>
+                <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">Margin</span></span>
                 <span className="pay-card-chip" aria-hidden="true" />
                 <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
                 <span className="pay-card-valid">
@@ -108,7 +108,7 @@ export function PayPanel({
                 <span className="pay-card-globe" aria-hidden="true" />
               </div>
               <div className="pay-card-option gold">
-                <span className="pay-card-top"><span className="pay-card-tier">GOLD</span><span className="pay-card-brand">studyGuide</span></span>
+                <span className="pay-card-top"><span className="pay-card-tier">GOLD</span><span className="pay-card-brand">Margin</span></span>
                 <span className="pay-card-chip" aria-hidden="true" />
                 <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
                 <span className="pay-card-valid">

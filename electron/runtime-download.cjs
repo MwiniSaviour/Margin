@@ -14,7 +14,7 @@ const ASSETS = {
   "linux-arm64": "llama-b13023-bin-ubuntu-vulkan-arm64.tar.gz",
 };
 
-const MISSING_RUNTIME_ERROR = "Built-in runtime is missing; reinstall studyGuide or switch to existing Ollama";
+const MISSING_RUNTIME_ERROR = "Built-in runtime is missing; reinstall Margin or switch to existing Ollama";
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function runtimeKey(platform, arch) {
@@ -22,7 +22,7 @@ function runtimeKey(platform, arch) {
 }
 
 function runtimeName(platform) {
-  return platform === "win32" ? "studyguide-runtime.exe" : "llama-server";
+  return platform === "win32" ? "margin-runtime.exe" : "llama-server";
 }
 
 function sourceName(platform) {

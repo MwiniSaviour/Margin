@@ -1,9 +1,9 @@
-// Which operating system studyGuide is running on, and shortcut labels written its way.
+// Which operating system Margin is running on, and shortcut labels written its way.
 // navigator.platform is deprecated; userAgentData covers Chromium, the old API is the fallback.
 const uaPlatform =
   (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform;
 const platform =
-  window.studyGuideDesktop?.platform ??
+  window.marginDesktop?.platform ??
   (/Mac|iPhone|iPad/i.test(uaPlatform) ? "darwin" : /Linux/i.test(uaPlatform) ? "linux" : "win32");
 
 export const IS_MAC = platform === "darwin";

@@ -17,7 +17,7 @@ function memoryStore(initial: Record<string, string> = {}): EntitlementStorage &
 
 const HASH = "a".repeat(64);
 const claims: LicenseClaims = {
-  iss: "scalmint-payments", aud: "studyguide", product: "studyguide",
+  iss: "scalmint-payments", aud: "margin", product: "margin",
   sub: HASH, ref: "SG-1", kind: "one-time", months: 1,
   issuedAt: 0, expiresAt: 30 * DAY, platform: "any",
 };

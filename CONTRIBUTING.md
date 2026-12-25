@@ -1,4 +1,4 @@
-# Contributing to studyGuide
+# Contributing to Margin
 
 Thanks for helping. Bug reports, ideas, and pull requests are all welcome.
 
@@ -11,17 +11,17 @@ smaller one, or build the idea differently ourselves.
   help on their pull request instead of opening a second one.
 - **Bug fixes** are the most welcome. A small fix for an obvious bug can go straight to a pull request; for anything
   larger, open an issue first so we agree on what's broken.
-- **New features and changes to how studyGuide behaves** need an issue first, and a maintainer agreeing to the idea and its
+- **New features and changes to how Margin behaves** need an issue first, and a maintainer agreeing to the idea and its
   scope, before you build them. Link that comment in your pull request. Unrequested features, rewrites, and unrelated
   cleanup are usually closed.
 
-studyGuide aims to stay simple, fast, and private: no telemetry or studyGuide accounts. Network access is limited to updates,
+Margin aims to stay simple, fast, and private: no telemetry or Margin accounts. Network access is limited to updates,
 links you open, language packs you request, and AI providers you choose to connect or ask.
 
 ## Reporting bugs
 
-[Open an issue](https://github.com/Forward-Future/studyguide/issues/new/choose) with your studyGuide version (shown in **About
-studyGuide**), your operating system, what you did, what you expected, and what happened. If a specific PDF triggers the
+[Open an issue](https://github.com/MwiniSaviour/Margin/issues/new/choose) with your Margin version (shown in **About
+Margin**), your operating system, what you did, what you expected, and what happened. If a specific PDF triggers the
 problem and you can share it, attach it, or describe how to make one. Keep each issue to one problem. For security
 issues, follow [SECURITY.md](SECURITY.md) instead.
 
@@ -30,7 +30,7 @@ issues, follow [SECURITY.md](SECURITY.md) instead.
 1. Install [Node.js](https://nodejs.org/) 22 or newer, then run `npm install`.
 2. Run `npm run app` to build and launch the desktop app, or `npm run dev` for the browser version with hot reload.
    To develop the desktop shell against the dev server, start `npm run dev` and then run
-   `STUDYGUIDE_DEV_URL=http://localhost:5173 npx electron .` (development builds only).
+   `MARGIN_DEV_URL=http://localhost:5173 npx electron .` (development builds only).
 3. Run `npm run build` and `npm run smoke` before opening a pull request. CI runs both on Windows, macOS, and Linux.
 
 ### One problem per pull request
@@ -43,7 +43,7 @@ everything that one fix needs; put cleanups and second fixes in their own pull r
 Say how you reproduced the problem, how you checked the fix, and what you saw. Name the operating system you tested
 on and anything you couldn't check. "Build passes" alone isn't enough.
 
-studyGuide runs on Windows, macOS, and Linux. If your change touches window chrome, file opening, shortcuts, menus,
+Margin runs on Windows, macOS, and Linux. If your change touches window chrome, file opening, shortcuts, menus,
 printing, the clipboard, or updates, say which platforms you tried, and read the platform notes in
 [AGENTS.md](AGENTS.md#keeping-every-platform-working).
 
@@ -67,7 +67,7 @@ By contributing, you agree that your contributions are licensed under the projec
 ## Releasing
 
 Maintainers publish releases with the GitHub CLI logged in to an account that can write to
-[Forward-Future/studyguide-releases](https://github.com/Forward-Future/studyguide-releases). Commit everything, then run:
+[MwiniSaviour/Margin](https://github.com/MwiniSaviour/Margin). Commit everything, then run:
 
 ```sh
 npm run release                                  # 1.0.0 -> 1.0.1

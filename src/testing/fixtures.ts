@@ -1,8 +1,8 @@
-// Real encrypted PDFs, so the guard that keeps studyGuide from rewriting a protected file is tested against what pdf.js
-// really reports for one, not against a stand-in. Each is a one-page PDF (made with pdf-lib: the word "studyGuide") that
+// Real encrypted PDFs, so the guard that keeps Margin from rewriting a protected file is tested against what pdf.js
+// really reports for one, not against a stand-in. Each is a one-page PDF (made with pdf-lib: the word "Margin") that
 // Apple's PDFKit wrote with standard encryption (RC4, 128 bit):
 //
-//   PDFDocument(url: plain).write(to: out, withOptions: [.userPasswordOption: "studyguide", .ownerPasswordOption: "owner-secret"])
+//   PDFDocument(url: plain).write(to: out, withOptions: [.userPasswordOption: "margin", .ownerPasswordOption: "owner-secret"])
 //   PDFDocument(url: plain).write(to: out, withOptions: [.ownerPasswordOption: "owner-secret"])
 
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));

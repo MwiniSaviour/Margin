@@ -626,7 +626,7 @@ describe("image scoring capability", () => {
 });
 
 describe("stale model recovery", () => {
-  const key = "studyguide:ai-model:gemini";
+  const key = "margin:ai-model:gemini";
 
   beforeEach(() => { localStorage.clear(); });
 
@@ -663,7 +663,7 @@ describe("stale model recovery", () => {
   it("keeps the stale choice cleared when the provider has no usable fallback", async () => {
     const notice = vi.fn();
     const retry = vi.fn();
-    const customKey = "studyguide:ai-model:custom";
+    const customKey = "margin:ai-model:custom";
     localStorage.setItem(customKey, "stale-model");
     expect(await retryStaleModelOnce({ code: "MODEL_NOT_FOUND", attempts: 0, provider: "custom",
       loadModels: async () => ({ ok: false, error: "offline" }), validId: () => true, notice, retry })).toBe(false);
@@ -869,9 +869,9 @@ describe("bounded provider context", () => {
   it("passes the saved response-length setting to the ask request", () => {
     localStorage.clear();
     expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 4096 });
-    localStorage.setItem("studyguide:ai-max-output", "8000");
+    localStorage.setItem("margin:ai-max-output", "8000");
     expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 8000 });
-    localStorage.setItem("studyguide:ai-max-output", "99999");
+    localStorage.setItem("margin:ai-max-output", "99999");
     expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 16_384 });
     localStorage.clear();
   });
@@ -990,10 +990,10 @@ describe("Ask AI panel renderer", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem("studyguide:ai-mode", "online");
-    localStorage.setItem("studyguide:ai-provider", "gemini");
-    localStorage.setItem("studyguide:ai-gemini-mode", "api");
-    localStorage.setItem("studyguide:ai-key-revision", "1");
+    localStorage.setItem("margin:ai-mode", "online");
+    localStorage.setItem("margin:ai-provider", "gemini");
+    localStorage.setItem("margin:ai-gemini-mode", "api");
+    localStorage.setItem("margin:ai-key-revision", "1");
     if (!globalThis.crypto.randomUUID) {
       Object.defineProperty(globalThis.crypto, "randomUUID", { value: () => `id-${asks.length + 1}`, configurable: true });
     }
@@ -1001,7 +1001,7 @@ describe("Ask AI panel renderer", () => {
     listeners = new Set();
     asks = [];
     vi.mocked(listAiConversations).mockResolvedValue([]);
-    (window as unknown as { studyGuideDesktop: unknown }).studyGuideDesktop = { ai: {
+    (window as unknown as { marginDesktop: unknown }).marginDesktop = { ai: {
       onEvent: (fn: (event: StubEvent) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
       status: async () => ({
         gemini: { configured: true }, openrouter: { configured: true },
@@ -1024,7 +1024,7 @@ describe("Ask AI panel renderer", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    delete (window as unknown as { studyGuideDesktop?: unknown }).studyGuideDesktop;
+    delete (window as unknown as { marginDesktop?: unknown }).marginDesktop;
     localStorage.clear();
     vi.mocked(saveAiHistory).mockClear();
   });
@@ -1143,7 +1143,7 @@ describe("Ask AI panel renderer", () => {
   });
 
   it("is ready with a configured Gemini key and no saved model", async () => {
-    localStorage.removeItem("studyguide:ai-model:gemini");
+    localStorage.removeItem("margin:ai-model:gemini");
     await mount();
     await typeQuestion("Hello");
     expect(sendButton().disabled).toBe(false);

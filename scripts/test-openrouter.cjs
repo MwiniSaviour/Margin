@@ -12,7 +12,7 @@ const question = { model: "fixture/reader", document: { name: "Example.pdf", tex
 const model = { id: question.model, name: "Reader", context_length: 8192,
   architecture: { input_modalities: ["text"], output_modalities: ["text"] } };
 function fixture(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "studyguide-test-router-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "margin-test-router-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const file = name => path.join(home, name);
   const safeStorage = { isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => "gnome_libsecret",

@@ -16,7 +16,7 @@ export interface TransientAskTarget {
 
 /** Resolve the learner's saved AI runtime and model without changing their full-chat settings. */
 export async function resolveTransientAsk(
-  ai: StudyGuideAi,
+  ai: MarginAi,
   stillCurrent: () => boolean = () => true,
 ): Promise<TransientAskTarget | null> {
   const mode = savedMode();
@@ -43,7 +43,7 @@ export async function resolveTransientAsk(
   return {
     mode,
     provider,
-    model: readSetting(`studyguide:ai-model:${provider}`) ?? "",
+    model: readSetting(`margin:ai-model:${provider}`) ?? "",
   };
 }
 
@@ -60,8 +60,8 @@ export interface TransientStream {
 
 /** Listen only for this request's events, then release the listener when it settles or stops. */
 export function startTransientAsk(
-  ai: StudyGuideAi,
-  request: Omit<Parameters<StudyGuideAi["ask"]>[0], "id">,
+  ai: MarginAi,
+  request: Omit<Parameters<MarginAi["ask"]>[0], "id">,
   handlers: TransientStreamHandlers,
   id = crypto.randomUUID(),
 ): TransientStream {

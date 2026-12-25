@@ -6,7 +6,7 @@ const HIGHLIGHT_CHARS = 12_000;
 /**
  * Cloud models get the selected passage when one exists, or the most relevant
  * pages from a long document. A whole document is never rejected just because
- * studyGuide capped its extracted text.
+ * Margin capped its extracted text.
  */
 function cloudDocument(document, messages, maxChars = CLOUD_PASSAGE_CHARS) {
   const passage = messages.at(-1)?.context;

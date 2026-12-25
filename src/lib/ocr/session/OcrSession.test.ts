@@ -49,8 +49,8 @@ function makePdf(pages: FakePage[], info?: object | Error) {
   const getMetadata = async () => { if (info instanceof Error) throw info; return { info }; };
   return { numPages: pages.length, getPage: async (n: number) => pages[n - 1], ...(info ? { getMetadata } : {}) } as unknown as ConstructorParameters<typeof OcrSession>[0];
 }
-/** The document info of a copy studyGuide saved with recognized text on these pages. pdf.js gives non-standard entries as a Map. */
-const savedCopyInfo = (pages: string) => ({ Custom: new Map([["StudyGuideOcrPages", pages]]) });
+/** The document info of a copy Margin saved with recognized text on these pages. pdf.js gives non-standard entries as a Map. */
+const savedCopyInfo = (pages: string) => ({ Custom: new Map([["MarginOcrPages", pages]]) });
 
 /** What Tesseract returns for one line of words, each given as [text, x0, x1, confidence] in pixels. */
 function recognized(...words: [string, number, number, number?][]) {
@@ -160,7 +160,7 @@ describe("restore", () => {
     expect(mocks.getOcrPages).not.toHaveBeenCalled();
   });
 
-  it("learns which pages a copy saved by studyGuide already carries recognized text for", async () => {
+  it("learns which pages a copy saved by Margin already carries recognized text for", async () => {
     const session = new OcrSession(makePdf([makePage(), makePage(), makePage(), makePage()], savedCopyInfo("1-2,4")), "k");
     await session.restore();
     expect([...session.embedded]).toEqual([1, 2, 4]);
@@ -181,7 +181,7 @@ describe("restore", () => {
   });
 
   it("finds nothing embedded when the document info doesn't say so", async () => {
-    for (const info of [{}, { Custom: new Map() }, { Custom: new Map([["Other", "1"]]) }, { Custom: new Map([["StudyGuideOcrPages", 3]]) }]) {
+    for (const info of [{}, { Custom: new Map() }, { Custom: new Map([["Other", "1"]]) }, { Custom: new Map([["MarginOcrPages", 3]]) }]) {
       const session = new OcrSession(makePdf([makePage(), makePage()], info), "k");
       await session.restore();
       expect(session.embedded.size).toBe(0);

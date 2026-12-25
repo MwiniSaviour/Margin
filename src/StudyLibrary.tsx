@@ -59,7 +59,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
 
   useEffect(() => {
     void refresh();
-    const channel = new BroadcastChannel("studyguide:study-changed");
+    const channel = new BroadcastChannel("margin:study-changed");
     channel.onmessage = () => { void refresh(); };
     return () => channel.close();
   }, []);
@@ -73,7 +73,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
     try {
       const workspace = await updateStudyWorkspace(current => ({ ...current, courses: update(current.courses) }));
       setCourses(workspace.courses);
-      const channel = new BroadcastChannel("studyguide:study-changed");
+      const channel = new BroadcastChannel("margin:study-changed");
       channel.postMessage({});
       channel.close();
       return true;
@@ -161,7 +161,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   return (
     <div className="study-library">
       <input ref={fileInput} hidden type="file" multiple
-        accept={window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx"}
+        accept={window.marginDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx"}
         onChange={event => {
           const files = event.currentTarget.files;
           if (files?.length && addTarget) onImportFiles(files, addTarget);

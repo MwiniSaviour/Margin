@@ -1,5 +1,5 @@
 // Antigravity CLI (agy) runner for Ask AI: uses the person's own, unmodified `agy` installation
-// signed in with their Google AI / Antigravity subscription. studyGuide never sees or stores their
+// signed in with their Google AI / Antigravity subscription. Margin never sees or stores their
 // Google credentials; it runs `agy` in a private temporary folder with tools blocked and streams
 // NDJSON responses over stdio.
 const { execFile: defaultExecFile, spawn: defaultSpawn } = require("node:child_process");
@@ -49,8 +49,8 @@ function parseAgyModels(output) {
 function agentDocument(systemPrompt) {
   return [
     "---",
-    "name: studyguide",
-    "description: studyGuide PDF reading assistant",
+    "name: margin",
+    "description: Margin PDF reading assistant",
     "tools: []",
     "mainAgent: true",
     "subagent: false",
@@ -105,7 +105,7 @@ function createAgy({
     });
   }
 
-  /** Removes prompt folders left behind if studyGuide or agy exited mid-answer. */
+  /** Removes prompt folders left behind if Margin or agy exited mid-answer. */
   function cleanStaleFolders() {
     try {
       for (const entry of fs.readdirSync(dir(), { withFileTypes: true })) {
@@ -139,7 +139,7 @@ function createAgy({
     const cwd = makeAgyDir();
     const cleanup = () => { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch {} };
     try {
-      const agentDir = path.join(cwd, ".agents", "agents", "studyguide");
+      const agentDir = path.join(cwd, ".agents", "agents", "margin");
       fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
       fs.writeFileSync(path.join(agentDir, "agent.md"), agentDocument(prompt.system), { mode: 0o600 });
     } catch (error) {
@@ -147,7 +147,7 @@ function createAgy({
       throw error;
     }
     const args = [
-      "--agent", "studyguide",
+      "--agent", "margin",
       "--input-format", "stream-json",
       "--output-format", "stream-json",
       "--disable-slash-commands",

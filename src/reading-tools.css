@@ -125,10 +125,10 @@
 .annotationEditorLayer .annotationCommentButton {
   cursor: pointer;
 }
-.studyguide-pulse {
-  animation: studyguide-pulse 1.2s var(--ease);
+.margin-pulse {
+  animation: margin-pulse 1.2s var(--ease);
 }
-@keyframes studyguide-pulse {
+@keyframes margin-pulse {
   0%,
   100% {
     filter: none;
@@ -509,19 +509,19 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-@keyframes studyguide-blink {
+@keyframes margin-blink {
   0%, 100% { background: transparent; }
   50% { background: rgba(34, 197, 94, 0.32); box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.32); }
 }
-.studyguide-reveal {
-  animation: studyguide-blink 0.6s ease-in-out 4;
+.margin-reveal {
+  animation: margin-blink 0.6s ease-in-out 4;
   border-radius: 3px;
 }
-.studyguide-reveal-page {
-  animation: studyguide-page-blink 0.6s ease-in-out 4;
+.margin-reveal-page {
+  animation: margin-page-blink 0.6s ease-in-out 4;
   border-radius: 6px;
 }
-@keyframes studyguide-page-blink {
+@keyframes margin-page-blink {
   0%, 100% { box-shadow: none; }
   50% { box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.32); }
 }
@@ -1499,7 +1499,7 @@
 }
 
 /* ── Night reading keeps images true to color ───────────────────────── */
-.studyguide-image-overlay {
+.margin-image-overlay {
   display: none;
   position: absolute;
   inset: 0;
@@ -1507,7 +1507,7 @@
   height: 100%;
   pointer-events: none;
 }
-.app[data-night] .studyguide-image-overlay {
+.app[data-night] .margin-image-overlay {
   display: block;
   z-index: 1;
 }

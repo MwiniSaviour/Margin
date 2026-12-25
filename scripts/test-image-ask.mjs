@@ -129,10 +129,10 @@ try {
   try { aiMain = require(aiPath); } finally { Module._load = originalLoad; }
   const handlers = new Map();
   aiMain.register((name, fn) => handlers.set(name, fn), (name, payload) => events.push({ name, payload }));
-  const askHandler = handlers.get("studyguide:ai-ask");
+  const askHandler = handlers.get("margin:ai-ask");
   const waitFor = async (id) => {
     for (let i = 0; i < 200; i++) {
-      const event = events.find(e => e.name === "studyguide:ai-event" && e.payload?.id === id
+      const event = events.find(e => e.name === "margin:ai-event" && e.payload?.id === id
         && (e.payload.type === "done" || e.payload.type === "error"));
       if (event) return event.payload;
       await new Promise(resolve => setTimeout(resolve, 10));

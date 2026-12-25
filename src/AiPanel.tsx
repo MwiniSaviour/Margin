@@ -76,8 +76,8 @@ type SpeechRecognitionLike = {
   stop(): void;
 };
 
-const MICROPHONE_KEY = "studyguide:microphone";
-const VOICE_CHAT_KEY = "studyguide:voice-chat";
+const MICROPHONE_KEY = "margin:microphone";
+const VOICE_CHAT_KEY = "margin:voice-chat";
 
 function blobToBase64(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
@@ -142,7 +142,7 @@ interface StudyRequest {
   attempts: number;
   prior: Message[];
   turn: Message;
-  options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">;
+  options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages">;
 }
 
 export interface ExamRequest {
@@ -150,7 +150,7 @@ export interface ExamRequest {
   phase: "paper" | "repair" | "score";
   attempts: number;
   expected: { mode: TestMode; examType: ExamType; count: number; pageCount: number };
-  options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">;
+  options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages">;
   messages: AiMessage[];
   original?: ExamPaper;
   failures?: ExamQuestionFailure[];
@@ -165,7 +165,7 @@ export interface ExamRequest {
 interface TrackedAsk {
   id: string;
   provider: string;
-  request: Parameters<StudyGuideAi["ask"]>[0];
+  request: Parameters<MarginAi["ask"]>[0];
   attempts: number;
   failed?: () => void;
 }
@@ -205,7 +205,7 @@ export interface StaleModelRetry {
 
 export async function retryStaleModelOnce({ code, attempts, provider, loadModels, validId, notice, retry }: StaleModelRetry): Promise<boolean> {
   if (code !== "MODEL_NOT_FOUND" || attempts !== 0 || !loadModels) return false;
-  const storageKey = `studyguide:ai-model:${provider}`;
+  const storageKey = `margin:ai-model:${provider}`;
   saveAiPreference(storageKey, "");
   let fallback = "";
   try {
@@ -1010,7 +1010,7 @@ export function LocalSetup({ statuses, offline, catalog, runtimeChoice, busy, pr
         </ul>
         {runtimeChoice !== "ollama"
             ? <div className="ai-card-actions"><button className="btn ghost" onClick={onChooseOllama}>Use this model</button></div>
-            : <p className="fine">studyGuide is using this on-device model. You can switch runtimes at any time.</p>}
+            : <p className="fine">Margin is using this on-device model. You can switch runtimes at any time.</p>}
       </div>
     )}
     <div className="ai-card-actions">
@@ -1050,7 +1050,7 @@ function cancelBrowserSpeech() {
 
 export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, imageAttachment, onClearImageAttachment, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage }: Props) {
 
-  const ai = window.studyGuideDesktop?.ai;
+  const ai = window.marginDesktop?.ai;
   const payments = usePayments();
   const [status, setStatus] = useState<AiStatus | null>(null);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
@@ -1065,7 +1065,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
-    readSetting("studyguide:offline-runtime") === "ollama" ? "ollama" : "bundled");
+    readSetting("margin:offline-runtime") === "ollama" ? "ollama" : "bundled");
   const [loadedContext, setLoadedContext] = useState<string[]>([]);
   const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
   const visionModel = useSyncExternalStore(subscribeAiPreferences, savedVisionModel);
@@ -1127,11 +1127,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const nativeGroundingWarning = mode === "online" && webMode === "native"
     ? "Native Web uses Google Search grounding, which has a separate daily quota for your Google project."
     : "";
-  const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("studyguide:ai-key-revision"));
+  const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("margin:ai-key-revision"));
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const [cloudFallbackModels, setCloudFallbackModels] = useState<{ id: string; name: string }[]>([]);
   const agyModels = useMemo(() => [{ id: "", name: "Default model" }, ...(status?.agy?.models ?? [])], [status?.agy?.models]);
-  const modelKey = `studyguide:ai-model:${askProvider}`;
+  const modelKey = `margin:ai-model:${askProvider}`;
   const savedModel = useSyncExternalStore(subscribeAiPreferences, () => readSetting(modelKey) ?? "");
   const cloudModel = cloudModelFor(askProvider, savedModel,
     askProvider === "chatgpt" ? models : cloudFallbackModels, agyModels);
@@ -1393,7 +1393,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return () => { current = false; };
   }, [ai, mode, provider, geminiMode, keyRevision, status?.gemini?.configured, status?.openrouter?.configured, status?.custom?.configured]);
 
-  const dispatchAsk = useCallback((request: Parameters<StudyGuideAi["ask"]>[0], failed?: () => void) => {
+  const dispatchAsk = useCallback((request: Parameters<MarginAi["ask"]>[0], failed?: () => void) => {
     const attempts = lastAskRef.current?.id === request.id ? lastAskRef.current.attempts : 0;
     lastAskRef.current = { id: request.id, provider: request.provider, request, attempts, failed };
     return ai?.ask(request);
@@ -1479,7 +1479,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     if (!ai || !ready) throw new Error("Ask AI isn't connected.");
     const examContextTokens = mode === "offline" ? examContextTokensFor(offline, runtimeChoice) : OFFLINE_EXAM_CONTEXT_TOKENS;
     if (mode === "offline" && runtimeChoice === "bundled" && examContextTokens < MIN_EXAM_CONTEXT_TOKENS) {
-      throw new Error(`The offline model only has ${examContextTokens} context tokens. A paper needs at least ${MIN_EXAM_CONTEXT_TOKENS}. Free memory, restart studyGuide, or choose a larger-context model.`);
+      throw new Error(`The offline model only has ${examContextTokens} context tokens. A paper needs at least ${MIN_EXAM_CONTEXT_TOKENS}. Free memory, restart Margin, or choose a larger-context model.`);
     }
     const extracted = await documentText(pdf);
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
@@ -1489,7 +1489,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
     const validator = createExamValidator(text);
     const responseFormat = examResponseFormat(request);
-    const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
+    const options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
       contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokens, runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
@@ -1534,7 +1534,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       strictPages: true,
     }, () => extracted.text);
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
-    const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
+    const options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
       contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokensFor(offline, runtimeChoice), runtimeChoice, localModel) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       image: imageCapable ? request.image : undefined,
@@ -1881,11 +1881,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       if (preparing.current !== id) return;
       preparing.current = null;
-      const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
+      const options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
         provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
         image: imageData || undefined,
         contextTokens: mode === "offline"
-          ? askContextTokens(offline, window.studyGuideDesktop?.platform === "android" ? PHONE_CONTEXT_TOKENS : 4096, runtimeChoice, localModel)
+          ? askContextTokens(offline, window.marginDesktop?.platform === "android" ? PHONE_CONTEXT_TOKENS : 4096, runtimeChoice, localModel)
           : undefined,
         maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
         document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}), localCompact: mode === "offline" },
@@ -1909,8 +1909,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         const next = list.slice();
         const cause = error instanceof Error ? error.message.trim() : "";
         const detail = cause.startsWith("Couldn't load ") ? ` ${cause}` : "";
-        const message = course ? `studyGuide couldn't prepare the course documents.${detail} Check that course files are still in Recent and try again.`
-          : cause || "studyGuide couldn't send that question.";
+        const message = course ? `Margin couldn't prepare the course documents.${detail} Check that course files are still in Recent and try again.`
+          : cause || "Margin couldn't send that question.";
         next[next.length - 1] = { role: "assistant", content: "", error: { message } };
         return next;
       });
@@ -1944,7 +1944,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (!result.ok) setOfflineError(result.error || "The offline model could not be downloaded.");
       else {
         setRuntimeChoice("bundled");
-        writeSetting("studyguide:offline-runtime", "bundled");
+        writeSetting("margin:offline-runtime", "bundled");
       }
     } catch (error) {
       setOfflineError(error instanceof Error ? error.message : "The offline model could not be downloaded.");
@@ -1965,19 +1965,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const removeOffline = async () => {
     await ai?.offlineRemove?.();
     setRuntimeChoice("bundled");
-    writeSetting("studyguide:offline-runtime", "bundled");
+    writeSetting("margin:offline-runtime", "bundled");
     setOfflineError("");
     await refreshOffline();
   };
 
   const chooseOllamaRuntime = () => {
     setRuntimeChoice("ollama");
-    writeSetting("studyguide:offline-runtime", "ollama");
+    writeSetting("margin:offline-runtime", "ollama");
   };
 
   const chooseBundledRuntime = () => {
     setRuntimeChoice("bundled");
-    writeSetting("studyguide:offline-runtime", "bundled");
+    writeSetting("margin:offline-runtime", "bundled");
   };
 
   const selectBundled = async (id: string) => {
@@ -2521,7 +2521,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const recommended = suggestModels((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8);
-  const placeholder = imageData ? "Ask about the attached image…" : context ? "Ask about this passage…" : "Chat with studyGuide";
+  const placeholder = imageData ? "Ask about the attached image…" : context ? "Ask about this passage…" : "Chat with Margin";
 
 
   if (payments.enabled && payments.locked) {
@@ -2537,7 +2537,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       <header className="ai-head">
         <div className="ai-title"><Icon name="sparkle" size={16} /> Course AI Study Assistant</div>
         {ai && mode === "online" && <select className="ai-provider" aria-label="AI provider" value={provider} disabled={!!busy}
-          onChange={event => changeCloudModel("studyguide:ai-provider", event.target.value)}>
+          onChange={event => changeCloudModel("margin:ai-provider", event.target.value)}>
           {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>}
         <div className="ai-head-actions">
@@ -2581,7 +2581,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       )}
       <div className="ai-body" ref={listRef}>
         {!ai ? (
-          <div className="ai-card"><p>Ask AI is available in the studyGuide desktop app.</p></div>
+          <div className="ai-card"><p>Ask AI is available in the Margin desktop app.</p></div>
         ) : mode === "offline" ? (
           ready ? (
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
@@ -2603,13 +2603,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               {signingIn ? "Open the sign-in page again" : "Continue with ChatGPT"}
             </button>
             {signingIn && <p className="fine">Finish signing in in your browser, then come back here.</p>}
-            <p className="fine">When you ask, studyGuide sends your question and the document's text to OpenAI. Nothing is sent otherwise.</p>
+            <p className="fine">When you ask, Margin sends your question and the document's text to OpenAI. Nothing is sent otherwise.</p>
           </div>
         ) : provider === "claude" && !(status.claude.installed && status.claude.loggedIn) ? (
           <div className="ai-card">
             <h3>Use your Claude subscription</h3>
             {!status.claude.installed ? (
-              <p>studyGuide uses Claude Code, Anthropic's official app, signed in with your own Claude Pro or Max account. Install Claude Code, sign in once, then check again.</p>
+              <p>Margin uses Claude Code, Anthropic's official app, signed in with your own Claude Pro or Max account. Install Claude Code, sign in once, then check again.</p>
             ) : (
               <p>Claude Code is installed but not signed in. Open a terminal, run <code>claude</code>, and sign in with your Claude account.</p>
             )}
@@ -2617,13 +2617,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               {!status.claude.installed && <a className="btn ghost" href={CLAUDE_CODE_URL} target="_blank" rel="noreferrer">Get Claude Code</a>}
               <button className="btn primary" onClick={async () => setStatus({ ...status, claude: await ai.recheckClaude() })}>Check again</button>
             </div>
-            <p className="fine">studyGuide never sees your Claude password or tokens. When you ask, it sends your question and the document's text to Anthropic through Claude Code.</p>
+            <p className="fine">Margin never sees your Claude password or tokens. When you ask, it sends your question and the document's text to Anthropic through Claude Code.</p>
           </div>
         ) : askProvider === "agy" && !connected.agy ? (
           <div className="ai-card">
             <h3>Use your Antigravity subscription</h3>
             {!status.agy?.installed ? (
-              <p>studyGuide uses the Antigravity CLI (<code>agy</code>), signed in with your Google AI or Antigravity subscription. Install it, sign in once, then check again.</p>
+              <p>Margin uses the Antigravity CLI (<code>agy</code>), signed in with your Google AI or Antigravity subscription. Install it, sign in once, then check again.</p>
             ) : (
               <p>Antigravity CLI is installed but not signed in. Open a terminal, run <code>agy</code>, and sign in with your Google account.</p>
             )}
@@ -2631,8 +2631,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               {!status.agy?.installed && <a className="btn ghost" href={AGY_URL} target="_blank" rel="noreferrer">Get Antigravity</a>}
               <button className="btn primary" onClick={async () => setStatus({ ...status, agy: await ai.recheckAgy() })}>Check again</button>
             </div>
-            <button className="link small" onClick={() => { saveAiPreference("studyguide:ai-gemini-mode", "api"); onSettings(); }}>Or use a Gemini API key</button>
-            <p className="fine">studyGuide never sees your Google password or tokens. When you ask, it sends your question and the document's text through the Antigravity CLI with tools blocked.</p>
+            <button className="link small" onClick={() => { saveAiPreference("margin:ai-gemini-mode", "api"); onSettings(); }}>Or use a Gemini API key</button>
+            <p className="fine">Margin never sees your Google password or tokens. When you ask, it sends your question and the document's text through the Antigravity CLI with tools blocked.</p>
           </div>
         ) : askProvider === "gemini" && !connected.gemini ? (
           <div className="ai-card">
@@ -2641,7 +2641,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             <div className="ai-card-actions">
               <button className="btn primary" onClick={onSettings}>Open Ask AI settings</button>
             </div>
-            <button className="link small" onClick={() => saveAiPreference("studyguide:ai-gemini-mode", "agy")}>Or use your Antigravity subscription</button>
+            <button className="link small" onClick={() => saveAiPreference("margin:ai-gemini-mode", "agy")}>Or use your Antigravity subscription</button>
           </div>
         ) : provider === "openrouter" && !connected.openrouter ? (
           <div className="ai-card">
@@ -2659,7 +2659,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           <>
             {provider === "chatgpt" && !status.chatgpt.welcomeSeen && (
               <div className="ai-card ai-welcome">
-                <p><strong>You're connected{status.chatgpt.email ? ` as ${status.chatgpt.email}` : ""}.</strong> Questions you ask in studyGuide use your ChatGPT plan. You can manage usage in ChatGPT settings.</p>
+                <p><strong>You're connected{status.chatgpt.email ? ` as ${status.chatgpt.email}` : ""}.</strong> Questions you ask in Margin use your ChatGPT plan. You can manage usage in ChatGPT settings.</p>
                 <div className="ai-card-actions">
                   <a className="btn ghost" href={USAGE_URL} target="_blank" rel="noreferrer">Manage usage</a>
                   <button className="btn primary" onClick={async () => { await ai.chatgptWelcomeSeen(); setStatus(await ai.status()); }}>Got it</button>
@@ -2881,7 +2881,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             {recommended.map(entry => (
               <div key={entry.id} className="model-tile">
                 <strong>{entry.id}</strong><small>{entry.kind} · {entry.paramsB}B</small>
-                <button className="link small" disabled={hfBusy} onClick={() => void (window.studyGuideDesktop?.platform === "android"
+                <button className="link small" disabled={hfBusy} onClick={() => void (window.marginDesktop?.platform === "android"
                   ? downloadOffline() : pullModel(entry.id))}>Download</button>
               </div>
             ))}
@@ -2917,12 +2917,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             {hfScannedAt && <p className="fine">live · {new Date(hfScannedAt).toLocaleTimeString()}</p>}
             <div className="model-results">
               {hfResults.map(entry => {
-                const reason = hfPullBlockReason(entry, window.studyGuideDesktop?.platform === "android");
+                const reason = hfPullBlockReason(entry, window.marginDesktop?.platform === "android");
                 return <div key={entry.id} className="model-result">
                   <span>{entry.id}</span>
                   {!!entry.size && <small>{(entry.size / 1_000_000_000).toFixed(1)} GB</small>}
                   {reason && <small className="model-reason">{reason}</small>}
-                  <button className="link small" disabled={hfBusy || !!reason} title={reason || "Download"} onClick={() => void pullModel(entry.id, shouldUseOllamaForPull(reason, window.studyGuideDesktop?.platform))}>Download</button>
+                  <button className="link small" disabled={hfBusy || !!reason} title={reason || "Download"} onClick={() => void pullModel(entry.id, shouldUseOllamaForPull(reason, window.marginDesktop?.platform))}>Download</button>
                 </div>;
               })}
             </div>
@@ -2930,7 +2930,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           </> : <>
             <p className="fine">Cloud provider</p>
             <div className="model-search">
-              <select aria-label="Cloud provider" value={provider} onChange={event => changeCloudModel("studyguide:ai-provider", event.target.value)}>
+              <select aria-label="Cloud provider" value={provider} onChange={event => changeCloudModel("margin:ai-provider", event.target.value)}>
                 {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
               {(provider === "openrouter" || provider === "gemini" || provider === "custom") && <>

@@ -16,7 +16,7 @@ export interface RecentFile {
   data: Blob;
 }
 
-const DB_NAME = "studyguide";
+const DB_NAME = "margin";
 const STORE = "recent";
 const LEGACY = "recentByName";
 const NOTES = "notes";
@@ -31,7 +31,7 @@ const MAX_RECENT = 8;
 export const MAX_RECENT_FILE_BYTES = 50 * 1024 * 1024;
 let connection: Promise<IDBDatabase> | null = null;
 
-export function openStudyGuideDatabase(): Promise<IDBDatabase> {
+export function openMarginDatabase(): Promise<IDBDatabase> {
   if (connection) return connection;
   connection = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 11);
@@ -66,7 +66,7 @@ export function openStudyGuideDatabase(): Promise<IDBDatabase> {
 }
 
 export async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>, store = STORE): Promise<T> {
-  const db = await openStudyGuideDatabase();
+  const db = await openMarginDatabase();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(store, mode);
     const req = fn(transaction.objectStore(store));
@@ -176,7 +176,7 @@ export async function saveRecent(file: RecentFile) {
 
 export async function updateLastPage(id: string, lastPage: number) {
   try {
-    const database = await openStudyGuideDatabase();
+    const database = await openMarginDatabase();
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(STORE, "readwrite");
       const store = transaction.objectStore(STORE);
@@ -193,14 +193,14 @@ export async function updateLastPage(id: string, lastPage: number) {
 
 // Active readers must not write old OCR back after the user removes it in another tab.
 export function ocrEpoch(id: string) {
-  try { return `${localStorage.getItem("studyguide:ocr:all") ?? ""}|${localStorage.getItem(`studyguide:ocr:${id}`) ?? ""}`; }
+  try { return `${localStorage.getItem("margin:ocr:all") ?? ""}|${localStorage.getItem(`margin:ocr:${id}`) ?? ""}`; }
   catch { return null; }
 }
 function invalidateOcr(id?: string) {
   // When storage cannot be read, OCR writes are already disabled. If it can be read but not changed, fail
   // rather than allowing an open reader to restore data after deletion.
   if (ocrEpoch(id ?? "") === null) return;
-  localStorage.setItem(id ? `studyguide:ocr:${id}` : "studyguide:ocr:all", `${Date.now()}-${Math.random()}`);
+  localStorage.setItem(id ? `margin:ocr:${id}` : "margin:ocr:all", `${Date.now()}-${Math.random()}`);
 }
 
 /** Removes saved OCR without deleting recent documents, annotations, or conversations. */
@@ -212,7 +212,7 @@ export async function clearRecognizedText() {
 export async function clearRecent() {
   invalidateOcr();
   try {
-    const db = await openStudyGuideDatabase();
+    const db = await openMarginDatabase();
     const stores = db.objectStoreNames.contains(LEGACY) ? [STORE, LEGACY, OCR] : [STORE, OCR];
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(stores, "readwrite");
@@ -228,7 +228,7 @@ export async function clearRecent() {
 export async function removeRecent(id: string) {
   invalidateOcr(id);
   try {
-    const db = await openStudyGuideDatabase();
+    const db = await openMarginDatabase();
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([STORE, OCR], "readwrite");
       transaction.objectStore(STORE).delete(id);
@@ -242,7 +242,7 @@ export async function removeRecent(id: string) {
 }
 
 // ── Highlights and notes ──────────────────────────────────────────────
-// Saved per document (same id as Recent) so markup survives closing studyGuide.
+// Saved per document (same id as Recent) so markup survives closing Margin.
 
 export interface StoredMark {
   id: string;
@@ -272,7 +272,7 @@ export interface DocNotes {
 }
 
 export type StoredCategory = typeof NOTES | typeof AI | typeof VISION | typeof STUDY;
-const CLEAR_CHANNEL = "studyguide:stored-data-cleared";
+const CLEAR_CHANNEL = "margin:stored-data-cleared";
 
 export function onStoredDataCleared(listener: (category: StoredCategory, generation: number) => void) {
   const channel = new BroadcastChannel(CLEAR_CHANNEL);
@@ -289,7 +289,7 @@ export async function countStoredData() {
 // can then never write a cleared annotation or conversation back, even before its notification arrives.
 async function withGeneration<T>(category: StoredCategory, mode: IDBTransactionMode,
   run: (store: IDBObjectStore, generation: number, generations: IDBObjectStore) => IDBRequest<T> | void) {
-  const db = await openStudyGuideDatabase();
+  const db = await openMarginDatabase();
   return new Promise<{ value: T | undefined; generation: number }>((resolve, reject) => {
     const transaction = db.transaction([category, "clearGenerations"], mode);
     const generations = transaction.objectStore("clearGenerations");
@@ -311,7 +311,7 @@ export async function clearStoredData(category: StoredCategory) {
   channel.close();
   if (category === STUDY) {
     await tx("readwrite", store => store.clear(), COURSE_FILES);
-    const studyChannel = new BroadcastChannel("studyguide:study-changed");
+    const studyChannel = new BroadcastChannel("margin:study-changed");
     studyChannel.postMessage({ cleared: true });
     studyChannel.close();
   }
@@ -322,7 +322,7 @@ export function getStudyRecord<T>(id: string) {
 }
 
 export async function updateStudyRecord<T extends { id: string }>(id: string, update: (current: T | undefined) => T) {
-  const db = await openStudyGuideDatabase();
+  const db = await openMarginDatabase();
   return new Promise<T>((resolve, reject) => {
     const transaction = db.transaction(STUDY, "readwrite");
     const store = transaction.objectStore(STUDY);
@@ -402,7 +402,7 @@ export function deleteAiHistory(id: string) {
 export interface AiConversationSummary { id: string; updatedAt: number; preview: string }
 
 export async function listAiConversations(): Promise<AiConversationSummary[]> {
-  const db = await openStudyGuideDatabase();
+  const db = await openMarginDatabase();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(AI, "readonly");
     const request = transaction.objectStore(AI).openCursor();

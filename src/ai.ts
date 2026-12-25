@@ -25,18 +25,18 @@ function validLocalEndpoint(value: unknown): value is LocalEndpoint {
 }
 
 export function savedProvider(): AiProvider {
-  const saved = readSetting("studyguide:ai-provider");
+  const saved = readSetting("margin:ai-provider");
   return saved && Object.hasOwn(PROVIDERS, saved) ? saved as AiProvider : "chatgpt";
 }
 
 export function savedGeminiMode(): GeminiMode {
-  return readSetting("studyguide:ai-gemini-mode") === "api" ? "api" : "agy";
+  return readSetting("margin:ai-gemini-mode") === "api" ? "api" : "agy";
 }
 
 // Storage events reach the other document tabs. The local event updates the panel beside Settings.
-export const AI_PREFERENCES = "studyguide:ai-preferences";
+export const AI_PREFERENCES = "margin:ai-preferences";
 export function subscribeAiPreferences(listener: () => void) {
-  const sync = (event: StorageEvent) => { if (!event.key || event.key.startsWith("studyguide:ai-")) listener(); };
+  const sync = (event: StorageEvent) => { if (!event.key || event.key.startsWith("margin:ai-")) listener(); };
   window.addEventListener("storage", sync);
   window.addEventListener(AI_PREFERENCES, listener);
   return () => {
@@ -50,14 +50,14 @@ export function saveAiPreference(name: string, value: string) {
 }
 
 export function savedMode(): AiMode {
-  return readSetting("studyguide:ai-mode") === "online" ? "online" : "offline";
+  return readSetting("margin:ai-mode") === "online" ? "online" : "offline";
 }
 
 export function saveMode(mode: AiMode) {
-  saveAiPreference("studyguide:ai-mode", mode);
+  saveAiPreference("margin:ai-mode", mode);
 }
 
-export const MAX_OUTPUT_KEY = "studyguide:ai-max-output";
+export const MAX_OUTPUT_KEY = "margin:ai-max-output";
 export const DEFAULT_MAX_OUTPUT = 4096;
 export const MIN_MAX_OUTPUT = 1024;
 export const MAX_MAX_OUTPUT = 16_384;
@@ -71,32 +71,32 @@ export function savedMaxOutputTokens(): number {
 }
 
 export function savedWebSearchMode(): WebSearchMode {
-  const saved = readSetting("studyguide:web-search-mode");
+  const saved = readSetting("margin:web-search-mode");
   return saved === "endpoint" || saved === "native" ? saved : "off";
 }
 
 export function saveWebSearchMode(mode: WebSearchMode) {
-  saveAiPreference("studyguide:web-search-mode", mode);
+  saveAiPreference("margin:web-search-mode", mode);
 }
 
 export function savedVisionModel(): string {
-  return readSetting("studyguide:ai-vision-model") ?? "";
+  return readSetting("margin:ai-vision-model") ?? "";
 }
 
 export function saveVisionModel(model: string) {
-  saveAiPreference("studyguide:ai-vision-model", model);
+  saveAiPreference("margin:ai-vision-model", model);
 }
 
 export function savedVisionEnabled(): boolean {
-  return readSetting("studyguide:ai-vision-enabled") === "true";
+  return readSetting("margin:ai-vision-enabled") === "true";
 }
 
 export function saveVisionEnabled(enabled: boolean) {
-  saveAiPreference("studyguide:ai-vision-enabled", enabled ? "true" : "false");
+  saveAiPreference("margin:ai-vision-enabled", enabled ? "true" : "false");
 }
 
 export function savedLocalEndpoints(): LocalEndpoint[] {
-  const raw = readSetting("studyguide:ai-local-endpoints");
+  const raw = readSetting("margin:ai-local-endpoints");
   if (!raw) return DEFAULT_ENDPOINTS.map(endpoint => ({ ...endpoint }));
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -106,12 +106,12 @@ export function savedLocalEndpoints(): LocalEndpoint[] {
 }
 
 export function saveLocalEndpoints(endpoints: LocalEndpoint[]) {
-  saveAiPreference("studyguide:ai-local-endpoints", JSON.stringify(endpoints.filter(validLocalEndpoint)));
+  saveAiPreference("margin:ai-local-endpoints", JSON.stringify(endpoints.filter(validLocalEndpoint)));
 }
 
 export interface LocalModelChoice { id: string; name: string; baseUrl: string; bytes: number; contextTokens?: number }
 
-const LOCAL_MODEL_KEY = "studyguide:local-model";
+const LOCAL_MODEL_KEY = "margin:local-model";
 let localModelRaw: string | null = null;
 let localModelChoice: LocalModelChoice | null = null;
 
@@ -147,7 +147,7 @@ export const AGY_URL = "https://antigravity.google/docs/getting-started";
 export const GEMINI_KEYS_URL = "https://aistudio.google.com/apikey";
 
 /** Runs the ChatGPT sign-in (it opens the browser); resolves once it's over with the refreshed status. */
-export async function signInChatGPT(ai: StudyGuideAi): Promise<{ status: AiStatus; error: string | null }> {
+export async function signInChatGPT(ai: MarginAi): Promise<{ status: AiStatus; error: string | null }> {
   const result = await ai.signInChatGPT();
   return { status: await ai.status(), error: result.ok ? null : result.error ?? "ChatGPT sign-in failed." };
 }

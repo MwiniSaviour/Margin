@@ -29,7 +29,7 @@ function imageOperands(bytes: Uint8Array, pdf: PDFDocument, resources: PDFDict) 
     if (delimiter(c)) throw new Error("Couldn't identify the image placement in this PDF.");
     while (!stream.done() && !delimiter(stream.peek())) stream.next();
     const token = stream.offset() - start < 4 ? String.fromCharCode(...bytes.subarray(start, stream.offset())) : "";
-    if (token === "BI") throw new Error("studyGuide can't replace images on pages containing inline image data.");
+    if (token === "BI") throw new Error("Margin can't replace images on pages containing inline image data.");
     if (token === "Do" && operand) {
       const image = resources.lookup(operand.key);
       if (image instanceof PDFRawStream && image.dict.get(name("Subtype")) === name("Image")) placements.push(operand);
@@ -137,7 +137,7 @@ export async function replacePageImage(source: Uint8Array, pageNumber: number, o
 
   // Change only the chosen Do operand. This retains its clipping, tags, transforms and stacking order,
   // including when other pages share the original image, resources, or even the entire content stream.
-  const key = xObjects.uniqueKey("StudyGuideImage");
+  const key = xObjects.uniqueKey("MarginImage");
   xObjects.set(key, image.ref);
   resources.set(name("XObject"), xObjects);
   page.set(name("Resources"), resources);

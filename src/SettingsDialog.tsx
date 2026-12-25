@@ -15,7 +15,7 @@ import { Icon } from "./icons";
 import { clearStoredData, countStoredData, onStoredDataCleared, type StoredCategory } from "./recent";
 import { PomodoroSettingsSection } from "./PomodoroSettings";
 
-const MAX_OUTPUT_KEY = "studyguide:ai-max-output";
+const MAX_OUTPUT_KEY = "margin:ai-max-output";
 const DEFAULT_MAX_OUTPUT = 4096;
 const MIN_MAX_OUTPUT = 1024;
 const MAX_MAX_OUTPUT = 16384;
@@ -26,7 +26,7 @@ function savedMaxOutput(): number {
   return Math.min(MAX_MAX_OUTPUT, Math.max(MIN_MAX_OUTPUT, Math.round(value)));
 }
 
-/** One place for every studyGuide preference. */
+/** One place for every Margin preference. */
 interface Props {
   initialSection?: "General" | "Ask AI" | "Pomodoro";
   theme: string;
@@ -94,11 +94,11 @@ function Choice<T extends string>({ value, options, onChange, label }: { value: 
 
 const storedCategories = {
   notes: { label: "Saved annotations", action: "Clear annotations", question: "Clear all saved annotations?",
-    detail: "This permanently removes the highlights, drawings, text boxes, notes, and bookmarks studyGuide saved on this device. Your PDF files are kept." },
+    detail: "This permanently removes the highlights, drawings, text boxes, notes, and bookmarks Margin saved on this device. Your PDF files are kept." },
   ai: { label: "Ask AI conversations", action: "Clear chats", question: "Clear all saved chats?",
-    detail: "This permanently removes the Ask AI conversations studyGuide saved on this device." },
+    detail: "This permanently removes the Ask AI conversations Margin saved on this device." },
   vision: { label: "Visual page notes", action: "Clear visual notes", question: "Clear all saved visual notes?",
-    detail: "This permanently removes the descriptions studyGuide's vision model saved for pages on this device." },
+    detail: "This permanently removes the descriptions Margin's vision model saved for pages on this device." },
   study: { label: "Courses and study sets", action: "Clear study data", question: "Clear all saved courses and study sets?",
     detail: "This permanently removes your courses, quizzes, flashcards, and summaries saved on this device." },
 } as const;
@@ -172,14 +172,14 @@ function StoredData() {
 }
 
 export function SettingsDialog({ initialSection = "General", theme, onTheme, night, onNight, wheelPaging, onWheelPaging, targetWpm, onTargetWpm, scanLanguages, onScanLanguages, onOpenChangelog, onClose }: Props) {
-  const desktop = window.studyGuideDesktop;
+  const desktop = window.marginDesktop;
   const ai = desktop?.ai;
   const [error, setError] = useState<string | null>(null);
   const [ocrCleared, setOcrCleared] = useState(false);
   const [section, setSection] = useState<"General" | "Ask AI" | "Pomodoro" | "Storage">(initialSection);
 
   // Updates
-  const [info, setInfo] = useState<Awaited<ReturnType<StudyGuideDesktop["getAppInfo"]>> | null>(null);
+  const [info, setInfo] = useState<Awaited<ReturnType<MarginDesktop["getAppInfo"]>> | null>(null);
   const [status, setStatus] = useState<UpdateStatus>({ state: "idle" });
   const [autoUpdate, setAutoUpdate] = useState<boolean | null>(null);
   const [savingUpdate, setSavingUpdate] = useState(false);
@@ -318,7 +318,7 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
             <Row label="Provider">
               <select aria-label="Ask AI provider" className="ai-provider" value={provider} onChange={event => {
                 const next = event.target.value as AiProvider;
-                setProvider(next); setError(null); saveAiPreference("studyguide:ai-provider", next);
+                setProvider(next); setError(null); saveAiPreference("margin:ai-provider", next);
               }}>{Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             </Row>
             {provider === "chatgpt" && <Row
@@ -352,7 +352,7 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
             </Row>}
             {provider === "gemini" && <>
               <Row label="Connection">
-                <Choice label="Gemini connection" value={geminiMode} onChange={next => { setError(null); saveAiPreference("studyguide:ai-gemini-mode", next); }}
+                <Choice label="Gemini connection" value={geminiMode} onChange={next => { setError(null); saveAiPreference("margin:ai-gemini-mode", next); }}
                   options={[{ id: "agy", name: "Antigravity" }, { id: "api", name: "API key" }]} />
               </Row>
               {geminiMode === "agy" ? <Row
@@ -437,8 +437,8 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
               <Row label="Automatic updates" hint={autoUpdate === false
                 ? "Off: no background checks or downloads. You can still check manually."
                 : notifyOnly
-                  ? "studyGuide checks for new versions and lets you know; download them from the releases page."
-                  : "Downloads updates in the background and installs them when studyGuide closes."}>
+                  ? "Margin checks for new versions and lets you know; download them from the releases page."
+                  : "Downloads updates in the background and installs them when Margin closes."}>
                 <Switch label="Automatic updates" checked={autoUpdate === true} disabled={autoUpdate === null || savingUpdate} onChange={async (on) => {
                   setSavingUpdate(true);
                   setError(null);
@@ -448,7 +448,7 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
                 }} />
               </Row>
             )}
-            <Row label={`studyGuide ${info?.version ?? ""}`.trim()} hint={updateSummary(status) || (status.checkedAt ? `Last checked ${new Date(status.checkedAt).toLocaleString()}` : undefined)}>
+            <Row label={`Margin ${info?.version ?? ""}`.trim()} hint={updateSummary(status) || (status.checkedAt ? `Last checked ${new Date(status.checkedAt).toLocaleString()}` : undefined)}>
               {updatable ? (
                 <button className="btn ghost" disabled={status.state === "checking" || status.state === "downloading"}
                   onClick={() => status.state === "ready" ? desktop.installUpdate() : status.state === "available" ? void desktop.openDownload() : desktop.checkForUpdates()}>
@@ -460,7 +460,7 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
         )}
 
         {section === "General" && <Section title="About">
-          <Row label="What's new" hint="Changes in each version of studyGuide.">
+          <Row label="What's new" hint="Changes in each version of Margin.">
             <button className="btn ghost" onClick={onOpenChangelog}>View changelog</button>
           </Row>
         </Section>}

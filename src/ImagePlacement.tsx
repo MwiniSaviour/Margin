@@ -96,7 +96,7 @@ export function ImagePlacement({ draft, viewport, onChange, disabled }: {
     change(shifted(draft.box, viewport, handle, event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0,
       event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0));
   };
-  return <div ref={frame} className="studyguide-image-placement" role="group" aria-label="Move inserted image" tabIndex={0}
+  return <div ref={frame} className="margin-image-placement" role="group" aria-label="Move inserted image" tabIndex={0}
     style={rect} onPointerDown={e => down(e, "move")} onPointerMove={move} onPointerUp={e => {
       if (drag.current?.id === e.pointerId) { move(e); drag.current = null; }
     }} onPointerCancel={e => {

@@ -11,7 +11,7 @@ interface MarkdownNode {
   value?: string;
   children?: MarkdownNode[];
   url?: string;
-  data?: { hProperties: { "data-studyguide-page": string } };
+  data?: { hProperties: { "data-margin-page": string } };
 }
 
 // Transform only prose text, so page references never alter code, maths or links.
@@ -26,7 +26,7 @@ function remarkPageReferences() {
         let last = 0;
         for (const match of child.value.matchAll(pattern)) {
           if (match.index! > last) parts.push({ type: "text", value: child.value.slice(last, match.index) });
-          parts.push({ type: "link", url: `#studyguide-page-${match[1]}`, data: { hProperties: { "data-studyguide-page": match[1] } }, children: [{ type: "text", value: match[0] }] });
+          parts.push({ type: "link", url: `#margin-page-${match[1]}`, data: { hProperties: { "data-margin-page": match[1] } }, children: [{ type: "text", value: match[0] }] });
           last = match.index! + match[0].length;
         }
         if (last < child.value.length) parts.push({ type: "text", value: child.value.slice(last) });
@@ -46,7 +46,7 @@ export const AiMarkdown = memo(function AiMarkdown({ text, onPage }: { text: str
       rehypePlugins={[[rehypeKatex, { trust: false, strict: "ignore", maxExpand: 1000, maxSize: 20 }]]}
       components={{
         a: ({ node, children }) => {
-          const page = Number(node?.properties["data-studyguide-page"]);
+          const page = Number(node?.properties["data-margin-page"]);
           return Number.isSafeInteger(page) && page > 0
             ? <button className="page-ref" onClick={() => onPage(page)} title={`Go to page ${page}`}>{children}</button>
             : <>{children}</>;

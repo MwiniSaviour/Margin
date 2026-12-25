@@ -1,8 +1,8 @@
-// Publish a new studyGuide version for Windows, macOS, and Linux:
-//   1. bump the version and tag it, then push the source and tag to Forward-Future/studyguide;
+// Publish a new Margin version for Windows, macOS, and Linux:
+//   1. bump the version and tag it, then push the source and tag to MwiniSaviour/Margin;
 //   2. the "Release build" workflow (.github/workflows/release-build.yml) builds and checks the installers
 //      for every platform on GitHub Actions;
-//   3. this script downloads them and publishes a release on Forward-Future/studyguide-releases.
+//   3. this script downloads them and publishes a release on MwiniSaviour/Margin.
 // Installed copies pick the update up automatically (electron-updater reads latest*.yml from the release).
 //
 //   npm run release                      # 1.0.0 -> 1.0.1
@@ -48,7 +48,7 @@ if (!publishOnly) {
   run("git fetch --quiet origin main");
   if (execSync("git rev-parse HEAD").toString().trim() !== execSync("git rev-parse origin/main").toString().trim()) {
     console.error("This checkout isn't at the latest main. Merge your work into main, then release from it, for example:\n"
-      + "  git worktree add ../studyguide-release origin/main && cd ../studyguide-release && npm run release");
+      + "  git worktree add ../margin-release origin/main && cd ../margin-release && npm run release");
     process.exit(1);
   }
   run(`npm version ${bump} -m "Release v%s"`);
@@ -93,14 +93,14 @@ const getArtifactIds = () => artifactIds(api(`actions/runs/${runId}/artifacts?pe
 const ids = getArtifactIds();
 
 const body = [
-  notes || `studyGuide ${version}.`,
+  notes || `Margin ${version}.`,
   "",
   "## Download",
-  "- **Windows:** **studyGuide-Setup.exe** (updates itself), or **studyGuide-Portable.exe** to run without installing.",
-  "- **macOS:** **studyGuide-mac.dmg** (Apple Silicon and Intel). Developer ID builds update automatically. For ad-hoc builds, see the first-launch instructions in the [README](https://github.com/Forward-Future/studyguide#download).",
-  "- **Linux:** **studyGuide-linux-amd64.deb** for Ubuntu/Debian (after that, updates arrive with your system updates), or **studyGuide-linux-x86_64.AppImage** (updates itself) for other distributions.",
+  "- **Windows:** **Margin-Setup.exe** (updates itself), or **Margin-Portable.exe** to run without installing.",
+  "- **macOS:** **Margin-mac.dmg** (Apple Silicon and Intel). Developer ID builds update automatically. For ad-hoc builds, see the first-launch instructions in the [README](https://github.com/MwiniSaviour/Margin#download).",
+  "- **Linux:** **Margin-linux-amd64.deb** for Ubuntu/Debian (after that, updates arrive with your system updates), or **Margin-linux-x86_64.AppImage** (updates itself) for other distributions.",
 ].join("\n");
-const folder = mkdtempSync(path.join(tmpdir(), "studyguide-release-"));
+const folder = mkdtempSync(path.join(tmpdir(), "margin-release-"));
 try {
   gh(["run", "download", String(runId), "--repo", SOURCE_REPO, "--dir", folder], { stdio: "inherit" });
   const files = releaseFiles(folder);
@@ -108,7 +108,7 @@ try {
   writeFileSync(notesFile, body);
   verifyReleaseTag(api, tag, tagObject, commit);
   if (successfulAttempt(findBuild(), runId) !== attempt || getArtifactIds() !== ids) throw new Error("The build changed during download. Run --publish-only again.");
-  gh(["release", "create", tag, "--repo", RELEASES_REPO, "--title", `studyGuide ${version}`, "--notes-file", notesFile, ...files], { stdio: "inherit" });
+  gh(["release", "create", tag, "--repo", RELEASES_REPO, "--title", `Margin ${version}`, "--notes-file", notesFile, ...files], { stdio: "inherit" });
 } finally {
   rmSync(folder, { recursive: true, force: true });
 }
@@ -120,5 +120,5 @@ if (problems.length) {
   process.exit(1);
 }
 
-console.log(`\nstudyGuide ${version} is live for Windows, macOS, and Linux: https://github.com/${RELEASES_REPO}/releases/tag/${tag}`);
+console.log(`\nMargin ${version} is live for Windows, macOS, and Linux: https://github.com/${RELEASES_REPO}/releases/tag/${tag}`);
 console.log("Installed copies will see it within a few hours (or on next launch).");

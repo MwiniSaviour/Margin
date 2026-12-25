@@ -1,4 +1,4 @@
-// Optional web-search fallback for Ask AI. studyGuide only talks to an endpoint the person supplies:
+// Optional web-search fallback for Ask AI. Margin only talks to an endpoint the person supplies:
 // no crawler, server, index or bundled service is shipped. Results are short, cited snippets; the
 // document stays the primary source (the prompt rules live in ai-prompt.cjs).
 //
@@ -175,7 +175,7 @@ function createWebSearchConfig({ fetch, resolve, confirmLocal, safeStorage, file
     },
     check: async () => {
       const { baseUrl, key, local } = await connection();
-      const result = await engine.search({ baseUrl, key, local, query: "studyGuide connection test" });
+      const result = await engine.search({ baseUrl, key, local, query: "Margin connection test" });
       if (result.error) throw new Error(result.error);
       return { sources: result.sources };
     },
@@ -189,9 +189,9 @@ function createWebSearchConfig({ fetch, resolve, confirmLocal, safeStorage, file
       let destination;
       try { destination = await resolve(url); } catch { throw new Error(`Couldn't find ${url.host}. Check the address.`); }
       if (url.protocol === "http:" && !destination.allLocal) throw new Error(HTTPS_ONLY);
-      if (destination.local && !(await confirmLocal(url, destination.addresses))) throw new Error(`studyGuide didn't connect to ${url.host}.`);
+      if (destination.local && !(await confirmLocal(url, destination.addresses))) throw new Error(`Margin didn't connect to ${url.host}.`);
       const local = destination.local ? { origin: destination.origin, addresses: destination.addresses } : null;
-      const result = await engine.search({ baseUrl, key, local, query: "studyGuide connection test" });
+      const result = await engine.search({ baseUrl, key, local, query: "Margin connection test" });
       if (result.error) throw new Error(result.error);
       try {
         const encryptedKey = key ? (await safeStorage.encryptStringAsync(key)).toString("base64") : null;

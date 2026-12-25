@@ -7,7 +7,7 @@ import { electronPath } from "./electron-path.mjs";
 import { readerPage } from "./reader-page.mjs";
 const root = path.resolve(import.meta.dirname, "..");
 const shots = path.join(root, "release", "smoke-print"); mkdirSync(shots, { recursive: true });
-const env = { ...process.env, STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-print-test-")), STUDYGUIDE_TEST_HIDDEN: "1" };
+const env = { ...process.env, MARGIN_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "margin-print-test-")), MARGIN_TEST_HIDDEN: "1" };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: electronPath(env), args: [root, "--mute-audio"], env, timeout: 60000 });
 try {

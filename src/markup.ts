@@ -31,10 +31,10 @@ interface Editor {
   serialize(isForCopying?: boolean): Record<string, unknown> | null;
   remove(): void;
   constructor: { _type?: string };
-  __studyguideMark?: string;
-  __studyguideGeneration?: number;
-  __studyguideText?: string;
-  __studyguideShape?: Mark["shape"];
+  __marginMark?: string;
+  __marginGeneration?: number;
+  __marginText?: string;
+  __marginShape?: Mark["shape"];
 }
 interface EditorLayer {
   div: HTMLElement;
@@ -105,7 +105,7 @@ export class MarkupController {
   #syncTimer = 0;
   #saveTimer = 0;
   #listener: (state: MarkupState) => void;
-  /** True while studyGuide itself switches pdf.js modes for a one-click highlight. */
+  /** True while Margin itself switches pdf.js modes for a one-click highlight. */
   quickHighlighting = false;
 
   constructor(bus: EventBus, viewer: PDFViewer, listener: (state: MarkupState) => void) {
@@ -289,10 +289,10 @@ export class MarkupController {
           missed.push(mark);
           continue;
         }
-        editor.__studyguideMark = mark.id;
-        editor.__studyguideGeneration = this.#storageGeneration;
-        if (mark.type === "highlight") editor.__studyguideText = mark.text;
-        editor.__studyguideShape = mark.shape;
+        editor.__marginMark = mark.id;
+        editor.__marginGeneration = this.#storageGeneration;
+        if (mark.type === "highlight") editor.__marginText = mark.text;
+        editor.__marginShape = mark.shape;
         if (textBox) editor.isClone = true;
         layer.add(editor);
         // An empty editor would be thrown away by pdf.js (and its mark with it) at the next tool change.
@@ -335,7 +335,7 @@ export class MarkupController {
       // Stored on the pdf.js editor too, so saved copies of the PDF carry the note as a pop-up.
       (editor as unknown as { comment: string }).comment = note;
     } catch {
-      /* the note still lives in studyGuide's own record */
+      /* the note still lives in Margin's own record */
     }
   }
 
@@ -358,7 +358,7 @@ export class MarkupController {
     const editor = await layer.deserialize(data);
     if (this.#ui?.getLayer(page) !== layer) return;
     if (!editor) throw new Error("The drawing could not be created.");
-    editor.__studyguideShape = shape;
+    editor.__marginShape = shape;
     layer.add(editor);
     this.sync();
   }
@@ -376,35 +376,35 @@ export class MarkupController {
     const live = new Map<string, Mark>();
     for (const editor of this.#liveEditors()) {
       // pdf.js can reattach a removed editor through its Undo history.
-      if (this.#persist && editor.__studyguideGeneration !== undefined && editor.__studyguideGeneration < this.#storageGeneration) {
+      if (this.#persist && editor.__marginGeneration !== undefined && editor.__marginGeneration < this.#storageGeneration) {
         editor.remove();
         continue;
       }
-      editor.__studyguideGeneration = this.#storageGeneration;
+      editor.__marginGeneration = this.#storageGeneration;
       if (editor.isEmpty()) {
         // A saved mark whose editor reads empty (a text box cleared but not yet committed) keeps its record until
         // the edit is committed. Removing a mark removes its editor, so deletes still work.
-        const previous = editor.__studyguideMark ? this.#known.get(editor.__studyguideMark) : undefined;
+        const previous = editor.__marginMark ? this.#known.get(editor.__marginMark) : undefined;
         if (previous) live.set(previous.id, previous);
         continue;
       }
       let data: Record<string, unknown> | null = null;
       try { data = editor.serialize(false); } catch { data = null; }
       if (!data) continue;
-      if (!editor.__studyguideMark) {
-        editor.__studyguideMark = newId();
-        fresh.push(editor.__studyguideMark);
-        if (data.quadPoints) editor.__studyguideText = this.#selectionText;
+      if (!editor.__marginMark) {
+        editor.__marginMark = newId();
+        fresh.push(editor.__marginMark);
+        if (data.quadPoints) editor.__marginText = this.#selectionText;
       }
-      const previous = this.#known.get(editor.__studyguideMark);
+      const previous = this.#known.get(editor.__marginMark);
       const type = SAVED_TYPES[editor.constructor._type!];
       const comment = editor.comment;
-      const text = type === "highlight" ? previous?.text || editor.__studyguideText || ""
+      const text = type === "highlight" ? previous?.text || editor.__marginText || ""
         : type === "freetext" ? String(data.value ?? "") : "";
       const mark: Mark = {
-        id: editor.__studyguideMark,
+        id: editor.__marginMark,
         type,
-        ...(editor.__studyguideShape && { shape: editor.__studyguideShape }),
+        ...(editor.__marginShape && { shape: editor.__marginShape }),
         page: editor.pageIndex,
         text,
         note: comment && !comment.deleted ? comment.text ?? "" : previous?.note ?? "",
@@ -455,7 +455,7 @@ export class MarkupController {
     return saveNotes(notes, this.#storageGeneration);
   }
 
-  /** Adds or replaces a saved chat. Returns false for documents studyGuide can't store. */
+  /** Adds or replaces a saved chat. Returns false for documents Margin can't store. */
   async saveDiscussion(discussion: SavedDiscussion): Promise<boolean> {
     const clean = validateSavedDiscussion(discussion);
     if (!clean) return false;
@@ -537,27 +537,27 @@ export class MarkupController {
       await new Promise((r) => setTimeout(r, 0));
       if (!created || generation !== this.#generation) return null;
       this.sync();
-      return created.__studyguideMark ?? null;
+      return created.__marginMark ?? null;
     } finally {
       if (generation === this.#generation) this.quickHighlighting = false;
     }
   }
 
   #editorFor(markId: string) {
-    return this.#liveEditors().find((e) => e.__studyguideMark === markId);
+    return this.#liveEditors().find((e) => e.__marginMark === markId);
   }
 
   /** The highlight under a screen point (pdf.js highlights don't take clicks while reading), with its screen box. */
   markAt(clientX: number, clientY: number): { id: string; rect: { left: number; top: number; right: number; bottom: number } } | null {
     for (const editor of this.#liveEditors()) {
-      if (editor.constructor._type !== "highlight" || !editor.__studyguideMark) continue;
+      if (editor.constructor._type !== "highlight" || !editor.__marginMark) continue;
       const view = this.#viewer.getPageView(editor.pageIndex) as unknown as
         { div?: HTMLElement; viewport?: { convertToViewportPoint(x: number, y: number): number[] } } | undefined;
       const surface = view?.div?.querySelector(".canvasWrapper") ?? view?.div;
       if (!surface || !view?.viewport) continue;
       const box = surface.getBoundingClientRect();
       if (clientY < box.top || clientY > box.bottom || clientX < box.left || clientX > box.right) continue;
-      const quads = (this.#known.get(editor.__studyguideMark)?.data.quadPoints ?? editor.serialize(false)?.quadPoints) as ArrayLike<number> | undefined;
+      const quads = (this.#known.get(editor.__marginMark)?.data.quadPoints ?? editor.serialize(false)?.quadPoints) as ArrayLike<number> | undefined;
       if (!quads) continue;
       const q = Array.from(quads);
       const hits: { left: number; top: number; right: number; bottom: number }[] = [];
@@ -569,7 +569,7 @@ export class MarkupController {
       }
       if (hits.some((r) => clientX >= r.left - 2 && clientX <= r.right + 2 && clientY >= r.top - 2 && clientY <= r.bottom + 2)) {
         return {
-          id: editor.__studyguideMark,
+          id: editor.__marginMark,
           rect: {
             left: Math.min(...hits.map((r) => r.left)), right: Math.max(...hits.map((r) => r.right)),
             top: Math.min(...hits.map((r) => r.top)), bottom: Math.max(...hits.map((r) => r.bottom)),
@@ -588,7 +588,7 @@ export class MarkupController {
 
   markForEditorId(editorId: string) {
     const editor = this.#ui?.getEditor(editorId);
-    return editor?.__studyguideMark ?? null;
+    return editor?.__marginMark ?? null;
   }
 
   setNote(markId: string, note: string, html?: string) {
@@ -696,9 +696,9 @@ export class MarkupController {
     window.setTimeout(() => {
       const div = this.#editorFor(markId)?.div;
       if (!div) return;
-      div.classList.remove("studyguide-pulse");
+      div.classList.remove("margin-pulse");
       void div.offsetWidth;
-      div.classList.add("studyguide-pulse");
+      div.classList.add("margin-pulse");
     }, 350);
   }
 }

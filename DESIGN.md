@@ -1,5 +1,5 @@
 ---
-name: studyGuide
+name: Margin
 description: Offline AI for learning — a study archive descended as one continuous depth axis.
 colors:
   white: "#ffffff"
@@ -182,7 +182,7 @@ components:
     padding: "12px 16px"
 ---
 
-# Design System: studyGuide
+# Design System: Margin
 
 ## Overview
 

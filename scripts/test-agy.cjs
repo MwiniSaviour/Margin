@@ -11,7 +11,7 @@ const { createAgy, parseAgyModels, validAgyModel, AGY_SETTINGS } = require("../e
 const GUI_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter);
 
 function folder(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "studyguide-agy-test-")));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "margin-agy-test-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -127,7 +127,7 @@ test("ask isolates system prompt in a no-tools agent, streams deltas, blocks bad
     dir: () => root,
     findExe: () => "/fake/agy",
     spawn: (exe, args, opts) => {
-      const agentFile = path.join(opts.cwd, ".agents", "agents", "studyguide", "agent.md");
+      const agentFile = path.join(opts.cwd, ".agents", "agents", "margin", "agent.md");
       runs.push({ exe, args, cwd: opts.cwd, env: opts.env, agentMd: fs.readFileSync(agentFile, "utf8") });
       return makeChild(nextHandler);
     },
@@ -154,7 +154,7 @@ test("ask isolates system prompt in a no-tools agent, streams deltas, blocks bad
   await agy.ask({ model: "gemini-4-neon-high", document: doc, messages }, text => chunks.push(text), new AbortController().signal);
   assert.deepEqual(chunks, ["Answer ", "(p. 1)."]);
   assert.equal(runs.length, 1);
-  assert.ok(runs[0].args.includes("--agent") && runs[0].args.includes("studyguide"));
+  assert.ok(runs[0].args.includes("--agent") && runs[0].args.includes("margin"));
   assert.ok(runs[0].args.includes("--disable-slash-commands"));
   assert.ok(runs[0].args.includes("--settings") && runs[0].args.includes(AGY_SETTINGS));
   assert.ok(runs[0].args.includes("--model") && runs[0].args.includes("gemini-4-neon-high"));

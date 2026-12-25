@@ -3,7 +3,7 @@ import http from "node:http";
 import { PDFDocument } from "pdf-lib";
 
 // A real server on this computer, reached through the production IPC, local-address question, guarded session, stream
-// reader and citations. studyguide-local.test resolves to 127.0.0.1 (see the host resolver rules in smoke-test.mjs).
+// reader and citations. margin-local.test resolves to 127.0.0.1 (see the host resolver rules in smoke-test.mjs).
 export async function checkCustomEndpoint(app, page) {
   const served = [];
   let hold = false, cancelled = false, lastChat = null;
@@ -26,14 +26,14 @@ export async function checkCustomEndpoint(app, page) {
     });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const host = `studyguide-local.test:${server.address().port}`;
+  const host = `margin-local.test:${server.address().port}`;
 
   const pdf = await PDFDocument.create();
   pdf.addPage([480, 520]).drawText("Harbor log", { x: 38, y: 435, size: 28 });
   pdf.addPage([480, 520]).drawText("The ferry leaves at dawn.", { x: 38, y: 435, size: 20 });
   const bytes = Buffer.from(await pdf.save()).toString("base64");
   await app.evaluate(({ webContents, safeStorage, dialog }, bytes) => {
-    const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://studyguide/"));
+    const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://margin/"));
     const methods = ["isAsyncEncryptionAvailable", "encryptStringAsync", "decryptStringAsync"];
     if (process.platform === "linux") methods.push("getSelectedStorageBackend");
     const original = Object.fromEntries(methods.map(name => [name, safeStorage[name]]));
@@ -45,7 +45,7 @@ export async function checkCustomEndpoint(app, page) {
     const state = globalThis.endpointTest = { asked: [], answer: 1 };
     dialog.showMessageBox = async (_window, options) => { state.asked.push(options.message); return { response: state.answer }; };
     state.restore = () => { Object.assign(safeStorage, original); dialog.showMessageBox = ask; };
-    target.send("studyguide:open-file", { name: "Harbor log.pdf", data: Buffer.from(bytes, "base64") });
+    target.send("margin:open-file", { name: "Harbor log.pdf", data: Buffer.from(bytes, "base64") });
   }, bytes);
   const asked = () => app.evaluate(() => globalThis.endpointTest.asked);
   try {
@@ -61,7 +61,7 @@ export async function checkCustomEndpoint(app, page) {
     await settings.getByLabel("Base URL").fill(`http://${host}/v1/`);
     await settings.getByLabel("API key (optional)").fill("fixture-only-endpoint-key");
     await settings.getByRole("button", { name: "Connect" }).click();
-    await settings.getByRole("alert").filter({ hasText: `studyGuide didn't connect to ${host}.` }).waitFor();
+    await settings.getByRole("alert").filter({ hasText: `Margin didn't connect to ${host}.` }).waitFor();
     assert.deepEqual(await asked(), [`Open ${host}?`]);
     assert.deepEqual(served, []);
     // Agreeing connects. Only the approved address is reached, with the key.
@@ -104,7 +104,7 @@ export async function checkCustomEndpoint(app, page) {
     await settings.getByRole("button", { name: "Change endpoint" }).click();
     await settings.getByRole("button", { name: "Remove endpoint" }).click();
     await settings.getByLabel("Base URL").waitFor();
-    assert.equal(await page.window.evaluate(() => localStorage.getItem("studyguide:ai-model:custom")), "");
+    assert.equal(await page.window.evaluate(() => localStorage.getItem("margin:ai-model:custom")), "");
     await settings.getByLabel("Ask AI provider").selectOption("chatgpt");
     await settings.getByRole("button", { name: "Close" }).click();
     await page.getByRole("tablist", { name: "Open documents" }).getByRole("button", { name: "Close Harbor log.pdf" }).click();

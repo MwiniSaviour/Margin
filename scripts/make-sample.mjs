@@ -18,7 +18,7 @@ const sections = [
   {
     title: "Getting around",
     body: [
-      "studyGuide is a focused reader for PDFs, Word documents, presentations, and course files.",
+      "Margin is a focused reader for PDFs, Word documents, presentations, and course files.",
       "Scroll to read continuously, or use the page box at the bottom of the window to jump to a page.",
       "The sidebar on the left shows page thumbnails. Switch to Outline to see this document's bookmarks, one for each section.",
       "Zoom with Ctrl + + and Ctrl + -. On a Mac, use Command wherever this guide says Ctrl.",
@@ -58,7 +58,7 @@ const margin = 56;
 for (const [index, section] of sections.entries()) {
   const page = pdf.addPage([width, height]);
   page.drawImage(iconImage, { x: margin, y: height - margin - 34, width: 34, height: 34 });
-  page.drawText("studyGuide", { x: margin + 46, y: height - margin - 26, size: 18, font: bold, color: ink });
+  page.drawText("Margin", { x: margin + 46, y: height - margin - 26, size: 18, font: bold, color: ink });
   page.drawText("A calm place to read and study", { x: margin + 46, y: height - margin - 11, size: 9, font: regular, color: muted });
   page.drawLine({ start: { x: margin, y: height - margin - 50 }, end: { x: width - margin, y: height - margin - 50 }, thickness: 1, color: line });
   page.drawText(String(index + 1).padStart(2, "0"), { x: width - margin - 20, y: height - margin - 26, size: 10, font: bold, color: muted });
@@ -88,7 +88,7 @@ for (const [index, section] of sections.entries()) {
     y -= 12;
   }
 
-  page.drawText("studyGuide sample", { x: margin, y: margin - 18, size: 9, font: regular, color: muted });
+  page.drawText("Margin sample", { x: margin, y: margin - 18, size: 9, font: regular, color: muted });
   page.drawText(`${index + 1} / ${sections.length}`, { x: width - margin - 24, y: margin - 18, size: 9, font: regular, color: muted });
 }
 

@@ -16,7 +16,7 @@ export async function imagePlacementPdf() {
 
 export async function checkImageInsertion(app, page, folder, shots) {
   const open = (name, bytes) => app.evaluate(({ BrowserWindow }, { name, bytes }) =>
-    BrowserWindow.getAllWindows()[0].webContents.send("studyguide:open-file", { name, data: Buffer.from(bytes) }),
+    BrowserWindow.getAllWindows()[0].webContents.send("margin:open-file", { name, data: Buffer.from(bytes) }),
     { name, bytes: Array.from(bytes) });
   const previousFrame = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await open("Field notes.pdf", await imagePlacementPdf());
@@ -84,7 +84,7 @@ export async function checkImageInsertion(app, page, folder, shots) {
   await page.getByRole("button", { name: "Place image", exact: true }).click();
   await page.getByRole("button", { name: "Image 1", exact: true }).first().waitFor();
   await page.getByTitle("Next page").click();
-  await page.locator('.page[data-page-number="2"] .studyguide-content-layer').waitFor();
+  await page.locator('.page[data-page-number="2"] .margin-content-layer').waitFor();
   const paste = async () => page.evaluate(base64 => {
     const data = new DataTransfer();
     data.items.add(new File([Uint8Array.from(atob(base64), ch => ch.charCodeAt(0))], "transparent.png", { type:"image/png" }));
@@ -164,7 +164,7 @@ export async function checkImageInsertion(app, page, folder, shots) {
   await open("Reopened images.pdf",bytes);
   await page.window.waitForFunction(() => document.title.startsWith("Reopened images.pdf"));
   await edit.click();
-  // studyGuide restores the saved position. Edit targets appear when their page is in view.
+  // Margin restores the saved position. Edit targets appear when their page is in view.
   const pageNumber = page.getByLabel("Page number", { exact: true });
   for (const number of [1, 2]) {
     await pageNumber.fill(String(number));

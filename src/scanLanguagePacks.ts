@@ -19,7 +19,7 @@ export async function installScanLanguage(code: ScanLanguage, signal: AbortSigna
     const name = catalog.languages[code].name;
     let data: Uint8Array;
     try {
-      data = window.studyGuideDesktop ? await window.studyGuideDesktop.downloadOcrModel(code)
+      data = window.marginDesktop ? await window.marginDesktop.downloadOcrModel(code)
         : await downloadOcrModel(code, fetch, AbortSignal.any([signal, AbortSignal.timeout(90_000)]));
     } catch {
       throw new Error(`Couldn't download and verify the ${name} pack. Check your connection and try again.`);

@@ -55,7 +55,7 @@ function compareWeeks(current: number, previous: number) {
 }
 
 function UpdateLine({ status }: { status: UpdateStatus }) {
-  const desktop = window.studyGuideDesktop!;
+  const desktop = window.marginDesktop!;
   const check = (
     <button className="link version-action" onClick={() => desktop.checkForUpdates()}>
       Check for updates
@@ -84,7 +84,7 @@ function UpdateLine({ status }: { status: UpdateStatus }) {
         <>
           {" · "}
           <button className="link version-action" onClick={() => void desktop.openDownload()}>
-            Download studyGuide {status.version}
+            Download Margin {status.version}
           </button>
         </>
       );
@@ -349,7 +349,7 @@ function CourseCard({
       </div>
 
       <div className="library-import">
-        <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
+        <input ref={inputRef} type="file" multiple hidden accept={window.marginDesktop
           ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx"}
           onChange={event => importFiles(event.currentTarget.files)} />
         <div className="library-import-menu" ref={importMenu}>
@@ -482,8 +482,8 @@ export function Welcome({
   const [trialReminderClosed, setTrialReminderClosed] = useState(false);
 
   useEffect(() => {
-    window.studyGuideDesktop?.getAppInfo().then(info => setVersion(info.version)).catch(() => {});
-    return window.studyGuideDesktop?.onUpdateStatus?.(setUpdate);
+    window.marginDesktop?.getAppInfo().then(info => setVersion(info.version)).catch(() => {});
+    return window.marginDesktop?.onUpdateStatus?.(setUpdate);
   }, []);
 
   useEffect(() => {
@@ -510,7 +510,7 @@ export function Welcome({
       }
     };
     void refresh();
-    const channel = new BroadcastChannel("studyguide:study-changed");
+    const channel = new BroadcastChannel("margin:study-changed");
     channel.onmessage = () => { void refresh(); };
     return () => { cancelled = true; channel.close(); };
   }, [active]);
@@ -555,7 +555,7 @@ export function Welcome({
     try {
       const saved = await updateStudyWorkspace(current => ({ ...current, courses: updateCourses(current.courses) }));
       setCourses(saved.courses);
-      const channel = new BroadcastChannel("studyguide:study-changed");
+      const channel = new BroadcastChannel("margin:study-changed");
       channel.postMessage({});
       channel.close();
       return true;
@@ -721,7 +721,7 @@ export function Welcome({
     <section className="library-empty">
       <span className="library-empty-icon"><Icon name="book" size={23} /></span>
       <h3>Start with a course</h3>
-      <p>Create a course, then add its readings. studyGuide will keep quizzes, flashcards, and your reading progress together.</p>
+      <p>Create a course, then add its readings. Margin will keep quizzes, flashcards, and your reading progress together.</p>
       <button className="library-create-button" onClick={openCreateCourse}>
         <Icon name="plus" size={16} /> Create your first course
       </button>
@@ -729,7 +729,7 @@ export function Welcome({
   );
 
   return (
-    <div className="welcome library-welcome" data-platform={window.studyGuideDesktop?.platform}>
+    <div className="welcome library-welcome" data-platform={window.marginDesktop?.platform}>
       <div className="welcome-inner library-inner">
         {creating && (
           <Modal title="Create course" onClose={() => { setCreating(false); setCourseName(""); setCourseError(""); }}>
@@ -738,7 +738,7 @@ export function Welcome({
               <input id="new-course-name" ref={courseNameRef} autoFocus maxLength={80} placeholder="e.g. Human biology"
                 value={courseName} onChange={event => { setCourseName(event.target.value); setCourseError(""); }} />
               {courseError && <p className="library-error" role="alert">{courseError}</p>}
-              <input ref={newCourseFileRef} type="file" multiple hidden accept={window.studyGuideDesktop
+              <input ref={newCourseFileRef} type="file" multiple hidden accept={window.marginDesktop
                 ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
                 onChange={event => {
                   const id = pendingCourseId.current;
@@ -768,7 +768,7 @@ export function Welcome({
           </div>
         )}
         <header className="library-topline">
-          <div className="library-brand"><img className="library-brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />studyGuide / Library</div>
+          <div className="library-brand"><img className="library-brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />Margin / Library</div>
           <nav className="library-quick-links" aria-label="Library actions">
             <button className="link" onClick={onQuickAdd} disabled={loading}
               aria-label="Add document" title="Add document"><Icon name="plus" size={16} /></button>
@@ -921,8 +921,8 @@ export function Welcome({
         </section>
 
         <footer className="library-footer">
-          <span>studyGuide · Your files stay on this device</span>
-          {version && <span>studyGuide {version}{update && <UpdateLine status={update} />}</span>}
+          <span>Margin · Your files stay on this device</span>
+          {version && <span>Margin {version}{update && <UpdateLine status={update} />}</span>}
         </footer>
         </>
         ) : welcomeView === "courses" ? (

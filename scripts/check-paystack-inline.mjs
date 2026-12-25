@@ -6,7 +6,7 @@ import { electronPath } from "./electron-path.mjs";
 import { readerPage } from "./reader-page.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const env = { ...process.env, STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-paystack-")), STUDYGUIDE_TEST_HIDDEN: "1" };
+const env = { ...process.env, MARGIN_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "margin-paystack-")), MARGIN_TEST_HIDDEN: "1" };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: electronPath(env), args: [root, "--mute-audio"], env, timeout: 60_000 });
 

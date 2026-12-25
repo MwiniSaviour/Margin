@@ -17,7 +17,7 @@ Static HTML/CSS/JS under `marketing/`, chosen because the page must be hostable 
 
 ## Product Purpose
 
-`studyGuide` is an offline AI-enabled learning assistant that turns study material into an organized intelligence system. Success means a visitor understands the mechanism, installs the app, and knows where to get support or make contact.
+`Margin` is an offline AI-enabled learning assistant that turns study material into an organized intelligence system. Success means a visitor understands the mechanism, installs the app, and knows where to get support or make contact.
 
 ## Positioning
 
@@ -42,7 +42,7 @@ An offline intelligence factory for learning: documents, notes, flashcards, and 
 
 ## Brand Commitments
 
-- Product name: `studyGuide`.
+- Product name: `Margin`.
 - Hostable domain: `study.scalmint.com`.
 - Support email: `support@scalmint.com`.
 - Hidden contact recipient: `management@scalmint.com`.
@@ -62,7 +62,7 @@ An offline intelligence factory for learning: documents, notes, flashcards, and 
 - `C:\Users\pc\Downloads\Resources\Screenshot 2026-12-10 105021.png`: product screenshot, course library with AI assistant.
 - `C:\Users\pc\Downloads\Resources\Screenshot 2026-12-10 104826.png`: product screenshot, notes with image discussion.
 - `C:\Users\pc\Downloads\Resources\No ai Focused Student Study Desk.png`: story image, study without AI.
-- `C:\Users\pc\Downloads\Resources\AI enabled Focused Study Workspace.png`: story image, study with studyGuide.
+- `C:\Users\pc\Downloads\Resources\AI enabled Focused Study Workspace.png`: story image, study with Margin.
 - `C:\Users\pc\Downloads\Resources\AI-Powered Study Journey.png`: story image, traditional-to-AI study comparison.
 - No testimonials, customer names, pricing, or benchmarks were supplied.
 

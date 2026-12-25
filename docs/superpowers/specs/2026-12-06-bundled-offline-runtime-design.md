@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-06
 **Status:** Approved design - implementation plan follows
-**Product:** studyGuide (`studyguide`, `app.studyguide.reader`)
+**Product:** Margin (`margin`, `app.margin.reader`)
 
 ## 1. Problem
 
-The current offline AI path depends on a user-installed Ollama or llama-server process. That is a setup barrier for non-technical users and makes studyGuide responsible for explaining someone else's daemon. In practice it also produced a false "Not enough memory" message before the runtime was contacted, hiding an Ollama HTTP 500.
+The current offline AI path depends on a user-installed Ollama or llama-server process. That is a setup barrier for non-technical users and makes Margin responsible for explaining someone else's daemon. In practice it also produced a false "Not enough memory" message before the runtime was contacted, hiding an Ollama HTTP 500.
 
 The new default must be:
 
@@ -124,9 +124,9 @@ The token, port, and process handle live only in the Electron main process.
 The panel detects Ollama once and offers a one-time choice:
 
 - `Use my existing Ollama` - continue with the existing Ollama endpoint and model, no duplicate download.
-- `Use studyGuide's built-in offline AI` - download the RAM-tier model and use the bundled runtime from then on.
+- `Use Margin's built-in offline AI` - download the RAM-tier model and use the bundled runtime from then on.
 
-The built-in choice is the default. The choice is persisted as `studyguide:offline-runtime` with `bundled` or `ollama`.
+The built-in choice is the default. The choice is persisted as `margin:offline-runtime` with `bundled` or `ollama`.
 
 ### 5.3 Unhealthy Ollama present
 

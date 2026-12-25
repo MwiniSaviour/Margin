@@ -255,7 +255,7 @@ export async function recordStudyActivity(activity: Omit<StudyActivity, "id">) {
     id: "analytics",
     events: [...(Array.isArray(current?.events) ? current.events.filter(isStudyActivity) : []), event].slice(-2000),
   }));
-  const channel = new BroadcastChannel("studyguide:study-changed");
+  const channel = new BroadcastChannel("margin:study-changed");
   channel.postMessage({ analytics: true });
   channel.close();
 }

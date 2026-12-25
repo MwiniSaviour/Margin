@@ -38,7 +38,7 @@ Equilibrium expected returns:
   });
 
   check("inline parentheses, inline dollars and display dollars all render", () => {
-    const html = render(String.raw`Here \(X_i\) is the portstudyguide and $A_i$ is risk aversion.
+    const html = render(String.raw`Here \(X_i\) is the portmargin and $A_i$ is risk aversion.
 
 $$
 \mu=\alpha+\beta x
@@ -46,7 +46,7 @@ $$`);
     assert.equal(mathCount(html), 3);
     assert.equal([...html.matchAll(/class="katex-display"/g)].length, 1);
     assert.match(html, /Here /);
-    assert.match(html, / is the portstudyguide and /);
+    assert.match(html, / is the portmargin and /);
   });
 
   check("currency amounts remain ordinary prose", () => {
@@ -73,7 +73,7 @@ $$`);
       ["[paper][source]\n\n[source]: https://example.test/paper.pdf", "paper"],
       ["<https://example.test/paper.pdf>", "https://example.test/paper.pdf"],
       ["[email](mailto:author@example.test)", "email"],
-      ["[jump](#studyguide-page-9)", "jump"],
+      ["[jump](#margin-page-9)", "jump"],
       ["[(p. 2)](https://example.test/paper.pdf)", "(p. 2)"],
       ["[(p. 2)][source]\n\n[source]: https://example.test/paper.pdf", "(p. 2)"],
     ]) {
@@ -238,7 +238,7 @@ $$`);
   });
 
   check("each streamed prefix of a mixed prose/equation answer renders safely", () => {
-    const text = String.raw`The portstudyguide \(X_i\) has expected return:
+    const text = String.raw`The portmargin \(X_i\) has expected return:
 \[
 \boxed{\mu=\mu_m\beta_m-\frac{\bar d}{a}g}
 \]

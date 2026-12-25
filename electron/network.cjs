@@ -1,6 +1,6 @@
 // A page owns its links, redirects, scripts and DNS names. Its Chromium session gets a private
 // TCP-only SOCKS proxy: Chromium keeps its normal HTTP, TLS/SNI and certificate checks, while
-// studyGuide opens the actual connection to a validated numeric address. No second target DNS lookup.
+// Margin opens the actual connection to a validated numeric address. No second target DNS lookup.
 const net = require("node:net");
 const http = require("node:http");
 const https = require("node:https");
@@ -84,7 +84,7 @@ async function connectPinned({ addresses, route, port }, signal) {
   if (first === "DIRECT") {
     // Node can try both families, but its lookup can return only the addresses approved above.
     const endpoints = addresses.map(address => ({ address, family: net.isIP(address) }));
-    const socket = net.connect({ host: "studyguide-pinned.invalid", port, signal, autoSelectFamily: true,
+    const socket = net.connect({ host: "margin-pinned.invalid", port, signal, autoSelectFamily: true,
       lookup: (_host, options, cb) => options.all ? cb(null, endpoints) : cb(null, endpoints[0].address, endpoints[0].family) });
     await once(socket, "connect");
     return socket;

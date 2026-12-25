@@ -26,6 +26,6 @@ describe("reader error log", () => {
     expect(saved?.message).toBe("listener.remove is not a function");
     expect(saved?.stack).toContain("listener.remove is not a function");
     expect(saved?.componentStack).toBe("in AiPanel");
-    expect(localStorage.getItem("studyguide:last-reader-error")).toContain("listener.remove is not a function");
+    expect(localStorage.getItem("margin:last-reader-error")).toContain("listener.remove is not a function");
   });
 });

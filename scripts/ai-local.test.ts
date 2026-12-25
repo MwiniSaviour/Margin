@@ -447,15 +447,15 @@ describe("offline runtime fallback", () => {
   it("surfaces the precise missing-runtime error through offline status", () => {
     const status = ai.publicOfflineStatus({
       totalRamBytes: 1, model: null, status: { state: "ready" }, phase: "error",
-      error: "Built-in runtime is missing; reinstall studyGuide or switch to existing Ollama",
+      error: "Built-in runtime is missing; reinstall Margin or switch to existing Ollama",
     });
-    expect(status.runtimeError).toBe("Built-in runtime is missing; reinstall studyGuide or switch to existing Ollama");
+    expect(status.runtimeError).toBe("Built-in runtime is missing; reinstall Margin or switch to existing Ollama");
   });
 });
 
 describe("offline runtime binary recovery", () => {
-  const packaged = { path: "C:/app/resources/llama-server/win32-x64/studyguide-runtime.exe", source: "packaged" };
-  const installed = { path: "C:/data/runtime/win32-x64/studyguide-runtime.exe", source: "downloaded" };
+  const packaged = { path: "C:/app/resources/llama-server/win32-x64/margin-runtime.exe", source: "packaged" };
+  const installed = { path: "C:/data/runtime/win32-x64/margin-runtime.exe", source: "downloaded" };
 
   it("uses the packaged binary without downloading when it is present", async () => {
     const resolve = vi.fn(() => packaged);
@@ -466,7 +466,7 @@ describe("offline runtime binary recovery", () => {
   });
 
   it("uses the userData copy when the packaged binary is gone", async () => {
-    const userDataCopy = { path: "C:/data/runtime/win32-x64/studyguide-runtime.exe", source: "userData" };
+    const userDataCopy = { path: "C:/data/runtime/win32-x64/margin-runtime.exe", source: "userData" };
     const resolve = vi.fn(() => userDataCopy);
     const install = vi.fn();
     expect(await ai.resolveOfflineBinary({ resourcesPath: "C:/app/resources", userData: "C:/data", resolve, install }))

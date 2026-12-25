@@ -56,14 +56,14 @@ export function imageRegions(page: PageLike | null | undefined, rotation: number
 /** Draws the image regions of `source` into an overlay canvas inside `host` (removes it if there are none). */
 export function paintImageOverlay(host: Element, source: HTMLCanvasElement, page: PageLike | null | undefined, rotation: number) {
   const coords = page?.imageCoordinates;
-  let overlay = host.querySelector<HTMLCanvasElement>(":scope > canvas.studyguide-image-overlay");
+  let overlay = host.querySelector<HTMLCanvasElement>(":scope > canvas.margin-image-overlay");
   if (!page || !coords || coords.length < 6 || !source.width || !source.height) {
     overlay?.remove();
     return;
   }
   if (!overlay) {
     overlay = document.createElement("canvas");
-    overlay.className = "studyguide-image-overlay";
+    overlay.className = "margin-image-overlay";
     overlay.setAttribute("aria-hidden", "true");
     host.append(overlay);
   }

@@ -127,7 +127,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
   const positionRef = useRef({ x: 0, y: 0 });
   const [position, setPosition] = useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("studyguide:phone-tools-position") ?? "null");
+      const saved = JSON.parse(localStorage.getItem("margin:phone-tools-position") ?? "null");
       if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
         const initial = clampPosition(saved.x, saved.y);
         positionRef.current = initial;
@@ -189,7 +189,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
       drag.current = null;
       suppressClick.current = true;
       if (moved) {
-        localStorage.setItem("studyguide:phone-tools-position", JSON.stringify(positionRef.current));
+        localStorage.setItem("margin:phone-tools-position", JSON.stringify(positionRef.current));
       } else {
         onOpenChange(!open);
       }
@@ -366,9 +366,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         if (!highlighted.length) return false;
         const pending = highlighted.some(node => node.classList.contains("page") && !node.querySelector(".textLayer span"));
         if (pending && !allowFallback) return false;
-        highlighted.forEach(node => node.classList.add(node.classList.contains("page") ? "studyguide-reveal-page" : "studyguide-reveal"));
+        highlighted.forEach(node => node.classList.add(node.classList.contains("page") ? "margin-reveal-page" : "margin-reveal"));
         highlighted[0]?.scrollIntoView({ block: "center", inline: "nearest" });
-        window.setTimeout(() => highlighted.forEach(node => node.classList.remove("studyguide-reveal", "studyguide-reveal-page")), 2400);
+        window.setTimeout(() => highlighted.forEach(node => node.classList.remove("margin-reveal", "margin-reveal-page")), 2400);
         return true;
       };
       if (highlight(false)) return;
@@ -378,8 +378,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         if (highlight(elapsed >= 2400) || elapsed >= 2400) window.clearInterval(timer);
       }, 120);
     };
-    window.addEventListener("studyguide:reveal-text", reveal);
-    return () => window.removeEventListener("studyguide:reveal-text", reveal);
+    window.addEventListener("margin:reveal-text", reveal);
+    return () => window.removeEventListener("margin:reveal-text", reveal);
   }, []);
   useEffect(() => onStoredDataCleared((category, generation) => {
     if (category === "ai") {
@@ -408,23 +408,23 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [pageWords, setPageWords] = useState<number[]>([]);
   const pageWordsRef = useRef<number[]>([]);
   pageWordsRef.current = pageWords;
-  const [targetWpm, setTargetWpm] = useState(() => normalizeTargetWpm(readSetting("studyguide:target-wpm") ?? DEFAULT_TARGET_WPM));
+  const [targetWpm, setTargetWpm] = useState(() => normalizeTargetWpm(readSetting("margin:target-wpm") ?? DEFAULT_TARGET_WPM));
   const [textStatus, setTextStatus] = useState<string | null>(null);
-  const [scanLanguages, setScanLanguages] = useState(() => scanLanguagesFrom(readSetting("studyguide:scan-language")));
+  const [scanLanguages, setScanLanguages] = useState(() => scanLanguagesFrom(readSetting("margin:scan-language")));
   const [pageInput, setPageInput] = useState("1");
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1);
-  const [wheelPaging, setWheelPaging] = useState(() => readSetting("studyguide:wheel-paging") === "1");
+  const [wheelPaging, setWheelPaging] = useState(() => readSetting("margin:wheel-paging") === "1");
   const wheelPagingRef = useRef(wheelPaging);
   wheelPagingRef.current = wheelPaging;
   const [rotation, setRotation] = useState(0);
-  const [sidebar, setSidebar] = useState(() => readSetting("studyguide:sidebar") !== "0" && window.innerWidth > 760);
+  const [sidebar, setSidebar] = useState(() => readSetting("margin:sidebar") !== "0" && window.innerWidth > 760);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const value = Number(readSetting("studyguide:sidebar-width"));
+    const value = Number(readSetting("margin:sidebar-width"));
     return Number.isFinite(value) && value > 0 ? Math.min(480, Math.max(210, value)) : 264;
   });
   const [aiWidth, setAiWidth] = useState(() => {
-    const value = Number(readSetting("studyguide:ai-width"));
+    const value = Number(readSetting("margin:ai-width"));
     return Number.isFinite(value) && value > 0 ? Math.min(720, Math.max(300, value)) : 380;
   });
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
@@ -448,10 +448,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [searchOpen, setSearchOpen] = useState(false);
   const [find, setFind] = useState<FindResult>({ current: 0, total: 0, state: null });
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || "midnight");
-  const [spread, setSpread] = useState(() => readSetting("studyguide:spread") === "1");
+  const [spread, setSpread] = useState(() => readSetting("margin:spread") === "1");
   const spreadRef = useRef(spread);
   spreadRef.current = spread;
-  const [night, setNight] = useState(() => readSetting("studyguide:night") === "1");
+  const [night, setNight] = useState(() => readSetting("margin:night") === "1");
   const [tool, setTool] = useState<Tool>("select");
   const [drawTool, setDrawTool] = useState<"Pen" | Shape>("Pen");
   const [colors, setColors] = useState<Partial<Record<Tool, string>>>({
@@ -509,7 +509,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [dialog, setDialog] = useState<"info" | "shortcuts" | "about" | "url" | "settings" | "ai-settings" | "changelog" | "upgrade" | null>(
     upgradeNotes.length ? "upgrade" : null);
   const [settingsSection, setSettingsSection] = useState<"General" | "Ask AI" | "Pomodoro">("General");
-  // A pasted or dropped link waits in Open from URL, so the user sees where it goes before studyGuide contacts it.
+  // A pasted or dropped link waits in Open from URL, so the user sees where it goes before Margin contacts it.
   const [linkDraft, setLinkDraft] = useState("");
   const [urlCourseId, setUrlCourseId] = useState<string | undefined>();
   const openUrlDialog = (link = "", courseId?: string) => {
@@ -577,7 +577,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, [doc?.id, ocrVersion]);
 
   useLayoutEffect(() => {
-    if (active && window.studyGuideDesktop && !focus && !dialog && !signing && !pending && !imageView) {
+    if (active && window.marginDesktop && !focus && !dialog && !signing && !pending && !imageView) {
       return trackTitlebar(headerRef.current!);
     }
   }, [active, doc, focus, dialog, signing, pending, imageView]);
@@ -702,7 +702,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   preferencesRef.current = { sidebar, spread };
 
   useLayoutEffect(() => tabs.markDirty(tabKey, unsaved), [tabs, tabKey, unsaved]);
-  useEffect(() => { window.dispatchEvent(new Event("studyguide:tab-visibility")); }, [active]);
+  useEffect(() => { window.dispatchEvent(new Event("margin:tab-visibility")); }, [active]);
 
   const toastTimer = useRef(0);
   const flash = useCallback((msg: string, ms = 2200) => {
@@ -727,7 +727,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       annotationEditorMode: AnnotationEditorType.NONE,
       annotationEditorHighlightColors: HIGHLIGHTS.map((c) => `${c.name.toLowerCase()}=${c.hex}`).join(","),
       // Records where images are drawn (used to keep them true to color in night reading). The huge
-      // minimum size turns off pdf.js's own right-click image targets, which studyGuide doesn't use.
+      // minimum size turns off pdf.js's own right-click image targets, which Margin doesn't use.
       imagesRightClickMinSize: 1e9,
     });
     trackPageImages(eventBus);
@@ -934,7 +934,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         }
 
         // Recognized text for scans plugs into pdf.js page by page; it must be in place before the viewer asks for text.
-        // Password-protected documents keep theirs in memory only, like everything else studyGuide doesn't store for them.
+        // Password-protected documents keep theirs in memory only, like everything else Margin doesn't store for them.
         const session = new OcrSession(pdf, password ? null : id, scanLanguages);
         await restoreForOpen(session, signal);
         ocrRef.current?.destroy();
@@ -942,7 +942,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         setOcr(session);
 
         const prev = docRef.current;
-        // Password-protected documents aren't stored by studyGuide (same rule as Recent).
+        // Password-protected documents aren't stored by Margin (same rule as Recent).
         const reading = previous ? markupRef.current!.state : undefined;
         if (reading?.bookmarkedPages && exportedPages) {
           const bookmarks = new Set(reading.bookmarkedPages);
@@ -963,7 +963,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         navigationRef.current!.reset();
         prev?.pdf.loadingTask.destroy();
 
-        // Markup is saved automatically; only documents studyGuide can't store count as having unsaved changes.
+        // Markup is saved automatically; only documents Margin can't store count as having unsaved changes.
         (pdf.annotationStorage as { onSetModified: unknown }).onSetModified = () => {
           if (docRef.current === next && !persistRef.current) markDirty();
         };
@@ -986,7 +986,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         setPending(null);
         setSearchOpen(false);
         setFind({ current: 0, total: 0, state: null });
-        document.title = `${name} — studyGuide`;
+        document.title = `${name} — Margin`;
 
         setLoading(false);
         // Password-protected documents stay out of Recent: it would keep their bytes and a page-1
@@ -1042,7 +1042,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, [beginOpen, openBytes, tabs, tabKey]);
 
   const openFiles = useCallback((files: ArrayLike<File>, courseId?: string) => {
-    tabs.open(Array.from(files, file => sourceForFile(file, !!window.studyGuideDesktop, courseId)));
+    tabs.open(Array.from(files, file => sourceForFile(file, !!window.marginDesktop, courseId)));
   }, [tabs]);
 
   useEffect(() => {
@@ -1062,7 +1062,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           course.documents.some(item => item.id === document.id) ? course :
           { ...course, documents: [...course.documents, document] }),
       }));
-      const channel = new BroadcastChannel("studyguide:study-changed");
+      const channel = new BroadcastChannel("margin:study-changed");
       channel.postMessage({});
       channel.close();
     } catch {
@@ -1074,7 +1074,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = true;
-    input.accept = window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx";
+    input.accept = window.marginDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.docx,.pptx";
     input.onchange = () => { if (input.files?.length) openFiles(input.files); };
     input.click();
   }, [openFiles]);
@@ -1088,10 +1088,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       setToast(`Opening ${host}…`);
       try {
         let file: { name: string; data: Uint8Array } | null;
-        if (window.studyGuideDesktop) {
+        if (window.marginDesktop) {
           // Closing the tab or opening something else stops the download in the desktop shell too,
           // which otherwise keeps every other link waiting until it gives up.
-          const desktop = window.studyGuideDesktop;
+          const desktop = window.marginDesktop;
           const request = crypto.randomUUID();
           const stop = () => { void desktop.cancelFetchPdf(request).catch(() => {}); };
           signal.addEventListener("abort", stop, { once: true });
@@ -1135,7 +1135,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     try {
       const res = await fetch(`${import.meta.env.BASE_URL}sample.pdf`, { signal });
       const data = await readPdfResponse(res, signal);
-      if (!signal.aborted) await openBytes("studyGuide sample.pdf", data, undefined, signal);
+      if (!signal.aborted) await openBytes("Margin sample.pdf", data, undefined, signal);
     } catch {
       if (!signal.aborted) { setLoading(false); tabs.failed(tabKey); setError("Couldn't open the sample document."); }
     }
@@ -1177,7 +1177,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const v = viewerRef.current!;
     const next = !spread;
     setSpread(next);
-    writeSetting("studyguide:spread", next ? "1" : "0");
+    writeSetting("margin:spread", next ? "1" : "0");
     if (!v.pdfDocument) return;
     const value = v.currentScaleValue;
     v.spreadMode = next ? SpreadMode.ODD : SpreadMode.NONE;
@@ -1317,7 +1317,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       if (toolRef.current !== "select" || e.button !== 0) return;
       const current = document.getSelection();
       if (current && !current.isCollapsed) return;
-      if ((e.target as HTMLElement).closest("a, .annotationCommentButton, .studyguide-content-layer, .stampEditor")) return;
+      if ((e.target as HTMLElement).closest("a, .annotationCommentButton, .margin-content-layer, .stampEditor")) return;
       const hit = markupRef.current?.markAt(e.clientX, e.clientY);
       if (!hit) return setHighlightMenu(null);
       const stage = container.parentElement!.getBoundingClientRect();
@@ -1341,7 +1341,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     if (!container) return;
     const onClick = (e: MouseEvent) => {
       setImageMenu(null);
-      if ((e.target as Element).closest(".studyguide-content-layer, .stampEditor")) return;
+      if ((e.target as Element).closest(".margin-content-layer, .stampEditor")) return;
       if (toolRef.current !== "select" || e.button !== 0) return;
       const current = document.getSelection();
       if (current && !current.isCollapsed) return;
@@ -1555,7 +1555,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     return () => observer.disconnect();
   }, [container]);
 
-  // pdf.js shows a small note button on highlights that have a note; open studyGuide's note box from it.
+  // pdf.js shows a small note button on highlights that have a note; open Margin's note box from it.
   useEffect(() => {
     if (!container) return;
     const onClick = (e: MouseEvent) => {
@@ -1599,7 +1599,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       if (docRef.current !== doc) return null;
       const unrendered = await markupRef.current!.unrenderedMarks(doc.pdf);
       for (const data of unrendered) {
-        const key = `pdfjs_internal_editor_studyguide-unrendered-${keys.length}`;
+        const key = `pdfjs_internal_editor_margin-unrendered-${keys.length}`;
         storage.setValue(key, data);
         keys.push(key);
       }
@@ -1705,7 +1705,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const persistEdit = async (previous: OpenDoc, bytes: Uint8Array, change: PdfChange) => {
     const current = docRef.current;
-    const desktop = window.studyGuideDesktop;
+    const desktop = window.marginDesktop;
     if (!current || current.sourceId !== (previous.sourceId ?? previous.id)) return;
     if (!previous.sourcePathToken || !desktop?.saveDocument) return;
     const changes = changesForCopy(previous, previous.pdf.annotationStorage.size > 0);
@@ -1748,7 +1748,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       if (!source) return;
       const copy = await currentBytes(source);
       if (!copy || docRef.current !== source) return;
-      if (!window.studyGuideDesktop) { printPdfBytes(copy.bytes); return; }
+      if (!window.marginDesktop) { printPdfBytes(copy.bytes); return; }
       const snapshot = await loadPdf(copy.bytes, opening.current!.signal, source.password);
       if (docRef.current !== source) { void snapshot.loadingTask.destroy(); return; }
       setPrintCopy({ pdf: snapshot, bytes: copy.bytes, page: organizedPage(page), name: source.name });
@@ -1771,7 +1771,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           frame.contentWindow?.print();
         } catch {
           // The desktop shell denies blob: pop-ups, so a saved copy is the working fallback there.
-          if (window.studyGuideDesktop) { saveBytes(bytes); flash("Couldn't print — saved a copy instead"); }
+          if (window.marginDesktop) { saveBytes(bytes); flash("Couldn't print — saved a copy instead"); }
           else window.open(url, "_blank");
         }
       }, 250);
@@ -1805,8 +1805,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           const signal = beginOpen();
           setLoading(true); setError(null); setToast(`Converting ${source.name} to PDF…`);
           try {
-            const converted = source.file && window.studyGuideDesktop
-              ? await window.studyGuideDesktop.openDocument(source.file)
+            const converted = source.file && window.marginDesktop
+              ? await window.marginDesktop.openDocument(source.file)
               : await convertDocx(source.file, signal);
             if (signal.aborted) return;
             setToast(null);
@@ -1859,25 +1859,25 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, [tabs, tabKey, openBytes, openBlob, openSample, openUrl, beginOpen, flash, attachToCourse]);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
-      if (event.key === "studyguide:theme" && ["light", "dark", "porcelain", "midnight"].includes(event.newValue ?? "")) {
+      if (event.key === "margin:theme" && ["light", "dark", "porcelain", "midnight"].includes(event.newValue ?? "")) {
         document.documentElement.dataset.theme = event.newValue!; setTheme(event.newValue!);
       }
-      if (event.key === "studyguide:night") setNight(event.newValue === "1");
-      if (event.key === "studyguide:wheel-paging") setWheelPaging(event.newValue === "1");
-      if (event.key === "studyguide:scan-language" || event.key === null) setScanLanguages(scanLanguagesFrom(event.newValue));
+      if (event.key === "margin:night") setNight(event.newValue === "1");
+      if (event.key === "margin:wheel-paging") setWheelPaging(event.newValue === "1");
+      if (event.key === "margin:scan-language" || event.key === null) setScanLanguages(scanLanguagesFrom(event.newValue));
     };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
-  useEffect(() => { if (active) window.studyGuideDesktop?.setTheme(theme); }, [active, theme]);
+  useEffect(() => { if (active) window.marginDesktop?.setTheme(theme); }, [active, theme]);
   // The update banner appears once a new version has been downloaded (the status reports that right away too).
-  useEffect(() => window.studyGuideDesktop?.onUpdateStatus((status) => {
+  useEffect(() => window.marginDesktop?.onUpdateStatus((status) => {
     if (status.state === "ready" && status.version) setUpdateVersion(status.version);
   }), []);
 
   const setThemeTo = (next: "light" | "dark" | "porcelain" | "midnight") => {
     document.documentElement.dataset.theme = next;
-    writeSetting("studyguide:theme", next);
+    writeSetting("margin:theme", next);
     setTheme(next);
   };
 
@@ -1904,9 +1904,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
-  useEffect(() => { writeSetting("studyguide:sidebar", sidebar ? "1" : "0"); }, [sidebar]);
+  useEffect(() => { writeSetting("margin:sidebar", sidebar ? "1" : "0"); }, [sidebar]);
   const setNightTo = (next: boolean) => {
-    if (!writeSetting("studyguide:night", next ? "1" : "0")) flash("PDF dark mode changed, but couldn't save the preference.");
+    if (!writeSetting("margin:night", next ? "1" : "0")) flash("PDF dark mode changed, but couldn't save the preference.");
     setNight(next);
   };
 
@@ -1922,7 +1922,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         if (e.defaultPrevented) return;
         if (typing || signing || pending || imageView || printCopy || document.querySelector('[aria-modal="true"]')) {
           // Chromium can leave the web reader here; macOS uses Option+arrow for native text editing.
-          if (!IS_MAC && !window.studyGuideDesktop) e.preventDefault();
+          if (!IS_MAC && !window.marginDesktop) e.preventDefault();
         } else if (docRef.current) {
           e.preventDefault();
           if (e.key === "ArrowLeft") navigationRef.current?.back();
@@ -1972,7 +1972,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       } else if (mod && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen(true);
-        requestAnimationFrame(() => document.getElementById("studyguide-search")?.focus());
+        requestAnimationFrame(() => document.getElementById("margin-search")?.focus());
       } else if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
         download();
@@ -2056,12 +2056,12 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     if (signing || dialog || pending || imageView || printCopy || document.querySelector('[aria-modal="true"]')) return;
     void print();
   };
-  useEffect(() => window.studyGuideDesktop?.onMenuCommand?.((command) => menuCommandRef.current(command)), []);
+  useEffect(() => window.marginDesktop?.onMenuCommand?.((command) => menuCommandRef.current(command)), []);
 
   // ── Drag & drop anywhere ────────────────────────────────────────────
   useEffect(() => {
     let depth = 0;
-    let internal = false; // dragging text or images from inside studyGuide isn't an "open" gesture
+    let internal = false; // dragging text or images from inside Margin isn't an "open" gesture
     const hasFiles = (e: DragEvent) => {
       const types = e.dataTransfer?.types ?? [];
       return !internal && (types.includes("Files") || types.includes("text/uri-list") || types.includes("text/plain"));
@@ -2212,7 +2212,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         folder: { name: selection.name, tree: toTree(selection.tree) },
       } : course),
     }));
-    const channel = new BroadcastChannel("studyguide:study-changed");
+    const channel = new BroadcastChannel("margin:study-changed");
     channel.postMessage({});
     channel.close();
     return { imported: documents.length, skipped: files.length - documents.length };
@@ -2223,7 +2223,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       ...workspace,
       courses: workspace.courses.map(course => course.id === courseId ? update(course) : course),
     })).then(() => {
-      const channel = new BroadcastChannel("studyguide:study-changed");
+      const channel = new BroadcastChannel("margin:study-changed");
       channel.postMessage({});
       channel.close();
     }).catch(() => setError("Couldn't save that course change. Try again."));
@@ -2253,7 +2253,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       window.removeEventListener("pointermove", move);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
-      writeSetting(side === "left" ? "studyguide:sidebar-width" : "studyguide:ai-width", String(Math.round(next)));
+      writeSetting(side === "left" ? "margin:sidebar-width" : "margin:ai-width", String(Math.round(next)));
     };
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
@@ -2277,7 +2277,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     <div
       className="app"
       data-library={!doc || undefined}
-      data-platform={window.studyGuideDesktop?.platform}
+      data-platform={window.marginDesktop?.platform}
       data-focus={focus || undefined}
       data-sidebar={(sidebar && !!doc && !focus) || undefined}
       data-night={night || undefined}
@@ -2289,9 +2289,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     >
       <header className="topbar" ref={headerRef}>
         <div className="topbar-left">
-          <button className="brand" onClick={doc ? () => tabs.library() : undefined} title={doc ? "Back to library" : "studyGuide"}>
+          <button className="brand" onClick={doc ? () => tabs.library() : undefined} title={doc ? "Back to library" : "Margin"}>
             <img className="brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />
-            <span className="brand-name">studyGuide</span>
+            <span className="brand-name">Margin</span>
           </button>
           {doc && (
             <>
@@ -2371,7 +2371,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                 : []),
               { kind: "action", icon: "settings", label: "Settings", shortcut: keys("Ctrl ,"), onSelect: () => { setSettingsSection("General"); setDialog("settings"); } },
               { kind: "action", icon: "keyboard", label: "Keyboard shortcuts", shortcut: "?", onSelect: () => setDialog("shortcuts") },
-              { kind: "action", icon: "info", label: "About studyGuide", onSelect: () => setDialog("about") },
+              { kind: "action", icon: "info", label: "About Margin", onSelect: () => setDialog("about") },
             ]}
           />
         </div>
@@ -2448,7 +2448,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         {doc && sidebar && !focus && (
           <div className="panel-resizer left" role="separator" aria-orientation="vertical"
             aria-label="Resize document panel" onPointerDown={event => beginPanelResize("left", event)}
-            onDoubleClick={() => { setSidebarWidth(264); writeSetting("studyguide:sidebar-width", "264"); }} />
+            onDoubleClick={() => { setSidebarWidth(264); writeSetting("margin:sidebar-width", "264"); }} />
         )}
 
         <main className="stage">
@@ -2459,7 +2459,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           <div ref={containerRef} className="viewer-container" tabIndex={-1}
             data-reading-progress={doc && numPages > 0 || undefined}
             onInput={event => {
-              // Form values live in the PDF until a copy is saved. studyGuide only auto-saves its own markup.
+              // Form values live in the PDF until a copy is saved. Margin only auto-saves its own markup.
               if ((event.target as HTMLElement).closest(".annotationLayer :is(input, textarea, select)")) markDirty();
             }}>
             <div ref={innerRef} className="pdfViewer" />
@@ -2676,7 +2676,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         {doc && aiOpen && !focus && (
           <div className="panel-resizer right" role="separator" aria-orientation="vertical"
             aria-label="Resize Ask AI panel" onPointerDown={event => beginPanelResize("right", event)}
-            onDoubleClick={() => { setAiWidth(380); writeSetting("studyguide:ai-width", "380"); }} />
+            onDoubleClick={() => { setAiWidth(380); writeSetting("margin:ai-width", "380"); }} />
         )}
         {doc && aiOpen && !focus && (
           <AiPanel
@@ -2716,7 +2716,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   onOpenCourseLink={openCourseLink}
   onOpenSettings={() => { setSettingsSection("General"); setDialog("settings"); }}
         onQuickAdd={pickFile}
-        onSample={() => tabs.open([{ kind: "sample", name: "studyGuide sample.pdf" }])} loading={loading} />}
+        onSample={() => tabs.open([{ kind: "sample", name: "Margin sample.pdf" }])} loading={loading} />}
 
       {loading && doc && <div className="loading-bar" />}
 
@@ -2747,18 +2747,18 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         theme={theme} onTheme={setThemeTo} night={night} onNight={setNightTo}
         scanLanguages={scanLanguages} onScanLanguages={next => {
           setScanLanguages(next);
-          try { localStorage.setItem("studyguide:scan-language", next.join("+")); }
+          try { localStorage.setItem("margin:scan-language", next.join("+")); }
           catch { flash("Scan languages changed, but couldn't save the preference."); }
         }}
         wheelPaging={wheelPaging} onWheelPaging={(next) => {
           setWheelPaging(next);
-          try { localStorage.setItem("studyguide:wheel-paging", next ? "1" : "0"); }
+          try { localStorage.setItem("margin:wheel-paging", next ? "1" : "0"); }
           catch { flash("Page scrolling changed, but couldn't save the preference."); }
         }}
         targetWpm={targetWpm} onTargetWpm={next => {
           const saved = normalizeTargetWpm(next);
           setTargetWpm(saved);
-          if (!writeSetting("studyguide:target-wpm", String(saved))) flash("Target reading rate changed, but couldn't save the preference.");
+          if (!writeSetting("margin:target-wpm", String(saved))) flash("Target reading rate changed, but couldn't save the preference.");
         }}
         onOpenChangelog={() => setDialog("changelog")} onClose={() => setDialog(null)} />}
       {/* Closing goes back to Settings, where the changelog is opened from. */}
@@ -2805,13 +2805,13 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       {updateVersion && (
         <div className="update-card" role="status">
           <div>
-            <strong>studyGuide {updateVersion} is ready</strong>
+            <strong>Margin {updateVersion} is ready</strong>
             <span>Restart to update. Installation on close follows your auto-update setting.</span>
           </div>
           <button
             className="btn primary"
             onClick={() => {
-              window.studyGuideDesktop?.installUpdate();
+              window.marginDesktop?.installUpdate();
             }}
           >
             Restart

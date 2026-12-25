@@ -11,7 +11,7 @@ const { publish } = require("../electron/word-publish.cjs");
 const { systemPowerShell } = require("../electron/windows-powershell.cjs");
 
 async function folder(t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studyguide-word-test-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "margin-word-test-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -19,7 +19,7 @@ async function folder(t) {
 test("only the exact source and PDF can reuse an export", async (t) => {
   const root = await folder(t);
   const word = path.join(root, "Report.docx"), ready = path.join(root, "ready.pdf");
-  const data = Buffer.from("studyguide PDF");
+  const data = Buffer.from("margin PDF");
   await fs.writeFile(word, "original");
   await fs.writeFile(ready, data, { mode: 0o600 });
   if (process.platform === "darwin") execFileSync("/bin/chmod", ["+a", "everyone allow read", ready]);
@@ -36,9 +36,9 @@ test("only the exact source and PDF can reuse an export", async (t) => {
   assert.deepEqual(await fs.readFile(output), data);
   if (process.platform === "win32") {
     const acl = execFileSync(systemPowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
-      "$acl = [IO.File]::GetAccessControl($env:STUDYGUIDE_FILE); $id = [Security.Principal.WindowsIdentity]::GetCurrent().User; " +
+      "$acl = [IO.File]::GetAccessControl($env:MARGIN_FILE); $id = [Security.Principal.WindowsIdentity]::GetCurrent().User; " +
       "$acl.AreAccessRulesProtected -and ($acl.Access.Count -eq 1) -and ($acl.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -eq $id)"],
-      { env: { ...process.env, STUDYGUIDE_FILE: output }, encoding: "utf8", windowsHide: true });
+      { env: { ...process.env, MARGIN_FILE: output }, encoding: "utf8", windowsHide: true });
     assert.equal(acl.trim(), "True");
   } else {
     assert.equal((await fs.stat(output)).mode & 0o777, 0o600);

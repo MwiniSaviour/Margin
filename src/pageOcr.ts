@@ -205,7 +205,7 @@ export function recognizeScannedPages(bus: EventBus, viewer: PDFViewer, language
     updateStatus();
     schedule();
   }, { signal });
-  window.addEventListener("studyguide:tab-visibility", schedule, { signal });
+  window.addEventListener("margin:tab-visibility", schedule, { signal });
   const stop = () => {
     controller.abort();
     window.clearTimeout(timer);

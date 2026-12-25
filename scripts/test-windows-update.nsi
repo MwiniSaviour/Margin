@@ -2,7 +2,7 @@
 Unicode true
 RequestExecutionLevel user
 SilentInstall silent
-Name "studyGuide update test"
+Name "Margin update test"
 OutFile "${OUTFILE}"
 !include LogicLib.nsh
 !include "..\build\installer.nsh"

@@ -473,7 +473,7 @@ function Thumbnails({ pdf, page, rotation, onSelect, rows, activeKey, picks, onM
   bookmarkedOnly?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
-  const dragType = `application/x-studyguide-page-${pdf.loadingTask.docId.toLowerCase()}`;
+  const dragType = `application/x-margin-page-${pdf.loadingTask.docId.toLowerCase()}`;
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [sizes, setSizes] = useState<(PageSize | undefined)[] | null>(null);
   const [range, setRange] = useState({ start: 0, end: 12 });

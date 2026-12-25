@@ -79,7 +79,7 @@ function markString(m: WrappedPdfiumModule, mark: number, key: string, scratch: 
 function lineForm(m: WrappedPdfiumModule, obj: number, index: number, box: number[], ptr: number): EditTarget | undefined {
   for (let i = 0; i < m.FPDFPageObj_CountMarks(obj); i++) {
     const mark = m.FPDFPageObj_GetMark(obj, i);
-    const metadata = markString(m, mark, "StudyGuideArabicLine", ptr);
+    const metadata = markString(m, mark, "MarginArabicLine", ptr);
     if (!metadata) continue;
     let data;
     try { data = JSON.parse(metadata); } catch { continue; }
@@ -265,7 +265,7 @@ async function replaceArabic(m: WrappedPdfiumModule, doc: number, page: number, 
           const view = new DataView(logical.buffer);
           view.setUint16(0, 0xfeff);
           for (let i = 0; i < text.length; i++) view.setUint16(2+i*2, text.charCodeAt(i));
-          const tagged = mark && m.FPDFPageObjMark_SetStringParam(doc, form, mark, "StudyGuideArabicLine", metadata)
+          const tagged = mark && m.FPDFPageObjMark_SetStringParam(doc, form, mark, "MarginArabicLine", metadata)
             && buffer(m, logical.length, ptr => {
               m.pdfium.HEAPU8.set(logical,ptr);
               return m.FPDFPageObjMark_SetBlobParam(doc,form,mark,"ActualText",ptr,logical.length);

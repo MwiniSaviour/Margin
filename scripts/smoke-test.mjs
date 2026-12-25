@@ -32,14 +32,14 @@ async function waitForReader(page, name) {
   }, name, { timeout: 30_000 });
 }
 
-// The window stays hidden so a local run doesn't pop up over other work; STUDYGUIDE_SMOKE_SHOW=1 shows it.
-const env = { ...process.env, STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-smoke-")),
-  STUDYGUIDE_TEST_HIDDEN: process.env.STUDYGUIDE_SMOKE_SHOW === "1" ? "0" : "1" };
+// The window stays hidden so a local run doesn't pop up over other work; MARGIN_SMOKE_SHOW=1 shows it.
+const env = { ...process.env, MARGIN_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "margin-smoke-")),
+  MARGIN_TEST_HIDDEN: process.env.MARGIN_SMOKE_SHOW === "1" ? "0" : "1" };
 delete env.ELECTRON_RUN_AS_NODE;
 const executablePath = electronPath(env);
 // Containers often run as root, where Chromium's sandbox can't start. The made-up names stand in for web addresses
 // that lead to this computer (see the local network checks below).
-const args = [root, "--mute-audio", "--host-resolver-rules=MAP studyguide-local.test 127.0.0.1, MAP studyguide-rebind.test 127.0.0.1, MAP studyguide-pinned.test 127.0.0.2",
+const args = [root, "--mute-audio", "--host-resolver-rules=MAP margin-local.test 127.0.0.1, MAP margin-rebind.test 127.0.0.1, MAP margin-pinned.test 127.0.0.2",
   ...(process.platform === "linux" && process.getuid?.() === 0 ? ["--no-sandbox"] : [])];
 
 // The smallest .docx Word opens: one paragraph of `text`.
@@ -61,7 +61,7 @@ const app = await electron.launch({ executablePath, args, env, timeout: 60_000 }
 const failures = [];
 // A hidden run has to stay out of the way on macOS too: no Dock icon, never the app in front, no window on a display.
 async function checkStaysHidden() {
-  if (process.platform !== "darwin" || env.STUDYGUIDE_TEST_HIDDEN !== "1") return;
+  if (process.platform !== "darwin" || env.MARGIN_TEST_HIDDEN !== "1") return;
   const seen = await app.evaluate(({ app, BrowserWindow, screen }) => {
     const displays = screen.getAllDisplays().map((display) => display.bounds);
     const onDisplay = ({ x, y, width, height }) => displays.some((d) => x < d.x + d.width && x + width > d.x && y < d.y + d.height && y + height > d.y);
@@ -69,7 +69,7 @@ async function checkStaysHidden() {
       onScreen: BrowserWindow.getAllWindows().filter((w) => w.isVisible() && onDisplay(w.getBounds())).length };
   });
   assert.deepEqual(seen, { dockIcon: false, inFront: false, onScreen: 0 }, "the hidden test run showed up on macOS");
-  // The Dock makes room for an ordinary app as it starts, before studyGuide can say otherwise, so the run has to have
+  // The Dock makes room for an ordinary app as it starts, before Margin can say otherwise, so the run has to have
   // started from an app that macOS treats as an agent (see electron-path.mjs).
   const plist = path.join(await app.evaluate(() => process.execPath), "..", "..", "Info.plist");
   assert.equal(spawnSync("/usr/bin/plutil", ["-extract", "LSUIElement", "raw", plist], { encoding: "utf8" }).stdout.trim(), "true",
@@ -92,22 +92,22 @@ try {
   const whatsNew = page.getByRole("dialog", { name: "What's new" });
   const installed = await app.evaluate(({ app }) => app.getVersion());
   assert.equal(await whatsNew.count(), 0, "a fresh install opens straight to the library");
-  assert.equal(await page.evaluate(() => localStorage.getItem("studyguide:last-opened-version")), installed);
+  assert.equal(await page.evaluate(() => localStorage.getItem("margin:last-opened-version")), installed);
 
-  // An older profile has a sidebar preference but has never recorded its studyGuide version.
-  await page.evaluate(() => localStorage.removeItem("studyguide:last-opened-version"));
+  // An older profile has a sidebar preference but has never recorded its Margin version.
+  await page.evaluate(() => localStorage.removeItem("margin:last-opened-version"));
   await page.reload();
-  await whatsNew.getByRole("heading", { name: "studyGuide " + installed, exact: true }).waitFor();
+  await whatsNew.getByRole("heading", { name: "Margin " + installed, exact: true }).waitFor();
   assert.equal(await whatsNew.locator("section").count(), 1);
   assert.ok(await whatsNew.getByRole("listitem").count() > 0);
   await whatsNew.getByRole("button", { name: "Done" }).click();
   assert.equal(await page.getByRole("dialog").count(), 0);
 
-  await page.evaluate(() => localStorage.setItem("studyguide:last-opened-version", "1.13.1"));
+  await page.evaluate(() => localStorage.setItem("margin:last-opened-version", "1.13.1"));
   await page.reload();
-  await whatsNew.getByRole("heading", { name: "studyGuide 1.14.0", exact: true }).waitFor();
-  assert.equal(await whatsNew.locator("h3").first().textContent(), "studyGuide " + installed);
-  assert.equal(await whatsNew.getByRole("heading", { name: "studyGuide 1.13.1", exact: true }).count(), 0);
+  await whatsNew.getByRole("heading", { name: "Margin 1.14.0", exact: true }).waitFor();
+  assert.equal(await whatsNew.locator("h3").first().textContent(), "Margin " + installed);
+  assert.equal(await whatsNew.getByRole("heading", { name: "Margin 1.13.1", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
   assert.equal(await page.getByRole("dialog").count(), 0);
   await page.reload();
@@ -123,10 +123,10 @@ try {
   // The list of matching pages quotes each page's first match. The words it marks are the ones searched for,
   // also when the match sits many lines down the page. (Text with ligatures is checked at the end.)
   await page.getByRole("button", { name: /^Search/ }).click();
-  await page.getByLabel("Find in document").fill("studyGuide");
+  await page.getByLabel("Find in document").fill("Margin");
   const quoted = page.locator(".search-result-list mark");
   await quoted.nth(3).waitFor();
-  assert.deepEqual((await quoted.allTextContents()).map((text) => text.toLowerCase()), ["studyguide", "studyguide", "studyguide", "studyguide"]);
+  assert.deepEqual((await quoted.allTextContents()).map((text) => text.toLowerCase()), ["margin", "margin", "margin", "margin"]);
   await page.getByLabel("Find in document").press("Escape");
   console.log("ok  search results mark the words that were searched for");
 
@@ -137,8 +137,8 @@ try {
   });
   const before = await layout();
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "About studyGuide" }).click();
-  await page.getByRole("dialog", { name: "About studyGuide" }).waitFor();
+  await page.getByRole("menuitem", { name: "About Margin" }).click();
+  await page.getByRole("dialog", { name: "About Margin" }).waitFor();
   await page.keyboard.press("r");
   await page.keyboard.press("2");
   await page.waitForTimeout(200);
@@ -151,7 +151,7 @@ try {
   await offlinePanel.getByText("Ask AI runs on this device").waitFor();
   assert.equal(await offlinePanel.getByRole("combobox", { name: "AI provider" }).count(), 0);
   await offlinePanel.getByRole("button", { name: "Close Ask AI" }).click();
-  await page.evaluate(() => localStorage.setItem("studyguide:ai-mode", "online"));
+  await page.evaluate(() => localStorage.setItem("margin:ai-mode", "online"));
   console.log("ok  Ask AI opens offline with local setup and no cloud provider");
   await checkOpenRouter(app, page);
   await checkGemini(app, page);
@@ -167,11 +167,11 @@ try {
   assert.equal(await page.locator(".document-tabs").count(), 0);
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /New tab/ }).click();
-  await docs.getByRole("tab", { name: "studyGuide sample.pdf" }).waitFor();
+  await docs.getByRole("tab", { name: "Margin sample.pdf" }).waitFor();
   assert.equal(await docs.getByRole("tab").count(), 1);
   assert.equal(await docs.getByRole("tab", { name: "Library" }).count(), 0);
-  await docs.getByRole("tab", { name: "studyGuide sample.pdf" }).click();
-  await page.locator(".doc-title", { hasText: "studyGuide sample.pdf" }).waitFor();
+  await docs.getByRole("tab", { name: "Margin sample.pdf" }).click();
+  await page.locator(".doc-title", { hasText: "Margin sample.pdf" }).waitFor();
   assert.equal(await page.locator(".document-tabs").count(), 0);
   console.log("ok  the library is the main page and the tab strip only shows documents");
 
@@ -213,19 +213,19 @@ try {
   console.log("ok  Bookmarked filters the sidebar, jumps to the original page, and updates as bookmarks are removed");
 
   const saveCopy = async (name) => {
-    const file = path.join(env.STUDYGUIDE_TEST_USER_DATA, name);
+    const file = path.join(env.MARGIN_TEST_USER_DATA, name);
     await app.evaluate(({ session }, file) => {
-      globalThis.studyguideCopySaved = new Promise((resolve) => session.defaultSession.once("will-download", (_event, item) => {
+      globalThis.marginCopySaved = new Promise((resolve) => session.defaultSession.once("will-download", (_event, item) => {
         item.setSavePath(file);
         item.once("done", (_done, state) => resolve(state));
       }));
     }, file);
     await page.keyboard.press("ControlOrMeta+s");
-    assert.equal(await app.evaluate(() => globalThis.studyguideCopySaved), "completed");
+    assert.equal(await app.evaluate(() => globalThis.marginCopySaved), "completed");
     return readFileSync(file, "latin1");
   };
 
-  // A signature remembered by an earlier studyGuide can be used alongside a newly captured one.
+  // A signature remembered by an earlier Margin can be used alongside a newly captured one.
   const photos = await page.evaluate(() => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 600, height: 200 });
     const g = canvas.getContext("2d");
@@ -237,7 +237,7 @@ try {
     g.bezierCurveTo(150, 10, 250, 190, 350, 60);
     g.stroke();
     const initials = canvas.toDataURL();
-    localStorage.setItem("studyguide:signature", JSON.stringify({ url: initials, width: canvas.width, height: canvas.height }));
+    localStorage.setItem("margin:signature", JSON.stringify({ url: initials, width: canvas.width, height: canvas.height }));
     g.lineTo(560, 120);
     g.stroke();
     return { initials, fullName: canvas.toDataURL() };
@@ -385,18 +385,18 @@ try {
     window.restoreConfirm = () => { window.confirm = original; };
   });
   await app.evaluate(({ BrowserWindow }, bytes) => BrowserWindow.getAllWindows()[0].webContents.send(
-    "studyguide:open-file", { name: "Another.pdf", data: Buffer.from(bytes) }), Array.from(other));
+    "margin:open-file", { name: "Another.pdf", data: Buffer.from(bytes) }), Array.from(other));
   await page.locator(".textLayer span:not(.markedContent)").first().waitFor();
   await docs.getByRole("tab", { name: "Another.pdf", selected: true }).waitFor();
   assert.equal(await page.locator(".stampEditor").count(), 0);
-  await select("studyGuide sample.pdf");
+  await select("Margin sample.pdf");
   assert.equal(await page.getByLabel("Page number", { exact: true }).inputValue(), "2");
   await page.getByTitle("Previous page").click();
   await page.locator(".stampEditor").first().waitFor();
   assert.equal(await page.locator(".stampEditor").count(), 3);
   assert.deepEqual(await page.window.evaluate(() => window.tabPrompts), []);
   await select("Another.pdf");
-  const closeSigned = docs.getByRole("button", { name: "Close studyGuide sample.pdf, unsaved changes" });
+  const closeSigned = docs.getByRole("button", { name: "Close Margin sample.pdf, unsaved changes" });
   await closeSigned.click();
   assert.equal(await docs.getByRole("tab").count(), 2);
   await closeSigned.click();
@@ -588,7 +588,7 @@ try {
   // highlight always lands in the gap.
   await page.evaluate(() => {
     const post = Worker.prototype.postMessage;
-    window.studyguidePostMessage = post;
+    window.marginPostMessage = post;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.action !== "GetAnnotations") return post.call(this, message, ...rest);
       setTimeout(() => post.call(this, message, ...rest), 2500);
@@ -606,7 +606,7 @@ try {
   await page.locator(".selection-popover").waitFor();
   await page.getByRole("button", { name: "Highlight yellow" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".highlightEditor").length === 4, null, { timeout: 15_000 });
-  await page.evaluate(() => { Worker.prototype.postMessage = window.studyguidePostMessage; });
+  await page.evaluate(() => { Worker.prototype.postMessage = window.marginPostMessage; });
   await page.evaluate(() => document.querySelector('.page[data-page-number="1"]').scrollIntoView());
   await page.waitForTimeout(800);
   const firstPageMarks = '.page[data-page-number="1"] .annotationEditorLayer [id^="pdfjs_internal_editor_"]';
@@ -630,16 +630,16 @@ try {
   await page.getByRole("button", { name: /Sample document/ }).click();
   await page.locator(".textLayer span:not(.markedContent)").first().waitFor({ timeout: 30_000 });
   await page.waitForFunction(() => typeof window.releaseSavedMarks === "function");
-  const copy = path.join(env.STUDYGUIDE_TEST_USER_DATA, "copy.pdf");
+  const copy = path.join(env.MARGIN_TEST_USER_DATA, "copy.pdf");
   await app.evaluate(({ session }, file) => {
-    globalThis.studyguideCopySaved = new Promise((resolve) => session.defaultSession.once("will-download", (_event, item) => {
+    globalThis.marginCopySaved = new Promise((resolve) => session.defaultSession.once("will-download", (_event, item) => {
       item.setSavePath(file);
       item.once("done", (_done, state) => resolve(state));
     }));
   }, copy);
   await page.keyboard.press("ControlOrMeta+s");
   await page.evaluate(() => window.releaseSavedMarks());
-  assert.equal(await app.evaluate(() => globalThis.studyguideCopySaved), "completed");
+  assert.equal(await app.evaluate(() => globalThis.marginCopySaved), "completed");
   assert.equal(readFileSync(copy, "latin1").match(/\/Subtype\s*\/Highlight\b/g)?.length, 4);
   const savedInk = await page.evaluate(async bytes => {
     const task = pdfjsLib.getDocument({ data: Uint8Array.from(bytes) });
@@ -663,16 +663,16 @@ try {
   await page.locator(".standalone-note").first().locator(".card-header").click();
   await page.getByRole("textbox", { name: "Note", exact: true }).fill("Compare these passages.");
   await page.locator(".standalone-note").first().locator(".card-header").click();
-  const jsonFile = path.join(env.STUDYGUIDE_TEST_USER_DATA, "reading-notes.json");
+  const jsonFile = path.join(env.MARGIN_TEST_USER_DATA, "reading-notes.json");
   await app.evaluate(({ session }, file) => {
-    globalThis.studyguideNotesSaved = new Promise(resolve => session.defaultSession.once("will-download", (_, item) => {
+    globalThis.marginNotesSaved = new Promise(resolve => session.defaultSession.once("will-download", (_, item) => {
       item.setSavePath(file);
       item.once("done", (_, state) => resolve([state, item.getFilename()]));
     }));
   }, jsonFile);
   await page.getByRole("button", { name: "Export" }).click();
   await page.getByRole("menuitem", { name: "Save JSON…" }).click();
-  const [state, filename] = await app.evaluate(() => globalThis.studyguideNotesSaved);
+  const [state, filename] = await app.evaluate(() => globalThis.marginNotesSaved);
   assert.equal(state, "completed");
   assert.match(filename, /\.notes\.json$/);
   const exported = JSON.parse(readFileSync(jsonFile, "utf8"));
@@ -686,23 +686,23 @@ try {
   assert.deepEqual(shapes.map(a => a.shape).sort(), ["arrow", "oval", "rectangle"]);
   assert.ok(shapes.every(a => a.page === 1 && a.color.toLowerCase() === "#2f6fed" && a.strokes[0].every(Number.isFinite)));
   await page.evaluate(() => {
-    window.studyguideOriginalClipboard = Object.getOwnPropertyDescriptor(navigator.clipboard, "writeText");
-    Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async text => { window.studyguideMarkdown = text; } });
+    window.marginOriginalClipboard = Object.getOwnPropertyDescriptor(navigator.clipboard, "writeText");
+    Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async text => { window.marginMarkdown = text; } });
   });
   await page.getByRole("button", { name: "Export" }).click();
   await page.getByRole("menuitem", { name: "Copy Markdown" }).click();
-  assert.match(await page.evaluate(() => window.studyguideMarkdown), /Compare these passages\./);
-  assert.match(await page.evaluate(() => window.studyguideMarkdown), /## Bookmarked pages\n\n- p\. 2/);
+  assert.match(await page.evaluate(() => window.marginMarkdown), /Compare these passages\./);
+  assert.match(await page.evaluate(() => window.marginMarkdown), /## Bookmarked pages\n\n- p\. 2/);
   await page.evaluate(() => {
-    if (window.studyguideOriginalClipboard) Object.defineProperty(navigator.clipboard, "writeText", window.studyguideOriginalClipboard);
+    if (window.marginOriginalClipboard) Object.defineProperty(navigator.clipboard, "writeText", window.marginOriginalClipboard);
     else delete navigator.clipboard.writeText;
   });
   console.log("ok  Notes exports Markdown and JSON with drawings, offscreen highlights and outline destinations");
   await page.getByRole("tab", { name: /Pages/ }).click();
 
   await page.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { name: "About studyGuide" }).click();
-  const about = page.getByRole("dialog", { name: "About studyGuide" });
+  await page.getByRole("menuitem", { name: "About Margin" }).click();
+  const about = page.getByRole("dialog", { name: "About Margin" });
   assert.doesNotMatch(await about.innerText(), /Ask AI accounts/);
   assert.equal(await about.getByRole("button", { name: "Settings" }).count(), 0);
   await page.keyboard.press("Escape");
@@ -721,7 +721,7 @@ try {
   assert.equal(await darkModeSwitch.getAttribute("aria-checked"), "true");
   await darkModeSwitch.click();
   await page.locator(".app:not([data-night])").waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem("studyguide:night")), "0");
+  assert.equal(await page.evaluate(() => localStorage.getItem("margin:night")), "0");
   await page.keyboard.press("Escape");
 
   // Settings links to the bundled changelog, and closing it returns to Settings.
@@ -731,7 +731,7 @@ try {
   await summaries.first().waitFor();
   const firstPage = await summaries.allTextContents();
   assert.equal(firstPage.length, 5);
-  assert.equal(firstPage[0], "studyGuide " + installed);
+  assert.equal(firstPage[0], "Margin " + installed);
   assert.equal(await whatsNew.locator("details[open]").count(), 1);
   await summaries.nth(1).click();
   assert.ok(await whatsNew.locator("details").nth(1).locator("li").first().isVisible());
@@ -743,7 +743,7 @@ try {
   await newer.click();
   assert.deepEqual(await summaries.allTextContents(), firstPage);
   assert.equal(await whatsNew.getByRole("link", { name: "View releases on GitHub" }).getAttribute("href"),
-    "https://github.com/Forward-Future/studyguide-releases/releases");
+    "https://github.com/MwiniSaviour/Margin/releases");
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Settings" }).waitFor();
   await page.keyboard.press("Escape");
@@ -814,13 +814,13 @@ try {
     const post = Worker.prototype.postMessage;
     const terminate = Worker.prototype.terminate;
     Worker.prototype.terminate = function () {
-      if (this.studyguideFailedStartup) top.sessionStorage.setItem("studyguide-failed-worker-terminated", "yes");
+      if (this.marginFailedStartup) top.sessionStorage.setItem("margin-failed-worker-terminated", "yes");
       return terminate.call(this);
     };
     Worker.prototype.postMessage = function (message, ...rest) {
-      if (message?.action === "loadLanguage" && !top.sessionStorage.getItem("studyguide-language-failed")) {
-        top.sessionStorage.setItem("studyguide-language-failed", "yes");
-        this.studyguideFailedStartup = true;
+      if (message?.action === "loadLanguage" && !top.sessionStorage.getItem("margin-language-failed")) {
+        top.sessionStorage.setItem("margin-language-failed", "yes");
+        this.marginFailedStartup = true;
         queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
           data: { workerId: message.workerId, jobId: message.jobId, action: message.action, status: "reject", data: "Test language failure" },
         })));
@@ -836,7 +836,7 @@ try {
   await page.keyboard.press("ControlOrMeta+o");
   await (await scanChoosing).setFiles(path.join(root, "scripts", "fixtures", "scanned-sample.pdf"));
   await page.getByRole("button", { name: "Try again" }).waitFor({ timeout: 60_000 });
-  assert.equal(await page.evaluate(() => top.sessionStorage.getItem("studyguide-failed-worker-terminated")), "yes");
+  assert.equal(await page.evaluate(() => top.sessionStorage.getItem("margin-failed-worker-terminated")), "yes");
   // Search before the scan is read and leave the search open while recognition resumes.
   await page.keyboard.press("ControlOrMeta+f");
   await page.getByRole("textbox", { name: "Find in document" }).fill("searchable");
@@ -854,42 +854,42 @@ try {
   console.log("ok  an open search warns while recognition runs, then highlights newly recognized text");
 
   // Saving a copy puts the recognized text into the file: reopened, it has the text at once and is not offered again.
-  const scannedCopy = path.join(env.STUDYGUIDE_TEST_USER_DATA, "scanned-copy.pdf");
+  const scannedCopy = path.join(env.MARGIN_TEST_USER_DATA, "scanned-copy.pdf");
   await app.evaluate(({ session }, file) => {
-    globalThis.studyguideScanSaved = new Promise((resolve) => session.defaultSession.once("will-download", (_event, item) => {
+    globalThis.marginScanSaved = new Promise((resolve) => session.defaultSession.once("will-download", (_event, item) => {
       item.setSavePath(file);
       item.once("done", (_done, state) => resolve(state));
     }));
   }, scannedCopy);
   await page.keyboard.press("ControlOrMeta+s");
   await page.getByText("Saved a copy with the recognized text").waitFor({ timeout: 60_000 });
-  assert.equal(await app.evaluate(() => globalThis.studyguideScanSaved), "completed");
+  assert.equal(await app.evaluate(() => globalThis.marginScanSaved), "completed");
   assert.equal(readFileSync(scannedCopy).subarray(0, 5).toString("latin1"), "%PDF-");
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
-    "studyguide:open-file", { name: "scanned-copy.pdf", data: Buffer.from(data) }), Array.from(readFileSync(scannedCopy)));
+    "margin:open-file", { name: "scanned-copy.pdf", data: Buffer.from(data) }), Array.from(readFileSync(scannedCopy)));
   await waitForReader(page, "scanned-copy.pdf");
   await page.waitForFunction(() => document.querySelectorAll(".textLayer span:not(.markedContent)").length > 60, null, { timeout: 30_000 });
   assert.match(await page.locator(".textLayer").first().innerText(), /Scanned\s+pages\s+become\s+searchable/);
   await page.waitForTimeout(2000); // a scan is looked for after the page is shown
   assert.equal(await page.getByText("This looks like a scan").count(), 0);
   console.log("ok  saved copy carries the recognized text");
-  await docs.getByRole("tab", { name: "studyGuide sample.pdf", exact: true }).click();
-  await docs.getByRole("tab", { name: "studyGuide sample.pdf", selected: true }).waitFor();
+  await docs.getByRole("tab", { name: "Margin sample.pdf", exact: true }).click();
+  await docs.getByRole("tab", { name: "Margin sample.pdf", selected: true }).waitFor();
   await docs.getByRole("button", { name: "Close scanned-copy.pdf", exact: true }).click();
   await docs.getByRole("button", { name: "Close scanned-sample.pdf", exact: true }).click();
 
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(shots, `smoke-${process.platform}.png`) });
-  await checkReaderTools(app, page, env.STUDYGUIDE_TEST_USER_DATA, shots);
+  await checkReaderTools(app, page, env.MARGIN_TEST_USER_DATA, shots);
 
   // Thumbnails keep each page's shape and relative size: letter portrait, letter landscape, and an 11x17 sheet.
   const mixed = pdfWithPageSizes([[612, 792], [792, 612], [1224, 792]]);
   await app.evaluate(({ BrowserWindow }, data) =>
-    BrowserWindow.getAllWindows()[0].webContents.send("studyguide:open-file", { name: "Mixed sizes.pdf", data: Buffer.from(data) }), [...mixed]);
+    BrowserWindow.getAllWindows()[0].webContents.send("margin:open-file", { name: "Mixed sizes.pdf", data: Buffer.from(data) }), [...mixed]);
   await waitForReader(page, "Mixed sizes.pdf");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Print\b/ }).click();
-  const recordPrint = process.env.STUDYGUIDE_PRINT_VIDEO === "1";
+  const recordPrint = process.env.MARGIN_PRINT_VIDEO === "1";
   if (recordPrint) {
     await printDialog.getByRole("img", { name: "Preview of page 1" }).waitFor();
     const size = await page.window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -956,9 +956,9 @@ try {
   await page.getByRole("button", { name: "Cancel" }).click();
   console.log("ok  organized thumbnails keep each page's shape:", rows.map((r) => `page ${r.page} ${Math.round(r.width)}x${Math.round(r.height)}`).join(", "));
 
-  // A Word document opens converted to PDF (by Word, LibreOffice, or studyGuide itself, whichever the computer has),
+  // A Word document opens converted to PDF (by Word, LibreOffice, or Margin itself, whichever the computer has),
   // and the PDF is saved next to it. Opening the document again reuses that PDF.
-  const folder = mkdtempSync(path.join(tmpdir(), "studyguide-word-"));
+  const folder = mkdtempSync(path.join(tmpdir(), "margin-word-"));
   const docx = path.join(folder, "Quarterly report.docx");
   writeFileSync(docx, await wordDocument("Quarterly report from Word"));
   const neighbor = path.join(folder, "Quarterly report.pdf");
@@ -977,7 +977,7 @@ try {
       return reader?.title.startsWith(name) || reader?.querySelector(".toast.error")?.textContent;
     }, expectedName, { timeout: 150_000 }).catch((error) => error);
     if (settled instanceof Error || !(await page.title()).startsWith(expectedName)) {
-      const log = path.join(env.STUDYGUIDE_TEST_USER_DATA, "convert.log");
+      const log = path.join(env.MARGIN_TEST_USER_DATA, "convert.log");
       console.log(await page.locator(".toast").textContent().catch(() => "(no message)"));
       console.log(existsSync(log) ? readFileSync(log, "utf8") : "(no convert.log)");
       throw settled instanceof Error ? settled : new Error("the Word document didn't convert");
@@ -1005,19 +1005,19 @@ try {
   await page.keyboard.press("Escape");
   console.log("ok  a pasted link waits in Open from URL");
 
-  // Questions studyGuide asks in the main process are answered here, and links are recorded instead of reaching the browser.
+  // Questions Margin asks in the main process are answered here, and links are recorded instead of reaching the browser.
   await app.evaluate(({ dialog, shell }) => {
-    const check = globalThis.studyguideCheck = { asked: [], opened: [], answer: 1 };
+    const check = globalThis.marginCheck = { asked: [], opened: [], answer: 1 };
     dialog.showMessageBox = async (_window, options) => { check.asked.push(options.message); return { response: check.answer }; };
     shell.openExternal = async (url) => { check.opened.push(url); };
   });
-  const answer = (response) => app.evaluate((_electron, response) => { globalThis.studyguideCheck.answer = response; }, response);
+  const answer = (response) => app.evaluate((_electron, response) => { globalThis.marginCheck.answer = response; }, response);
   const settled = async (count) => {
-    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.studyguideCheck.asked.length)) < count; i++) await page.waitForTimeout(100);
-    return app.evaluate(() => globalThis.studyguideCheck);
+    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.marginCheck.asked.length)) < count; i++) await page.waitForTimeout(100);
+    return app.evaluate(() => globalThis.marginCheck);
   };
 
-  // A link from a document opens in the browser only after the user has seen where it goes; studyGuide's own links just open.
+  // A link from a document opens in the browser only after the user has seen where it goes; Margin's own links just open.
   await page.evaluate(() => window.open("https://example.com/invoice", "_blank"));
   assert.deepEqual(await settled(1), { asked: ["Open example.com in your browser?"], opened: [], answer: 1 });
   await answer(0);
@@ -1057,15 +1057,15 @@ try {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
-  const fetchPdf = (url) => page.evaluate((url) => window.studyGuideDesktop.fetchPdf(url).then((file) => file?.name ?? null, (error) => error.message), url);
+  const fetchPdf = (url) => page.evaluate((url) => window.marginDesktop.fetchPdf(url).then((file) => file?.name ?? null, (error) => error.message), url);
   try {
     await answer(1);
     assert.equal(await fetchPdf(`http://127.0.0.1:${port}/local.pdf`), null);
-    assert.equal(await fetchPdf(`http://studyguide-local.test:${port}/named.pdf`), null);
+    assert.equal(await fetchPdf(`http://margin-local.test:${port}/named.pdf`), null);
     assert.deepEqual(served, []);
-    assert.deepEqual((await settled(4)).asked.slice(2), [`Open 127.0.0.1:${port}?`, `Open studyguide-local.test:${port}?`]);
+    assert.deepEqual((await settled(4)).asked.slice(2), [`Open 127.0.0.1:${port}?`, `Open margin-local.test:${port}?`]);
     await answer(0);
-    assert.equal(await fetchPdf(`http://studyguide-local.test:${port}/named.pdf`), "named.pdf");
+    assert.equal(await fetchPdf(`http://margin-local.test:${port}/named.pdf`), "named.pdf");
     assert.deepEqual(served, ["/named.pdf"]);
     // DNS changes after the consent check. The site must receive no request, even one whose response would be discarded.
     await app.evaluate(({ session }) => {
@@ -1073,30 +1073,30 @@ try {
       const resolveHost = sessions.resolveHost;
       let first = true;
       sessions.resolveHost = function (host, options) {
-        if (host === "studyguide-rebind.test" && first) { first = false; return Promise.resolve({ endpoints: [{ address: "93.184.215.14" }] }); }
+        if (host === "margin-rebind.test" && first) { first = false; return Promise.resolve({ endpoints: [{ address: "93.184.215.14" }] }); }
         // Chromium's own lookup points to .2. Only a connection pinned to the vetted .1 endpoint can succeed.
-        if (host === "studyguide-pinned.test") return Promise.resolve({ endpoints: [{ address: "127.0.0.1" }] });
+        if (host === "margin-pinned.test") return Promise.resolve({ endpoints: [{ address: "127.0.0.1" }] });
         return resolveHost.call(this, host, options);
       };
     });
-    assert.match(await fetchPdf(`http://studyguide-rebind.test:${port}/rebound.pdf`), /local network address/);
+    assert.match(await fetchPdf(`http://margin-rebind.test:${port}/rebound.pdf`), /local network address/);
     assert.equal((await settled(5)).asked.length, 5);
     assert.ok(!served.includes("/rebound.pdf"));
-    assert.equal(await fetchPdf(`http://studyguide-pinned.test:${port}/pinned.pdf`), "pinned.pdf");
-    assert.match(await fetchPdf(`http://studyguide-pinned.test:${port}/non-pdf-stream`), /isn't a PDF or a webpage/);
-    assert.match(await fetchPdf(`http://studyguide-pinned.test:${port}/redirect`), /local network address/);
-    assert.equal(await fetchPdf(`http://studyguide-pinned.test:${port}/page`), "Guarded page.pdf");
+    assert.equal(await fetchPdf(`http://margin-pinned.test:${port}/pinned.pdf`), "pinned.pdf");
+    assert.match(await fetchPdf(`http://margin-pinned.test:${port}/non-pdf-stream`), /isn't a PDF or a webpage/);
+    assert.match(await fetchPdf(`http://margin-pinned.test:${port}/redirect`), /local network address/);
+    assert.equal(await fetchPdf(`http://margin-pinned.test:${port}/page`), "Guarded page.pdf");
     assert.ok(served.includes("/same-origin"), "allowed page subresource did not load");
     assert.ok(!served.includes("/private-trap"), "redirect or hidden page contacted a different local origin");
     // One link opens at a time. A link that is given up on (its tab closed, another document opened instead) is
     // stopped by the page, which lets the next one open straight away instead of after its timeout.
-    const stalled = page.evaluate((url) => window.studyGuideDesktop.fetchPdf(url, "stalled").then((file) => file?.name ?? null, (error) => error.message),
-      `http://studyguide-pinned.test:${port}/stall`);
+    const stalled = page.evaluate((url) => window.marginDesktop.fetchPdf(url, "stalled").then((file) => file?.name ?? null, (error) => error.message),
+      `http://margin-pinned.test:${port}/stall`);
     for (let i = 0; i < 100 && !served.includes("/stall"); i++) await page.waitForTimeout(50);
-    assert.match(await fetchPdf(`http://studyguide-pinned.test:${port}/pinned.pdf`), /Another link is still opening/);
-    await page.evaluate(() => window.studyGuideDesktop.cancelFetchPdf("stalled"));
+    assert.match(await fetchPdf(`http://margin-pinned.test:${port}/pinned.pdf`), /Another link is still opening/);
+    await page.evaluate(() => window.marginDesktop.cancelFetchPdf("stalled"));
     assert.equal(await stalled, null);
-    assert.equal(await fetchPdf(`http://studyguide-pinned.test:${port}/pinned.pdf`), "pinned.pdf");
+    assert.equal(await fetchPdf(`http://margin-pinned.test:${port}/pinned.pdf`), "pinned.pdf");
   } finally {
     server.close();
   }
@@ -1118,50 +1118,50 @@ try {
   // Closing Ask AI mid-answer stops the answer, like Stop: it doesn't run on unseen or come back unfinished. A stand-in
   // provider starts each answer and never finishes it.
   await app.evaluate(({ ipcMain, BrowserWindow }) => {
-    const ai = globalThis.studyguideAi = { asked: [], cancelled: [], reply: "" };
-    for (const channel of ["studyguide:ai-status", "studyguide:ai-ask", "studyguide:ai-cancel"]) ipcMain.removeHandler(channel);
-    ipcMain.handle("studyguide:ai-status", () => ({ chatgpt: { connected: false, email: "", name: "", welcomeSeen: true, encrypted: true },
+    const ai = globalThis.marginAi = { asked: [], cancelled: [], reply: "" };
+    for (const channel of ["margin:ai-status", "margin:ai-ask", "margin:ai-cancel"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("margin:ai-status", () => ({ chatgpt: { connected: false, email: "", name: "", welcomeSeen: true, encrypted: true },
       claude: { installed: true, loggedIn: true, subscription: true, version: "test", authMethod: "claude.ai" },
       agy: { installed: true, loggedIn: true, version: "1.5.18", models: [
         { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
         { id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
       ] } }));
-    ipcMain.handle("studyguide:ai-ask", (_event, request) => {
+    ipcMain.handle("margin:ai-ask", (_event, request) => {
       ai.asked.push(request.id);
       ai.lastRequest = request;
-      if (ai.reply) BrowserWindow.getAllWindows()[0].webContents.send("studyguide:ai-event", { id: request.id, type: "delta", text: ai.reply });
-      if (ai.finish) BrowserWindow.getAllWindows()[0].webContents.send("studyguide:ai-event", { id: request.id, type: "done" });
+      if (ai.reply) BrowserWindow.getAllWindows()[0].webContents.send("margin:ai-event", { id: request.id, type: "delta", text: ai.reply });
+      if (ai.finish) BrowserWindow.getAllWindows()[0].webContents.send("margin:ai-event", { id: request.id, type: "done" });
       return true;
     });
-    ipcMain.handle("studyguide:ai-cancel", (_event, id) => { ai.cancelled.push(id); return true; });
+    ipcMain.handle("margin:ai-cancel", (_event, id) => { ai.cancelled.push(id); return true; });
   });
   // Verify Gemini's Antigravity subscription flow (model selector + streaming ask) on all platforms.
   await page.evaluate(() => {
-    localStorage.setItem("studyguide:ai-provider", "gemini");
-    localStorage.setItem("studyguide:ai-gemini-mode", "agy");
+    localStorage.setItem("margin:ai-provider", "gemini");
+    localStorage.setItem("margin:ai-gemini-mode", "agy");
   });
   const aiPanel = page.getByRole("complementary", { name: "Course AI Study Assistant" });
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
   await aiPanel.getByText("Using Antigravity").waitFor();
   await aiPanel.getByLabel("Model").selectOption("gemini-4-neon-high");
-  await app.evaluate(() => { globalThis.studyguideAi.reply = "Answered via Antigravity (p. 1)."; globalThis.studyguideAi.finish = true; });
+  await app.evaluate(() => { globalThis.marginAi.reply = "Answered via Antigravity (p. 1)."; globalThis.marginAi.finish = true; });
   await aiPanel.getByRole("textbox").fill("Check Antigravity");
   await aiPanel.getByRole("textbox").press("Enter");
   await aiPanel.getByText("Answered via Antigravity").waitFor();
-  const agyReq = await app.evaluate(() => globalThis.studyguideAi.lastRequest);
+  const agyReq = await app.evaluate(() => globalThis.marginAi.lastRequest);
   assert.equal(agyReq.provider, "agy");
   assert.equal(agyReq.model, "gemini-4-neon-high");
-  await app.evaluate(() => { globalThis.studyguideAi.finish = false; globalThis.studyguideAi.asked = []; globalThis.studyguideAi.cancelled = []; });
+  await app.evaluate(() => { globalThis.marginAi.finish = false; globalThis.marginAi.asked = []; globalThis.marginAi.cancelled = []; });
   await aiPanel.getByRole("button", { name: "Close Ask AI" }).click();
   console.log("ok  Antigravity subscription mode selects models and streams answers through agy");
 
-  await page.evaluate(() => localStorage.setItem("studyguide:ai-provider", "claude"));
+  await page.evaluate(() => localStorage.setItem("margin:ai-provider", "claude"));
   const askAndClose = async (question, reply) => {
-    const asked = await app.evaluate((_electron, reply) => { globalThis.studyguideAi.reply = reply; return globalThis.studyguideAi.asked.length; }, reply);
+    const asked = await app.evaluate((_electron, reply) => { globalThis.marginAi.reply = reply; return globalThis.marginAi.asked.length; }, reply);
     await aiPanel.getByRole("textbox").fill(question);
     await aiPanel.getByRole("textbox").press("Enter");
     // Wait until the question has reached the provider, so the answer is under way rather than still being prepared.
-    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.studyguideAi.asked.length)) === asked; i++) await page.waitForTimeout(100);
+    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.marginAi.asked.length)) === asked; i++) await page.waitForTimeout(100);
     if (reply) await aiPanel.getByText(reply).waitFor();
     await aiPanel.getByRole("button", { name: "Close Ask AI" }).click();
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
@@ -1170,7 +1170,7 @@ try {
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
   await askAndClose("First question", "Partial answer");
   await askAndClose("Second question", "");
-  const aiCheck = await app.evaluate(() => globalThis.studyguideAi);
+  const aiCheck = await app.evaluate(() => globalThis.marginAi);
   assert.equal(aiCheck.asked.length, 2);
   assert.deepEqual(aiCheck.cancelled, aiCheck.asked, "closing Ask AI left an answer running");
   assert.equal(await aiPanel.locator(".typing").count(), 0, "a stopped answer still shows as in progress");
@@ -1187,7 +1187,7 @@ try {
   await noteCard.locator(".card-header").click();
   const documentNote = noteCard.getByRole("textbox", { name: "Note", exact: true });
   await documentNote.fill("Note in the other tab");
-  const readerName = await page.evaluate(() => document.title.replace(/ — studyGuide$/, ""));
+  const readerName = await page.evaluate(() => document.title.replace(/ — Margin$/, ""));
   await page.keyboard.press("ControlOrMeta+Comma");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Storage", exact: true }).click();
@@ -1231,7 +1231,7 @@ try {
 
   const longPdf = pdfWithPageSizes(Array.from({ length: 101 }, () => [612, 792]));
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
-    "studyguide:open-file", { name: "Print 101 pages.pdf", data: Buffer.from(data) }), [...longPdf]);
+    "margin:open-file", { name: "Print 101 pages.pdf", data: Buffer.from(data) }), [...longPdf]);
   await waitForReader(page, "Print 101 pages.pdf");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Print\b/ }).click();
@@ -1253,7 +1253,7 @@ try {
   await page.getByRole("button", { name: "Clear all", exact: true }).waitFor();
   const database = async (action) => page.evaluate(async (action) => {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("studyguide");
+      const request = indexedDB.open("margin");
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -1264,9 +1264,9 @@ try {
       const saved = tx.objectStore("ocr").get("not-in-recent#1");
       let linked;
       recent.onsuccess = () => {
-        if (action === "seed") window.studyguideTestRecentKey = recent.result[0];
-        if (!window.studyguideTestRecentKey) return;
-        const key = `${window.studyguideTestRecentKey}#1`;
+        if (action === "seed") window.marginTestRecentKey = recent.result[0];
+        if (!window.marginTestRecentKey) return;
+        const key = `${window.marginTestRecentKey}#1`;
         if (action === "seed") tx.objectStore("ocr").put({ id: key, items: [{ str: "recent saved text" }] });
         linked = tx.objectStore("ocr").get(key);
       };
@@ -1279,10 +1279,10 @@ try {
   assert.ok(beforeClear.saved);
   assert.ok(beforeClear.linked);
   await page.evaluate(() => {
-    window.confirm = message => { window.studyguideClearPrompt = message; return false; };
+    window.confirm = message => { window.marginClearPrompt = message; return false; };
   });
   await page.getByRole("button", { name: "Clear all", exact: true }).click();
-  assert.equal(await page.evaluate(() => window.studyguideClearPrompt), "Remove all recent files and all saved recognized text from this device?");
+  assert.equal(await page.evaluate(() => window.marginClearPrompt), "Remove all recent files and all saved recognized text from this device?");
   assert.deepEqual(await database("read"), beforeClear);
   await page.getByRole("button", { name: "Clear all", exact: true }).waitFor();
   await page.evaluate(() => { window.confirm = () => true; });
@@ -1295,7 +1295,7 @@ try {
   // Find positions count a ligature ("ﬁ") as the one character it is in the PDF. The quoted text has to count
   // the same way, or the words it marks drift to the left of the match.
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
-    "studyguide:open-file", { name: "Ligatures.pdf", data: Buffer.from(data) }), [...pdfWithLigatures()]);
+    "margin:open-file", { name: "Ligatures.pdf", data: Buffer.from(data) }), [...pdfWithLigatures()]);
   await waitForReader(page, "Ligatures.pdf");
   await page.locator(".textLayer span:not(.markedContent)").first().waitFor();
   await page.getByRole("button", { name: /^Search/ }).click();

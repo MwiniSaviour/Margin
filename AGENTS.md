@@ -1,6 +1,6 @@
-# Working on studyGuide (notes for AI coding agents and maintainers)
+# Working on Margin (notes for AI coding agents and maintainers)
 
-studyGuide ships for **Windows, macOS, and Linux from one codebase**. Every change and every release must reach all three.
+Margin ships for **Windows, macOS, and Linux from one codebase**. Every change and every release must reach all three.
 
 ## Releasing: one way only
 
@@ -13,7 +13,7 @@ studyGuide ships for **Windows, macOS, and Linux from one codebase**. Every chan
 - For a transient build failure, rerun the failed jobs on the original tag-push run. Once it succeeds,
   `npm run release -- --publish-only` resumes publication. A source fix on `main` needs a new version and tag.
 - The release must start at the latest `main` (the script checks). It pushes to `main` by name, so it works from a
-  worktree on any branch, e.g. `git worktree add ../studyguide-release origin/main`. If the run stops after the tag is
+  worktree on any branch, e.g. `git worktree add ../margin-release origin/main`. If the run stops after the tag is
   pushed (a closed terminal, a restarted session), run `npm run release -- --publish-only` to finish it.
 - **One release at a time.** Releases are built from committed, pushed code. If another session is working in the same
   checkout, coordinate: don't commit or release its uncommitted work, and use a separate `git worktree` for your own.
@@ -37,7 +37,7 @@ studyGuide ships for **Windows, macOS, and Linux from one codebase**. Every chan
 | Windows portable | none (download again) |
 | macOS | electron-updater reads `latest-mac.yml`; installs itself only when built with the Developer ID secrets (see SIGNING.md), otherwise shows a download link |
 | Linux AppImage | electron-updater reads `latest-linux.yml`, replaces itself |
-| Linux .deb | apt: the package adds studyGuide's signed repository (`Packages`/`InRelease` on each release, signed with the `APT_SIGNING_KEY` secret) |
+| Linux .deb | apt: the package adds Margin's signed repository (`Packages`/`InRelease` on each release, signed with the `APT_SIGNING_KEY` secret) |
 
 All of these files are produced by the release build and published together; `scripts/check-release.mjs` lists them.
 
@@ -62,8 +62,8 @@ Commit after every completed task. Do not leave finished work uncommitted betwee
 Match the surrounding code: comments explain why, not what; user-facing text is plain and short. Run
 `npx tsc --noEmit`, `npm run build`, and `npm run smoke` before committing.
 
-To check a change in the running app, use `npm run smoke` (extend it if it doesn't cover your change). It runs studyGuide
+To check a change in the running app, use `npm run smoke` (extend it if it doesn't cover your change). It runs Margin
 without a visible window (off-screen on Windows and Linux, never shown on macOS) and leaves the clipboard alone, so it
 doesn't interrupt whoever is using the computer. A new script that launches Electron gets the binary from
 `scripts/electron-path.mjs`, which keeps a hidden run out of the Dock on macOS. Don't open a visible window
-(`npm run app`, `electron .`, `STUDYGUIDE_SMOKE_SHOW=1`) unless the user asks to see the app.
+(`npm run app`, `electron .`, `MARGIN_SMOKE_SHOW=1`) unless the user asks to see the app.

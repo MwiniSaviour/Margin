@@ -1,5 +1,5 @@
 {
-  "name": "studyguide",
+  "name": "margin",
   "private": true,
   "version": "1.17.2",
   "type": "module",
@@ -71,17 +71,17 @@
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
-  "productName": "studyGuide",
-  "description": "A simple, clean PDF reader for Windows, macOS, and Linux",
+  "productName": "Margin",
+  "description": "Margin — Calm AI PDF Reader & Study Companion",
   "license": "MIT",
-  "homepage": "https://github.com/Forward-Future/studyguide",
+  "homepage": "https://github.com/MwiniSaviour/Margin",
   "bugs": {
-    "url": "https://github.com/Forward-Future/studyguide/issues"
+    "url": "https://github.com/MwiniSaviour/Margin/issues"
   },
   "main": "electron/main.cjs",
   "build": {
-    "appId": "app.studyguide.reader",
-    "productName": "studyGuide",
+    "appId": "app.margin.reader",
+    "productName": "Margin",
     "electronLanguages": [
       "en-US"
     ],
@@ -108,11 +108,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "studyGuide",
-      "artifactName": "studyGuide-Setup.exe"
+      "shortcutName": "Margin",
+      "artifactName": "Margin-Setup.exe"
     },
     "portable": {
-      "artifactName": "studyGuide-Portable.exe"
+      "artifactName": "Margin-Portable.exe"
     },
     "fileAssociations": [
       {
@@ -136,8 +136,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "Forward-Future",
-        "repo": "studyguide-releases",
+        "owner": "MwiniSaviour",
+        "repo": "Margin",
         "releaseType": "release"
       }
     ],
@@ -209,10 +209,10 @@
       ],
       "identity": "-",
       "hardenedRuntime": false,
-      "artifactName": "studyGuide-mac.${ext}"
+      "artifactName": "Margin-mac.${ext}"
     },
     "dmg": {
-      "artifactName": "studyGuide-mac.dmg"
+      "artifactName": "Margin-mac.dmg"
     },
     "linux": {
       "target": [
@@ -221,8 +221,8 @@
       ],
       "category": "Office",
       "icon": "build/icon.png",
-      "synopsis": "A simple, clean PDF reader",
-      "maintainer": "Forward Future <748450+mberman84@users.noreply.github.com>",
+      "synopsis": "Calm AI PDF Reader & Study Companion",
+      "maintainer": "MwiniSaviour <saviourlorreh@hotmail.com>",
       "mimeTypes": [
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -230,30 +230,30 @@
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "application/vnd.ms-powerpoint"
       ],
-      "executableName": "studyguide",
+      "executableName": "margin",
       "syncDesktopName": true,
       "extraResources": [
         {
-          "from": "build/linux/studyguide-archive-keyring.gpg",
-          "to": "studyguide-archive-keyring.gpg"
+          "from": "build/linux/margin-archive-keyring.gpg",
+          "to": "margin-archive-keyring.gpg"
         }
       ]
     },
     "appImage": {
-      "artifactName": "studyGuide-linux-x86_64.AppImage"
+      "artifactName": "Margin-linux-x86_64.AppImage"
     },
     "deb": {
-      "artifactName": "studyGuide-linux-amd64.deb",
+      "artifactName": "Margin-linux-amd64.deb",
       "afterInstall": "build/linux/after-install.tpl",
       "afterRemove": "build/linux/after-remove.tpl"
     }
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Forward-Future/studyguide.git"
+    "url": "https://github.com/MwiniSaviour/Margin.git"
   },
-  "author": "Forward Future",
-  "desktopName": "studyguide.desktop",
+  "author": "MwiniSaviour",
+  "desktopName": "margin.desktop",
   "overrides": {
     "katex": "$katex"
   }

@@ -780,7 +780,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       }
     };
     void refresh();
-    const channel = new BroadcastChannel("studyguide:study-changed");
+    const channel = new BroadcastChannel("margin:study-changed");
     channel.onmessage = event => {
       if (event.data?.cleared || event.data?.docId === docId) void refresh();
     };
@@ -935,7 +935,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     try {
       const saved = await updateDocumentStudy(docId, update);
       setStudy(saved);
-      const channel = new BroadcastChannel("studyguide:study-changed");
+      const channel = new BroadcastChannel("margin:study-changed");
       channel.postMessage({ docId });
       channel.close();
       return true;
@@ -1327,7 +1327,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const reveal = (page: number, text: string) => {
     onGoToPage(page);
-    window.dispatchEvent(new CustomEvent("studyguide:reveal-text", { detail: { page, text } }));
+    window.dispatchEvent(new CustomEvent("margin:reveal-text", { detail: { page, text } }));
   };
 
   const inlineHelpFor = (question: StudyQuestion | ExamQuestion, index: number, questionCount: number) => {

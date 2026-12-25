@@ -1,5 +1,5 @@
-// Word documents (.doc, .docx) are converted to PDF before studyGuide opens them. The best converter on the computer
-// wins: Microsoft Word (Windows), then LibreOffice (any platform), then studyGuide's own, which lays the text, tables,
+// Word documents (.doc, .docx) are converted to PDF before Margin opens them. The best converter on the computer
+// wins: Microsoft Word (Windows), then LibreOffice (any platform), then Margin's own, which lays the text, tables,
 // and images out in a hidden window and prints them (.docx everywhere; .doc on macOS, through textutil).
 const { app, BrowserWindow, session, utilityProcess } = require("electron");
 const { execFile } = require("node:child_process");
@@ -41,9 +41,9 @@ try {
   $word.Options.UpdateLinksAtPrint = $false
   $missing = [Type]::Missing
   # Keep Word's format, encoding and text-direction defaults. Open invisibly and suppress the encoding dialog.
-  $doc = $word.Documents.Open($env:STUDYGUIDE_SOURCE, $false, $true, $false, 'studyguide-no-password', 'studyguide-no-password',
-    $false, 'studyguide-no-password', 'studyguide-no-password', $missing, $missing, $false, $false, $missing, $true)
-  try { $doc.ExportAsFixedFormat($env:STUDYGUIDE_TARGET, 17, $false, 0, 0, 1, 1, 0, $true, $true, 1, $true, $true, $false) }
+  $doc = $word.Documents.Open($env:MARGIN_SOURCE, $false, $true, $false, 'margin-no-password', 'margin-no-password',
+    $false, 'margin-no-password', 'margin-no-password', $missing, $missing, $false, $false, $missing, $true)
+  try { $doc.ExportAsFixedFormat($env:MARGIN_TARGET, 17, $false, 0, 0, 1, 1, 0, $true, $true, 1, $true, $true, $false) }
   finally { $doc.Close(0) }
 } finally {
   try { $word.Options.UpdateLinksAtOpen = $linksOpen } catch {}
@@ -57,7 +57,7 @@ try {
 async function withWord(source, target) {
   // The paths travel in the environment, so no file name can break out of the script.
   await run(systemPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WORD_SCRIPT],
-    { cwd: path.dirname(source), env: { ...process.env, STUDYGUIDE_SOURCE: source, STUDYGUIDE_TARGET: target } });
+    { cwd: path.dirname(source), env: { ...process.env, MARGIN_SOURCE: source, MARGIN_TARGET: target } });
 }
 
 // PowerPoint exports slides to PDF at full fidelity and reports speaker notes for the assistant. Macros stay off and
@@ -69,7 +69,7 @@ $own = -not $ppt.Visible
 $security = $ppt.AutomationSecurity
 try {
   $ppt.AutomationSecurity = 3
-  $pres = $ppt.Presentations.Open($env:STUDYGUIDE_SOURCE, $true, $false, $false)
+  $pres = $ppt.Presentations.Open($env:MARGIN_SOURCE, $true, $false, $false)
   try {
     $notes = @()
     for ($i = 1; $i -le $pres.Slides.Count; $i++) {
@@ -82,7 +82,7 @@ try {
       }
       $notes += @{ page = $i; text = $text.Trim() }
     }
-    $pres.SaveAs($env:STUDYGUIDE_TARGET, 32)
+    $pres.SaveAs($env:MARGIN_TARGET, 32)
     @{ notes = @($notes) } | ConvertTo-Json -Compress -Depth 5
   } finally { $pres.Close() }
 } finally {
@@ -93,7 +93,7 @@ try {
 
 async function withPowerPoint(source, target) {
   const output = await run(systemPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", POWERPOINT_SCRIPT],
-    { cwd: path.dirname(source), env: { ...process.env, STUDYGUIDE_SOURCE: source, STUDYGUIDE_TARGET: target } });
+    { cwd: path.dirname(source), env: { ...process.env, MARGIN_SOURCE: source, MARGIN_TARGET: target } });
   try {
     const parsed = JSON.parse(output.trim());
     return Array.isArray(parsed.notes) ? parsed.notes : [];
@@ -129,7 +129,7 @@ async function withLibreOffice(soffice, source, dir) {
 }
 
 // The built-in converter reads a .docx in a utility process (docx-worker.cjs) and stops it if it takes too long or
-// grows past this: a few hundred kilobytes of .docx can unpack into more than studyGuide's memory.
+// grows past this: a few hundred kilobytes of .docx can unpack into more than Margin's memory.
 const WORKER_MEMORY_LIMIT = 768 * 1024 ** 2;
 
 function runWorker(script, serviceName, data) {
@@ -169,7 +169,7 @@ async function printHtml(htmlFile) {
       return !!relative && !relative.startsWith("..") && !path.isAbsolute(relative);
     } catch { return false; }
   };
-  const ses = session.fromPartition(`studyguide-convert-${crypto.randomUUID()}`); // in-memory only
+  const ses = session.fromPartition(`margin-convert-${crypto.randomUUID()}`); // in-memory only
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.on("will-download", (event) => event.preventDefault());
@@ -202,7 +202,7 @@ async function builtIn(source, dir, title) {
   await fs.promises.mkdir(htmlDir);
   const htmlFile = path.join(htmlDir, "document.html");
   if (/\.docx$/i.test(source)) {
-    await runWorker("docx-worker.cjs", "studyGuide Word converter", { source, output: htmlFile, title });
+    await runWorker("docx-worker.cjs", "Margin Word converter", { source, output: htmlFile, title });
   } else if (process.platform === "darwin") {
     await run("/usr/bin/textutil", ["-format", "doc", "-convert", "html", "-output", htmlFile, source]);
     const text = (await readRegular(htmlFile, MAX_HTML_BYTES)).toString("utf8");
@@ -217,7 +217,7 @@ async function builtIn(source, dir, title) {
 
 // All converters receive the same private, size-bounded snapshot of the selected file.
 async function convertStaged(source, dir, title, log) {
-  const only = !app.isPackaged ? process.env.STUDYGUIDE_TEST_CONVERTER : undefined;
+  const only = !app.isPackaged ? process.env.MARGIN_TEST_CONVERTER : undefined;
   const failures = [];
   const started = Date.now();
   const fail = (converter, error) => {
@@ -240,7 +240,7 @@ async function convertStaged(source, dir, title, log) {
   }
   if (!presentation && (!only || only === "builtin")) {
     try { return { data: await builtIn(source, dir, title), notes: [] }; }
-    catch (error) { fail("studyGuide", error); }
+    catch (error) { fail("Margin", error); }
   }
   if (presentation) throw Object.assign(new Error(failures.join("\n") || "no presentation converter"),
     { userMessage: "Converting presentations needs PowerPoint or LibreOffice. Install either one, or save the file as a PDF." });
@@ -262,7 +262,7 @@ async function convertDocument(file, log) {
       try {
         const ready = path.join(dir, "publish.pdf");
         await fs.promises.writeFile(ready, data, { flag: "wx", mode: 0o600 });
-        const { index } = await runWorker("word-publish.cjs", "studyGuide Word export", { location: staged.location, ready });
+        const { index } = await runWorker("word-publish.cjs", "Margin Word export", { location: staged.location, ready });
         if (index) {
           const name = pdfName(staged.location.name, index);
           await rememberPdf(profile, staged, index, data).catch((error) => log(error.message));

@@ -52,8 +52,8 @@ export class DocumentTabs {
     if (this.linkHintSeen) return false;
     this.linkHintSeen = true;
     try {
-      if (localStorage.getItem("studyguide:link-return-hint")) return false;
-      localStorage.setItem("studyguide:link-return-hint", "1");
+      if (localStorage.getItem("margin:link-return-hint")) return false;
+      localStorage.setItem("margin:link-return-hint", "1");
     } catch { /* Once per window when storage is unavailable. */ }
     return true;
   }
@@ -64,8 +64,8 @@ export class DocumentTabs {
   private changed() {
     this.revision++;
     const selected = this.entry(this.active);
-    document.title = selected?.name ? selected.name + " — studyGuide" : "studyGuide";
-    window.studyGuideDesktop?.setCanPrint?.(!!selected?.contentId);
+    document.title = selected?.name ? selected.name + " — Margin" : "Margin";
+    window.marginDesktop?.setCanPrint?.(!!selected?.contentId);
     for (const fn of this.listeners) fn();
   }
   private entry(key: number) { return this.entries.find(tab => tab.key === key); }
@@ -87,7 +87,7 @@ export class DocumentTabs {
       // before its src loads shows about:blank, which reads as a dark flash.
       frame.className = "document-reader";
       frame.title = next.name || "Library";
-      frame.name = "studyguide-reader-" + key;
+      frame.name = "margin-reader-" + key;
       frame.allowFullscreen = true;
       frame.src = new URL("index.html?reader", location.href).href;
       next.frame = frame;
@@ -211,18 +211,18 @@ export class DocumentTabs {
   }
   private installBackButton() {
     if (!Capacitor.isNativePlatform()) return;
-    window.history.pushState({ studyguide: "back-guard" }, "");
+    window.history.pushState({ margin: "back-guard" }, "");
     const handle = () => {
       try {
         const tab = this.entry(this.active);
         if (tab?.reader?.back?.()) {
-          window.history.pushState({ studyguide: "back-guard" }, "");
+          window.history.pushState({ margin: "back-guard" }, "");
           return;
         }
         if (this.entries.some(entry => entry.name && !entry.closing)) this.library();
-        window.history.pushState({ studyguide: "back-guard" }, "");
+        window.history.pushState({ margin: "back-guard" }, "");
       } catch {
-        window.history.pushState({ studyguide: "back-guard" }, "");
+        window.history.pushState({ margin: "back-guard" }, "");
       }
     };
     window.addEventListener("popstate", handle);
@@ -242,7 +242,7 @@ export class DocumentTabs {
     const last = activeDocument();
     this.library();
     const initial = this.revision;
-    const desktop = window.studyGuideDesktop;
+    const desktop = window.marginDesktop;
     desktop?.onTabCommand(command => {
       if (command === "new") this.library();
       else if (command === "close") void this.close(this.active);

@@ -253,7 +253,7 @@ export function cleanSignature(source: HTMLCanvasElement, crop: number[], thresh
   return { url: trimmed.toDataURL("image/png"), width: trimmed.width, height: trimmed.height };
 }
 
-const signatureKey = "studyguide:signature";
+const signatureKey = "margin:signature";
 
 function readSavedSignature(key: string): SavedSignature | null {
   try {

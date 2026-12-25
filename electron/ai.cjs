@@ -4,7 +4,7 @@
 //   redirect). Requests use the person's own ChatGPT plan through the public Responses API.
 //   https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 // - Claude: the person's own, unmodified Claude Code CLI, signed in with their Claude subscription
-//   through Anthropic's own flow. studyGuide never sees or stores Claude credentials; it runs `claude -p`
+//   through Anthropic's own flow. Margin never sees or stores Claude credentials; it runs `claude -p`
 //   with every tool disabled and reads the streamed answer.
 const { app, net, safeStorage, session: sessions, shell } = require("electron");
 const { spawn, execFile } = require("node:child_process");
@@ -74,12 +74,12 @@ function writeSelectedModel(id) {
 }
 
 // ── Custom endpoints ───────────────────────────────────────────────────────────────────────
-// Each request gets its own in-memory session behind network.cjs's guard, the one URL downloads use: studyGuide connects
+// Each request gets its own in-memory session behind network.cjs's guard, the one URL downloads use: Margin connects
 // to the addresses it resolved itself, and reaches this computer or the local network only at the origin and
 // addresses the person approved. A plain http address can't reach anywhere else, even if its name later resolves to
 // a public address. The guard closes once the answer has been read.
 async function endpointFetch(url, options, approvedLocal) {
-  const ses = sessions.fromPartition(`studyguide-endpoint-${crypto.randomUUID()}`); // in-memory only
+  const ses = sessions.fromPartition(`margin-endpoint-${crypto.randomUUID()}`); // in-memory only
   const guard = await guardSession(ses, sessions.defaultSession, approvedLocal, app, { localOnly: url.startsWith("http:") });
   let response;
   try { response = await ses.fetch(url, options); }
@@ -199,9 +199,9 @@ async function verifyIdToken(idToken, clientId, nonce) {
   return payload;
 }
 
-const CALLBACK_PAGE = `<!doctype html><meta charset="utf-8"><title>studyGuide</title>
+const CALLBACK_PAGE = `<!doctype html><meta charset="utf-8"><title>Margin</title>
 <body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#222">
-<p>You can close this tab and return to studyGuide.</p></body>`;
+<p>You can close this tab and return to Margin.</p></body>`;
 
 let signInInProgress = null;
 // The page of the sign-in that is waiting for the browser, kept so it can be opened again.
@@ -271,14 +271,14 @@ async function signInChatGPT() {
         code_challenge_method: "S256",
         ext_agent_host_id: host.hostId,
       };
-      if (!host.clientId) params.agent_name_hint = "studyGuide";
+      if (!host.clientId) params.agent_name_hint = "Margin";
       signInPage = `${AUTHORIZE_URL}?${new URLSearchParams(params)}`;
       await shell.openExternal(signInPage);
 
       const query = await Promise.race([callback, timeout]);
       signInPage = null; // answered: the page has done its job
       const clientId = host.clientId || query.get("client_id");
-      if (!clientId) throw new Error("ChatGPT didn't finish registering studyGuide. Please try again.");
+      if (!clientId) throw new Error("ChatGPT didn't finish registering Margin. Please try again.");
       // Keep the issued client ID for every later sign-in on this computer, even if the rest fails.
       if (!host.clientId) saveHost({ ...host, clientId });
       const exchange = await postForm(TOKEN_URL, {
@@ -289,7 +289,7 @@ async function signInChatGPT() {
       const claims = await verifyIdToken(tokens.id_token, clientId, nonce);
       const scopes = String(tokens.scope || query.get("scope") || "").split(/[\s+]+/);
       if (!scopes.includes("chatgpt.tokens.use.direct")) {
-        throw new Error("ChatGPT plan usage wasn't granted. Sign in again and allow studyGuide to use your plan.");
+        throw new Error("ChatGPT plan usage wasn't granted. Sign in again and allow Margin to use your plan.");
       }
       await saveSession({
         accessToken: tokens.access_token, refreshToken: tokens.refresh_token, idToken: tokens.id_token,
@@ -307,7 +307,7 @@ async function signInChatGPT() {
 let refreshing = null;
 async function accessToken(force = false) {
   const current = await loadSession();
-  if (!current) throw Object.assign(new Error("Continue with ChatGPT to use your plan in studyGuide."), { code: "signed_out" });
+  if (!current) throw Object.assign(new Error("Continue with ChatGPT to use your plan in Margin."), { code: "signed_out" });
   if (!force && current.expiresAt - 60_000 > Date.now()) return current.accessToken;
   // Refresh tokens rotate: never run two refreshes at once.
   refreshing ??= (async () => {
@@ -324,7 +324,7 @@ async function accessToken(force = false) {
     const t = result.json;
     // Signed out while this refresh was in flight: don't bring the session back.
     if (!session || session.refreshToken !== current.refreshToken) {
-      throw Object.assign(new Error("Continue with ChatGPT to use your plan in studyGuide."), { code: "signed_out" });
+      throw Object.assign(new Error("Continue with ChatGPT to use your plan in Margin."), { code: "signed_out" });
     }
     await saveSession({ ...current, accessToken: t.access_token, refreshToken: t.refresh_token ?? current.refreshToken,
       idToken: t.id_token ?? current.idToken, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 });
@@ -345,7 +345,7 @@ async function signOutChatGPT() {
       await postForm(revocation_endpoint, { token: current.refreshToken, token_type_hint: "refresh_token", client_id: loadHost().clientId });
     }
   } catch {
-    /* tokens are already cleared locally; the person can also disconnect studyGuide in ChatGPT settings */
+    /* tokens are already cleared locally; the person can also disconnect Margin in ChatGPT settings */
   }
   return chatgptStatus();
 }
@@ -475,7 +475,7 @@ async function claudeStatus(fresh = false) {
 const CLAUDE_MODELS = new Set(["", "sonnet", "opus", "haiku"]);
 const CLAUDE_TIMEOUT_MS = 5 * 60_000;
 
-/** Removes prompt folders left behind if studyGuide or Claude Code exited mid-answer. */
+/** Removes prompt folders left behind if Margin or Claude Code exited mid-answer. */
 function cleanStaleClaudeFolders() {
   try {
     for (const entry of fs.readdirSync(dir(), { withFileTypes: true })) {
@@ -487,7 +487,7 @@ function cleanStaleClaudeFolders() {
   // Older versions left only system.txt in a per-run folder in the system temp directory.
   try {
     for (const entry of fs.readdirSync(os.tmpdir(), { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^studyguide-claude-[a-z0-9]{6}$/i.test(entry.name)) continue;
+      if (!entry.isDirectory() || !/^margin-claude-[a-z0-9]{6}$/i.test(entry.name)) continue;
       const legacy = path.join(os.tmpdir(), entry.name);
       try {
         if (process.getuid && fs.lstatSync(legacy).uid !== process.getuid()) continue;
@@ -798,7 +798,7 @@ function register(handle, send, { confirmLocal } = {}) {
     }
     return offlineEnsure;
   };
-  handle("studyguide:offline-ensure", async () => {
+  handle("margin:offline-ensure", async () => {
     const model = offlineModel();
     if (!model) return { ok: false, error: "No built-in model is available on this device." };
     const state = await modelStore.modelStatus(offlineDir, model);
@@ -810,7 +810,7 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: false, error: error?.message || "The offline runtime could not start." };
     }
   });
-  handle("studyguide:offline-catalog", async () => {
+  handle("margin:offline-catalog", async () => {
     const selected = selection.get();
     const installed = [];
     for (const model of modelCatalog.catalog()) {
@@ -822,7 +822,7 @@ function register(handle, send, { confirmLocal } = {}) {
       ...(model.description ? { description: model.description } : {}), installed: model.installed, selected: model.selected,
     }));
   });
-  handle("studyguide:offline-select", async (_event, id) => {
+  handle("margin:offline-select", async (_event, id) => {
     const result = selection.select(id);
     if (!result.ok) return result;
     const model = modelCatalog.modelById(id);
@@ -841,21 +841,21 @@ function register(handle, send, { confirmLocal } = {}) {
     }
     return { ok: true };
   });
-  handle("studyguide:offline-status", async () => {
+  handle("margin:offline-status", async () => {
     const model = offlineModel();
     const status = model ? await modelStore.modelStatus(offlineDir, model) : null;
     const reason = model ? "" : `Built-in offline AI needs at least ${Math.round(modelCatalog.minimumRamBytes() / 1024 ** 3)} GB of memory.`;
     return publicOfflineStatus({ totalRamBytes: os.totalmem(), model, status, modelUnavailableReason: reason,
       runtime: offlineRuntime?.status(), phase: offlinePhase, error: offlineError, selectedModel: selection.get() });
   });
-  handle("studyguide:offline-download", async (_event, id) => {
+  handle("margin:offline-download", async (_event, id) => {
     const model = offlineModel(id);
     if (!model) return { ok: false, error: "No built-in model fits this device. Use an existing Ollama model instead." };
     offlinePhase = "";
     offlineError = "";
     return offlineDownloads.run(async signal => {
       let at = 0;
-      const finish = (phase, error) => send("studyguide:offline-progress",
+      const finish = (phase, error) => send("margin:offline-progress",
         offlineProgress(model.id, { at, total: model.sizeBytes, phase, error }));
       try {
         const result = await modelStore.downloadModel({
@@ -865,7 +865,7 @@ function register(handle, send, { confirmLocal } = {}) {
           onProgress: progress => {
             at = progress.at ?? at;
             offlinePhase = progress.phase === "verify" ? "verifying" : progress.phase === "resume" ? "resuming" : "downloading";
-            send("studyguide:offline-progress", offlineProgress(model.id, progress));
+            send("margin:offline-progress", offlineProgress(model.id, progress));
           },
         });
         offlinePhase = "";
@@ -880,11 +880,11 @@ function register(handle, send, { confirmLocal } = {}) {
       }
     });
   });
-  handle("studyguide:offline-cancel", async () => {
+  handle("margin:offline-cancel", async () => {
     offlineDownloads.cancel();
     return { ok: true };
   });
-  handle("studyguide:offline-remove", async () => {
+  handle("margin:offline-remove", async () => {
     offlineDownloads.cancel();
     await offlineDownloads.idle();
     const model = offlineModel();
@@ -895,7 +895,7 @@ function register(handle, send, { confirmLocal } = {}) {
     if (model) await modelStore.removeModel(offlineDir, model);
     return { ok: true };
   });
-  handle("studyguide:offline-stop", async () => {
+  handle("margin:offline-stop", async () => {
     if (offlineRuntime) await offlineRuntime.stop();
     bundledEndpoint = null;
     offlineError = "";
@@ -907,16 +907,16 @@ function register(handle, send, { confirmLocal } = {}) {
     void local.unloadAll();
   });
 
-  handle("studyguide:ai-local-status", async (_event, endpoints) => {
+  handle("margin:ai-local-status", async (_event, endpoints) => {
     localEndpoints = Array.isArray(endpoints) ? endpoints : [];
     local = makeLocal();
     return local.status();
   });
-  handle("studyguide:hf-scan", async (_event, query, maxBytes) => {
+  handle("margin:hf-scan", async (_event, query, maxBytes) => {
     try { return { ok: true, models: await hf.scan(query, maxBytes) }; }
     catch (error) { return { ok: false, error: error.message || "Couldn't search for models." }; }
   });
-  handle("studyguide:hf-pull", async (_event, id) => {
+  handle("margin:hf-pull", async (_event, id) => {
     if (!validModelId(id)) return { ok: false, error: "Choose a model from the list." };
     if (!isOllamaLibraryId(id)) {
       return { ok: false, error: "This is a Hugging Face repository, not an Ollama model. Install it from the bundled model list instead." };
@@ -929,7 +929,7 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: false, error: "Couldn't download the model. Check that Ollama is installed and running." };
     }
   });
-  handle("studyguide:local-route", async (_event, req) => {
+  handle("margin:local-route", async (_event, req) => {
     if (!req || typeof req.baseUrl !== "string" || !isLoopback(req.baseUrl) || typeof req.model !== "string") {
       return { ok: false, error: "Invalid routing request." };
     }
@@ -941,7 +941,7 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: false, error: error.message || "Couldn't check which documents are needed." };
     }
   });
-  handle("studyguide:vision-describe", async (_event, req) => {
+  handle("margin:vision-describe", async (_event, req) => {
     if (!validVisionRequest(req)) throw new Error("Invalid vision request");
     let text = "";
     try {
@@ -953,12 +953,12 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: false, error: error.message || "The vision model couldn't describe this page." };
     }
   });
-  handle("studyguide:ai-status", async () => {
+  handle("margin:ai-status", async () => {
     const [chatgpt, claude, agyStatus] = await Promise.all([chatgptStatus(), claudeStatus(), agy.status()]);
     return { chatgpt, claude, agy: agyStatus, gemini: gemini.status(), openrouter: openRouter.status(), custom: customEndpoint.status(),
       webSearch: webSearch.status() };
   });
-  handle("studyguide:web-search-config", async (_event, action, input) => {
+  handle("margin:web-search-config", async (_event, action, input) => {
     try {
       if (action === "save") await webSearch.save(input);
       else if (action === "remove") webSearch.remove();
@@ -969,7 +969,7 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: true, status: webSearch.status() };
     } catch (error) { return { ok: false, error: error.message }; }
   });
-  handle("studyguide:ai-router-key", async (_event, action, key) => {
+  handle("margin:ai-router-key", async (_event, action, key) => {
     try {
       if (action === "save") await openRouter.save(key);
       else if (action === "remove") await openRouter.remove();
@@ -978,11 +978,11 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: true, configured: openRouter.status().configured };
     } catch (error) { return { ok: false, error: error.message }; }
   });
-  handle("studyguide:ai-router-models", async () => {
+  handle("margin:ai-router-models", async () => {
     try { return { ok: true, models: await openRouter.models() }; }
     catch { return { ok: false, error: "Couldn't load OpenRouter models. Check your key and connection, or enter a model ID." }; }
   });
-  handle("studyguide:ai-gemini-key", async (_event, action, key) => {
+  handle("margin:ai-gemini-key", async (_event, action, key) => {
     try {
       if (action === "save") await gemini.save(key);
       else if (action === "remove") await gemini.remove();
@@ -991,11 +991,11 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: true, configured: gemini.status().configured };
     } catch (error) { return { ok: false, error: error.message }; }
   });
-  handle("studyguide:ai-gemini-models", async () => {
+  handle("margin:ai-gemini-models", async () => {
     try { return { ok: true, models: await gemini.models() }; }
     catch { return { ok: false, error: "Couldn't load Gemini models. Check your key and connection, or enter a model ID." }; }
   });
-  handle("studyguide:ai-custom-endpoint", async (_event, action, input) => {
+  handle("margin:ai-custom-endpoint", async (_event, action, input) => {
     try {
       if (action === "save") await customEndpoint.save(input);
       else if (action === "remove") await customEndpoint.remove();
@@ -1004,37 +1004,37 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: true, status: customEndpoint.status() };
     } catch (error) { return { ok: false, error: error.message }; }
   });
-  handle("studyguide:ai-custom-models", async () => {
+  handle("margin:ai-custom-models", async () => {
     try { return { ok: true, models: await customEndpoint.models() }; }
     catch (error) { return { ok: false, error: error.message + " You can still enter a model ID." }; }
   });
-  handle("studyguide:ai-chatgpt-signin", async () => {
+  handle("margin:ai-chatgpt-signin", async () => {
     try { return { ok: true, status: await signInChatGPT() }; } catch (e) { return { ok: false, error: e.message }; }
   });
-  handle("studyguide:ai-chatgpt-signout", () => signOutChatGPT());
-  handle("studyguide:ai-chatgpt-welcome-seen", () => { saveHost({ ...loadHost(), welcomeSeen: true }); return true; });
-  handle("studyguide:ai-chatgpt-models", async () => {
+  handle("margin:ai-chatgpt-signout", () => signOutChatGPT());
+  handle("margin:ai-chatgpt-welcome-seen", () => { saveHost({ ...loadHost(), welcomeSeen: true }); return true; });
+  handle("margin:ai-chatgpt-models", async () => {
     try { return { ok: true, models: await chatgptModels() }; } catch (e) { return { ok: false, error: e.message, code: e.code }; }
   });
   let lastRecheck = 0;
-  handle("studyguide:ai-claude-recheck", async () => {
+  handle("margin:ai-claude-recheck", async () => {
     if (Date.now() - lastRecheck < 2000) return claudeStatus();
     lastRecheck = Date.now();
     claudePath = undefined;
     return claudeStatus(true);
   });
   let lastAgyRecheck = 0;
-  handle("studyguide:ai-agy-recheck", async () => {
+  handle("margin:ai-agy-recheck", async () => {
     if (Date.now() - lastAgyRecheck < 2000) return agy.status();
     lastAgyRecheck = Date.now();
     return agy.status(true);
   });
-  handle("studyguide:ai-ask", (_event, req) => {
+  handle("margin:ai-ask", (_event, req) => {
     if (!validRequest(req) || active.has(req.id)) throw new Error("Invalid request");
     if (active.size >= MAX_ACTIVE) throw new Error("Another answer is still in progress.");
     const controller = new AbortController();
     active.set(req.id, controller);
-    const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
+    const emit = (text) => send("margin:ai-event", { id: req.id, type: "delta", text });
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
       local: (input, emit, signal) => {
         return local.ask({ baseUrl: req.baseUrl, model: input.model,
@@ -1057,7 +1057,7 @@ bytes: req.bytes, document: input.document,
     const cloud = !["local", "bundled"].includes(req.provider);
     const requested = req.webSearch?.mode;
     const mode = cloud && (requested === "endpoint" || requested === "native") ? requested : "off";
-    const notice = (message) => { if (!controller.signal.aborted) send("studyguide:ai-event", { id: req.id, type: "notice", message }); };
+    const notice = (message) => { if (!controller.signal.aborted) send("margin:ai-event", { id: req.id, type: "notice", message }); };
     emit.notice = notice;
     void (async () => {
       let document = { name, text, truncated, recognized };
@@ -1077,18 +1077,18 @@ bytes: req.bytes, document: input.document,
         else notice("Native web search is only available with Gemini. Choose another Web mode or switch providers.");
       }
       if (controller.signal.aborted) return;
-      console.info(`[studyGuide] ai ask id=${req.id} provider=${req.provider} model=${req.model}`
+      console.info(`[Margin] ai ask id=${req.id} provider=${req.provider} model=${req.model}`
         + ` inputChars=${JSON.stringify({ document, messages }).length} maxOutputTokens=${req.maxOutputTokens ?? "default"}`);
       return guarded({ model: req.model, document, messages, image: req.image, webSearch: native,
         maxOutputTokens: req.maxOutputTokens, contextTokens: req.contextTokens }, emit, controller.signal);
     })()
-      .then(() => send("studyguide:ai-event", { id: req.id, type: "done" }))
-      .catch((e) => send("studyguide:ai-event", controller.signal.aborted ? { id: req.id, type: "done" }
+      .then(() => send("margin:ai-event", { id: req.id, type: "done" }))
+      .catch((e) => send("margin:ai-event", controller.signal.aborted ? { id: req.id, type: "done" }
         : { id: req.id, type: "error", message: e.message || "Something went wrong.", code: e.code ?? "", link: e.link ?? "" }))
       .finally(() => active.delete(req.id));
     return true;
   });
-  handle("studyguide:ai-cancel", (_event, id) => { active.get(id)?.abort(); return true; });
+  handle("margin:ai-cancel", (_event, id) => { active.get(id)?.abort(); return true; });
 }
 
 module.exports = { register, validRequest, validVisionRequest, canAskWithImage, IMAGE_UNSUPPORTED,

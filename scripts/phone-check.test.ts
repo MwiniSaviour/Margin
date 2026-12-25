@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const pluginSource = () => readFileSync(new URL(
-  "../android/app/src/main/java/app/studyguide/reader/phone/StudyGuideAiPlugin.kt", import.meta.url), "utf8");
+  "../android/app/src/main/java/app/margin/reader/phone/MarginAiPlugin.kt", import.meta.url), "utf8");
 
 describe("native phone runtime guards", () => {
   it("disconnects a remote answer synchronously on cancel", () => {

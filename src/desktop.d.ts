@@ -8,8 +8,8 @@ interface UpdateStatus {
 
 interface SlideNote { page: number; text: string }
 
-// Present only when studyGuide runs as the desktop app (see electron/preload.cjs).
-interface StudyGuideDesktop {
+// Present only when Margin runs as the desktop app (see electron/preload.cjs).
+interface MarginDesktop {
   getPrinters(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
   printSheets(job: { images: string[]; paper: "Letter" | "A4" | "Legal"; landscape: boolean; dpi: 150 | 300 | 600;
     copies: number; printer: string; booklet: boolean }): Promise<{ ok: boolean; error?: string }>;
@@ -49,7 +49,7 @@ interface StudyGuideDesktop {
   getAutoUpdateEnabled(): Promise<boolean>;
   setAutoUpdateEnabled(enabled: boolean): Promise<boolean>;
   payments?: { openCheckout(url: string): Promise<{ ok: boolean }> };
-  ai: StudyGuideAi;
+  ai: MarginAi;
 }
 
 interface AgyStatus {
@@ -136,7 +136,7 @@ interface AiEvent {
   wordEnd?: number;
 }
 
-interface StudyGuideAi {
+interface MarginAi {
   status(): Promise<AiStatus>;
   signInChatGPT(): Promise<{ ok: boolean; status?: AiStatus["chatgpt"]; error?: string }>;
   signOutChatGPT(): Promise<AiStatus["chatgpt"]>;
@@ -209,5 +209,5 @@ interface OpenRouterModel { id: string; name: string; contextLength: number | nu
 interface CustomEndpointStatus { configured: boolean; baseUrl: string; hasKey: boolean }
 
 interface Window {
-  studyGuideDesktop?: StudyGuideDesktop;
+  marginDesktop?: MarginDesktop;
 }

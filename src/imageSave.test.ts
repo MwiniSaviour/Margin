@@ -29,15 +29,15 @@ let onSave: ReturnType<typeof vi.fn<(answer: string) => void>>;
 let onSaveDiscussion: ReturnType<typeof vi.fn<(saved: QuickSavePayload) => void>>;
 
 beforeEach(() => {
-  localStorage.setItem("studyguide:ai-mode", "online");
-  localStorage.setItem("studyguide:ai-provider", "gemini");
-  localStorage.setItem("studyguide:ai-gemini-mode", "api");
+  localStorage.setItem("margin:ai-mode", "online");
+  localStorage.setItem("margin:ai-provider", "gemini");
+  localStorage.setItem("margin:ai-gemini-mode", "api");
   if (!globalThis.crypto.randomUUID) {
     Object.defineProperty(globalThis.crypto, "randomUUID", { value: () => "test-answer-id", configurable: true });
   }
   listeners = new Set();
   askedId = undefined;
-  (window as unknown as { studyGuideDesktop: unknown }).studyGuideDesktop = { ai: {
+  (window as unknown as { marginDesktop: unknown }).marginDesktop = { ai: {
     onEvent: (fn: (event: AiEvent) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     ask: async ({ id }: { id: string }) => { askedId = id; },
     cancel: async () => {},
@@ -55,7 +55,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   localStorage.clear();
-  delete (window as unknown as { studyGuideDesktop?: unknown }).studyGuideDesktop;
+  delete (window as unknown as { marginDesktop?: unknown }).marginDesktop;
 });
 
 const mount = async () => {

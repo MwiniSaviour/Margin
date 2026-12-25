@@ -4,7 +4,7 @@
 
 **Goal:** Make the Capacitor app's on-device AI start fast, survive 2–4 GB phones, detect/import existing models, and browse/download models from the UI without a terminal.
 
-**Architecture:** Keep one `StudyGuideAi` contract shared by Electron and Capacitor. Extend the native `StudyGuideAiPlugin` for engine preparation, SAF import, and HF discovery; keep model selection/UX in `src/AiPanel.tsx` and the adapter in `src/mobileAi.ts`. LiteRT-LM stays the single engine; llama.cpp JNI is explicitly out of scope because no Android NDK exists on this host.
+**Architecture:** Keep one `MarginAi` contract shared by Electron and Capacitor. Extend the native `MarginAiPlugin` for engine preparation, SAF import, and HF discovery; keep model selection/UX in `src/AiPanel.tsx` and the adapter in `src/mobileAi.ts`. LiteRT-LM stays the single engine; llama.cpp JNI is explicitly out of scope because no Android NDK exists on this host.
 
 **Tech Stack:** Capacitor 9 / Kotlin / LiteRT-LM 0.19.0 / React 19 / TypeScript / Vitest / Gradle 9.8.2.
 
@@ -32,7 +32,7 @@
 
 ### Task 1: Engine preparation, bounded context, backend probe (P0/P1/P2)
 
-**Files:** Modify `android/app/src/main/java/.../StudyGuideAiPlugin.kt`; modify `src/mobileAi.ts`, `src/desktop.d.ts`; test `src/mobileAi.test.ts`.
+**Files:** Modify `android/app/src/main/java/.../MarginAiPlugin.kt`; modify `src/mobileAi.ts`, `src/desktop.d.ts`; test `src/mobileAi.test.ts`.
 
 **Interfaces:**
 - Produces: `prepare(path: String, backend: String): JSObject` plugin method; `statusObject()` gains `prepared: Boolean`, `backend: String`, `maxNumTokens: Int`; adapter `offlineStatus()` exposes `contextTokens: 2048`.
@@ -46,10 +46,10 @@
 
 ### Task 2: Detect and import local models (fixes "doesn't detect local models")
 
-**Files:** Modify `StudyGuideAiPlugin.kt`, `src/mobileAi.ts`, `src/desktop.d.ts`, `src/AiPanel.tsx`, `src/AiPanel.test.ts`, `src/mobileAi.test.ts`.
+**Files:** Modify `MarginAiPlugin.kt`, `src/mobileAi.ts`, `src/desktop.d.ts`, `src/AiPanel.tsx`, `src/AiPanel.test.ts`, `src/mobileAi.test.ts`.
 
 **Interfaces:**
-- Produces: plugin methods `pickModel(call)` + `@ActivityCallback onPickModelResult(call, result)` + `importPath(uri)` helper; `StudyGuideAi.importLocalModel?(): Promise<{ok:boolean; error?:string}>`; `PhoneModelInfo.toJson()` includes `verified`; `PhoneDownloadModel` catalog unchanged.
+- Produces: plugin methods `pickModel(call)` + `@ActivityCallback onPickModelResult(call, result)` + `importPath(uri)` helper; `MarginAi.importLocalModel?(): Promise<{ok:boolean; error?:string}>`; `PhoneModelInfo.toJson()` includes `verified`; `PhoneDownloadModel` catalog unchanged.
 - Consumes: Capacitor 9 `Plugin.startActivityForResult(call, intent, callbackName)` and `Intent.ACTION_OPEN_DOCUMENT` (both verified locally).
 
 - [ ] **Step 1:** Write failing tests: a phone model with no sidecar and a filename without `<n>b` is still returned by `runtimeStatuses`/`offlineStatus`; `importLocalModel()` resolves after a successful native pick.
@@ -60,7 +60,7 @@
 
 ### Task 3: Live HF browsing and pull on phone (fixes "Model browsing is unavailable here")
 
-**Files:** Modify `StudyGuideAiPlugin.kt`, `src/mobileAi.ts`, `src/AiPanel.tsx`, `src/AiPanel.test.ts`, `src/mobileAi.test.ts`.
+**Files:** Modify `MarginAiPlugin.kt`, `src/mobileAi.ts`, `src/AiPanel.tsx`, `src/AiPanel.test.ts`, `src/mobileAi.test.ts`.
 
 **Interfaces:**
 - Produces: plugin methods `hfSearch(query: String, maxBytes: Int): JSObject` and `hfModel(id: String): JSObject` returning `{url, sha256, bytes, paramsB, quant, name}`; adapter `hfScan`/`hfPull` use them.
@@ -68,7 +68,7 @@
 
 - [ ] **Step 1:** Write failing tests: `hfScan("qwen")` calls `plugin.hfSearch`; `hfPull("org/model")` resolves a pinned file and calls `plugin.download` with a 64-hex checksum; `hfPullBlockReason` allows repo IDs on phone.
 - [ ] **Step 2:** Run targeted tests; confirm failure.
-- [ ] **Step 3:** Implement native HF API search/tree requests with HTTPS, hostname validation, size filtering, and typed results; implement the adapter methods; pass an `allowRepoId` flag into `hfPullBlockReason` from `window.studyGuideDesktop?.platform === "android"`.
+- [ ] **Step 3:** Implement native HF API search/tree requests with HTTPS, hostname validation, size filtering, and typed results; implement the adapter methods; pass an `allowRepoId` flag into `hfPullBlockReason` from `window.marginDesktop?.platform === "android"`.
 - [ ] **Step 4:** Run targeted tests and Kotlin compile; commit.
 
 ### Task 4: Pin the shipped model revision (P4)
@@ -91,7 +91,7 @@
 
 ### Task 6: Remote runtime robustness
 
-**Files:** Modify `StudyGuideAiPlugin.kt`, `src/mobileAi.ts`, `src/mobileAi.test.ts`.
+**Files:** Modify `MarginAiPlugin.kt`, `src/mobileAi.ts`, `src/mobileAi.test.ts`.
 
 - [ ] **Step 1:** Write failing test that a loopback endpoint with a path or non-HTTP scheme is rejected before any request.
 - [ ] **Step 2:** Implement strict `URI` parsing (scheme http, host 127.0.0.1/localhost, no path/query/userinfo) in `loopbackBaseUrl`, response-code checks in `probeRemote`, and cancellation of the remote HTTP stream in `cancel()`.

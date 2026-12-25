@@ -5,7 +5,7 @@ import { ModelPicker } from "./OpenRouterSettings";
 // Model IDs vary by server ("llama3.1:8b", "glm-5", "accounts/x/models/y"); only spaces and control characters are ruled out.
 export const MODEL_ID = /^[\x21-\x7e]{1,256}$/;
 
-export function CustomEndpointSettings({ ai, status, onStatus }: { ai: StudyGuideAi; status: CustomEndpointStatus; onStatus: (status: CustomEndpointStatus) => void }) {
+export function CustomEndpointSettings({ ai, status, onStatus }: { ai: MarginAi; status: CustomEndpointStatus; onStatus: (status: CustomEndpointStatus) => void }) {
   const address = useRef<HTMLInputElement>(null);
   const key = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
@@ -20,17 +20,17 @@ export function CustomEndpointSettings({ ai, status, onStatus }: { ai: StudyGuid
       const result = await ai.customEndpoint(action, input);
       if (!result.ok || !result.status) { setError(result.error || "Couldn't update the endpoint."); return; }
       // A model ID belongs to one server, so a new address starts with a fresh choice.
-      if (result.status.baseUrl !== status.baseUrl) saveAiPreference("studyguide:ai-model:custom", "");
+      if (result.status.baseUrl !== status.baseUrl) saveAiPreference("margin:ai-model:custom", "");
       onStatus(result.status);
       setEditing(false);
       setNotice(action === "check" ? "Connection verified." : "");
-      if (action !== "check") saveAiPreference("studyguide:ai-key-revision", crypto.randomUUID());
+      if (action !== "check") saveAiPreference("margin:ai-key-revision", crypto.randomUUID());
     } catch { setError("Couldn't update the endpoint. Try again."); }
     finally { setBusy(false); }
   };
   return <div className="router-settings">
     <p className="settings-hint">Use any server that accepts OpenAI-style Chat Completions: a provider's API, a company gateway, or a model running on
-      this computer. Addresses must use https, except on this computer or your local network, where studyGuide asks first. When you ask, that
+      this computer. Addresses must use https, except on this computer or your local network, where Margin asks first. When you ask, that
       server receives the text you ask about and the conversation. Its own terms and billing apply.</p>
     {status.configured && !editing ? <div className="settings-row">
       <div className="settings-label"><span>Endpoint</span><small title={status.baseUrl}>{status.baseUrl}{status.hasKey ? " · key stored securely on this device" : ""}</small></div>
@@ -51,7 +51,7 @@ export function CustomEndpointSettings({ ai, status, onStatus }: { ai: StudyGuid
     </form>}
     {notice && <p role="status" className="settings-hint">{notice}</p>}
     {error && <p role="alert" className="form-error">{error}</p>}
-    {status.configured && <ModelPicker key={status.baseUrl} storageKey="studyguide:ai-model:custom" load={ai.customModels}
+    {status.configured && <ModelPicker key={status.baseUrl} storageKey="margin:ai-model:custom" load={ai.customModels}
       validId={id => MODEL_ID.test(id)} idExample="llama3.1:8b" />}
   </div>;
 }

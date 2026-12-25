@@ -42,7 +42,7 @@ export function SearchBar({
     <div className="searchbar" role="search">
       <Icon name="search" size={16} />
       <input
-        id="studyguide-search"
+        id="margin-search"
         aria-label="Find in document"
         autoFocus
         placeholder="Find in document"

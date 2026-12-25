@@ -9,7 +9,7 @@ import { readerPage } from "./reader-page.mjs";
 const root = path.resolve(import.meta.dirname, "..");
 const server = await createServer({ root, server: { host: "127.0.0.1", port: 0 } });
 await server.listen();
-const env = { ...process.env, STUDYGUIDE_DEV_URL: server.resolvedUrls.local[0], STUDYGUIDE_TEST_HIDDEN: "1", STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-resolution-")) };
+const env = { ...process.env, MARGIN_DEV_URL: server.resolvedUrls.local[0], MARGIN_TEST_HIDDEN: "1", MARGIN_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "margin-resolution-")) };
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
 try {

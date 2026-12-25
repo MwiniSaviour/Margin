@@ -3,9 +3,9 @@
 ## Reporting a vulnerability
 
 Please **don't open a public issue** for security problems. Instead, report them privately through
-[GitHub's private vulnerability reporting](https://github.com/Forward-Future/studyguide/security/advisories/new).
+[GitHub's private vulnerability reporting](https://github.com/MwiniSaviour/Margin/security/advisories/new).
 
-Include the studyGuide version (shown in **About studyGuide**), what an attacker could do, and steps or a sample PDF that
+Include the Margin version (shown in **About Margin**), what an attacker could do, and steps or a sample PDF that
 reproduce it. You can expect an acknowledgement within a week. Fixes ship as a new release that installed copies pick
 up automatically.
 
@@ -16,14 +16,14 @@ turned off in **Settings**. Portable copies must be updated manually.
 
 ## Security model
 
-studyGuide opens untrusted PDFs, so it's built to keep a malicious document contained:
+Margin opens untrusted PDFs, so it's built to keep a malicious document contained:
 
 - PDFs are parsed and rendered by [pdf.js](https://github.com/mozilla/pdf.js). PDF JavaScript and XFA forms are not run.
 - The interface runs in a sandboxed Electron renderer with context isolation, no Node.js access, and a strict
-  Content Security Policy. Only a small, validated set of calls into the main process is exposed, and only to studyGuide's
+  Content Security Policy. Only a small, validated set of calls into the main process is exposed, and only to Margin's
   own page.
 - Links inside PDFs open in your default browser, and only after a dialog from the main process shows where they go
-  (a PDF decides a link's clickable area, which can be invisible). studyGuide never navigates its own window away from the
+  (a PDF decides a link's clickable area, which can be invisible). Margin never navigates its own window away from the
   app. Pasted or dropped links fill in **Open from URL** rather than opening straight away.
 - Desktop imports resolve each HTTP(S) destination before connecting. A temporary, TCP-only proxy connects to the
   approved IP addresses and Chromium verifies HTTPS against the original hostname. This covers redirects and page
@@ -33,9 +33,9 @@ studyGuide opens untrusted PDFs, so it's built to keep a malicious document cont
   redirects, captured webpages, and their subresources.
 - Webpages opened from a link are loaded in a separate hidden window: sandboxed, no Node.js or preload, a throwaway
   in-memory session per page, every permission denied, pop-ups and downloads blocked, only http(s)/data/blob requests
-  allowed, and a 60-second limit. Only the printed PDF reaches studyGuide.
+  allowed, and a 60-second limit. Only the printed PDF reaches Margin.
 - Word documents are converted by Microsoft Word (macros and automatic link updates disabled) or LibreOffice (a temporary
-  profile with macros and linked content disabled) when installed. Otherwise studyGuide's own converter reads the `.docx` in a separate utility
+  profile with macros and linked content disabled) when installed. Otherwise Margin's own converter reads the `.docx` in a separate utility
   process with a two-minute timeout and a 768 MiB working-set limit. It counts the bytes expanded from each archive
   part (32 MiB), the total (96 MiB), and the generated HTML (48 MiB). A sandboxed window prints the result with
   JavaScript and the network off. File imports and converted PDFs have a 300 MiB limit. A saved conversion grants
@@ -49,9 +49,9 @@ studyGuide opens untrusted PDFs, so it's built to keep a malicious document cont
   with Electron `safeStorage` (Windows DPAPI, the macOS Keychain, or the Linux secret store; kept in memory only when
   no secret store is available) and never reach the page. Claude runs the user's own, unmodified Claude
   Code CLI with all tools, MCP servers, settings, and slash commands disabled, in a private temporary folder under
-  studyGuide's user data. studyGuide never handles Claude credentials. Antigravity runs the user's own, unmodified `agy` CLI in a
+  Margin's user data. Margin never handles Claude credentials. Antigravity runs the user's own, unmodified `agy` CLI in a
   private temporary folder with a no-tools agent, slash commands disabled, strict tool permissions, and deny rules
-  blocking commands, files, URLs, and MCP tools; studyGuide never handles Google account credentials. Gemini API, OpenRouter,
+  blocking commands, files, URLs, and MCP tools; Margin never handles Google account credentials. Gemini API, OpenRouter,
   and custom-endpoint API keys are verified and stored with OS credential protection by the main
   process; keys are never returned to the reader. Key checks and model lookups send no document content.
   Document text goes to the chosen provider only when the user asks a question. OpenRouter forwards the request to the model's serving provider.
@@ -61,16 +61,16 @@ Known limitations:
 - **Builds aren't signed with developer certificates yet.** Windows builds are unsigned and macOS builds are ad-hoc
   signed (not notarized); the release build signs both automatically once the certificates are added (see
   [SIGNING.md](SIGNING.md)). Installers are built on GitHub Actions from this repository. Updates are downloaded over
-  HTTPS from [Forward-Future/studyguide-releases](https://github.com/Forward-Future/studyguide-releases) and checked against the
+  HTTPS from [MwiniSaviour/Margin](https://github.com/MwiniSaviour/Margin) and checked against the
   SHA-512 published with each release, but without a signature the update channel is only as secure as that GitHub
-  account. Until Mac builds are signed, Macs don't install updates automatically: studyGuide announces new versions, which
+  account. Until Mac builds are signed, Macs don't install updates automatically: Margin announces new versions, which
   are downloaded from the releases page.
-- The Linux apt repository for the 1.10.9 bridge is signed with studyGuide's existing key
+- The Linux apt repository for the 1.10.9 bridge is signed with Margin's existing key
   (`B337 6868 EE22 8389 6C2B 8ABD C455 276C CAE0 3757`). The bridge also installs the successor public key
   (`01AF 1CBF 971E 5482 C064 1A6E EE00 67F5 E3B5 48FC`). These keys are installed by the .deb as
-  `/usr/share/keyrings/studyguide-archive-keyring.gpg` and used only for studyGuide's source (`signed-by`). apt rejects any
+  `/usr/share/keyrings/margin-archive-keyring.gpg` and used only for Margin's source (`signed-by`). apt rejects any
   repository metadata not signed with it.
 - Local data (recent files, reading positions, and any signatures you choose to remember) is stored unencrypted in your user
   profile. See [Privacy](README.md#privacy).
-- Word and LibreOffice convert documents with your own permissions and aren't sandboxed further by studyGuide. Word is
+- Word and LibreOffice convert documents with your own permissions and aren't sandboxed further by Margin. Word is
   driven through automation, which doesn't use its Protected View. Neither is cut off from the network.

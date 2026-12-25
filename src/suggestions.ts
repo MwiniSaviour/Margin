@@ -1,6 +1,6 @@
 import { detectStudyIntent, practicePromptsFor } from "./studyIntent";
 
-const STOPWORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "when", "where", "which", "would", "could", "should", "have", "has", "are", "was", "were", "its", "their", "press", "studyguide", "document", "page", "text", "try", "use", "read", "make"]);
+const STOPWORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "when", "where", "which", "would", "could", "should", "have", "has", "are", "was", "were", "its", "their", "press", "margin", "document", "page", "text", "try", "use", "read", "make"]);
 
 function topics(text: string): string[] {
   const lines = text.split(/\r?\n/).map(line => line.trim())

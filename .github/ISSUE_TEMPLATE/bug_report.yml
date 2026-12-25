@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in studyGuide is broken, crashes, or behaves wrongly.
+description: Something in Margin is broken, crashes, or behaves wrongly.
 labels: [bug]
 body:
   - type: markdown
@@ -8,8 +8,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: studyGuide version
-      description: Shown in About studyGuide.
+      label: Margin version
+      description: Shown in About Margin.
       placeholder: "1.10.2"
     validations:
       required: true

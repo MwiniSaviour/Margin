@@ -89,7 +89,7 @@ export function ImageMenu({ x, y, stageWidth, href, onView, onAsk, onDiscuss, on
   return (
     <div className="selection-popover" role="toolbar" aria-label="Image" style={{ left, top: Math.max(8, y - 54) }}>
       <div className="pop-row">
-        <button className="pop-btn" onClick={onView} title="View larger in studyGuide">
+        <button className="pop-btn" onClick={onView} title="View larger in Margin">
           <Icon name="expand" size={15} /> View larger
         </button>
         {onAsk && (

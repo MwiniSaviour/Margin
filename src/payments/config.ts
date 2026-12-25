@@ -22,16 +22,16 @@ export function readPaymentConfig(
   options: PaymentConfigOptions = {},
 ): PaymentConfig {
   const local = (key: string) => options.allowLocalOverrides ? read(key) : null;
-  const baseUrl = local("studyguide:payments-api")
+  const baseUrl = local("margin:payments-api")
     || env.VITE_PAYMENTS_SHARED_API_BASE_URL
     || "https://www.scalmint.com";
-  const keyText = local("studyguide:payments-key") || env.VITE_PAYMENTS_LICENSE_PUBLIC_KEY || "";
+  const keyText = local("margin:payments-key") || env.VITE_PAYMENTS_LICENSE_PUBLIC_KEY || "";
   let licenseKeyJwk: JsonWebKey | null = null;
   try {
     const parsed = JSON.parse(keyText) as JsonWebKey;
     if (parsed && parsed.kty === "EC" && parsed.crv === "P-256" && parsed.x && parsed.y) licenseKeyJwk = parsed;
   } catch {}
   const enabled = licenseKeyJwk !== null
-    && (local("studyguide:payments-enabled") === "1" || env.VITE_PAYMENTS_ENABLED === "1");
+    && (local("margin:payments-enabled") === "1" || env.VITE_PAYMENTS_ENABLED === "1");
   return { enabled, baseUrl: baseUrl.replace(/\/+$/, ""), licenseKeyJwk };
 }

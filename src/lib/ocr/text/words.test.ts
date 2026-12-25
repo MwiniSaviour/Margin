@@ -35,7 +35,7 @@ describe("keepWords", () => {
 
   it("drops a tiny symbol Tesseract is confident about, next to full-size text", () => {
     expect(keepWords([text("Scanned"), box("|", 85, 3, 1), text("page")]).map((w) => w.text)).toEqual(["Scanned", "page"]);
-    expect(keepWords([text("studyGuide"), box(":", 83, 2, 3)]).map((w) => w.text)).toEqual(["studyGuide"]);
+    expect(keepWords([text("Margin"), box(":", 83, 2, 3)]).map((w) => w.text)).toEqual(["Margin"]);
   });
 
   it("keeps a real dash, a real vertical bar, and a bullet", () => {

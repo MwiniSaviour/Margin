@@ -10,7 +10,7 @@ Edit-mode changes are represented as an in-memory document revision. They surviv
 ## Goals
 
 - Auto-save committed text/image edits back to the original PDF on disk.
-- Keep the original bytes as a version in studyGuide before each overwrite, so version history remains useful.
+- Keep the original bytes as a version in Margin before each overwrite, so version history remains useful.
 - Keep the edited document open in Edit mode without a disruptive reload after each commit.
 - Keep dropped/downloaded documents safe: they have no writable original path and continue using Save copy.
 - Surface write failures clearly without losing the in-memory edit.
@@ -23,8 +23,8 @@ Edit-mode changes are represented as an in-memory document revision. They surviv
 
 ## Decisions
 
-1. **Writable token:** main creates a random `pathToken` for each PDF sent to the renderer and keeps `token -> absolute path`. The renderer receives the token with the file bytes and returns it only to `studyguide:save-document` with new bytes.
-2. **Atomic write:** main validates the token and path, writes `<file>.studyguide-tmp`, then renames over the original. A failure returns an error; the temp file is removed.
+1. **Writable token:** main creates a random `pathToken` for each PDF sent to the renderer and keeps `token -> absolute path`. The renderer receives the token with the file bytes and returns it only to `margin:save-document` with new bytes.
+2. **Atomic write:** main validates the token and path, writes `<file>.margin-tmp`, then renames over the original. A failure returns an error; the temp file is removed.
 3. **Version before overwrite:** renderer calls `saveVersion({ id: original id, name, data: original bytes }, { id: contentKey(newBytes), name, data: newBytes }, changes)` before asking main to write. The original file becomes version 1 in history; every overwrite becomes the next version.
 4. **State:** `OpenDoc` gains `sourcePathToken?: string` and `savedRevision?: boolean`. `unsaved` ignores `sourceId` when `savedRevision` is true, so a saved edit does not keep prompting to discard changes.
 5. **Commit flow:** `apply` opens the revision as today, then saves the version and overwrites the original. On success it sets `savedRevision: true`; on failure it flashes the error and leaves the edit dirty.
@@ -32,7 +32,7 @@ Edit-mode changes are represented as an in-memory document revision. They surviv
 
 ## IPC
 
-- `studyguide:save-document(token, data)` in main, trusted-sender only; returns `{ ok: true } | { ok: false, error }`.
+- `margin:save-document(token, data)` in main, trusted-sender only; returns `{ ok: true } | { ok: false, error }`.
 - Preload exposes `saveDocument(token, data)`.
 - `onOpenFile` callback gains a final `pathToken` argument.
 

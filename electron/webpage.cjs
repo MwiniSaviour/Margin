@@ -1,5 +1,5 @@
 // Turns a webpage into a PDF: load it in a hidden, locked-down window, then print it with Chromium.
-// The page runs in its own throwaway session (no cookies or storage shared with studyGuide or other
+// The page runs in its own throwaway session (no cookies or storage shared with Margin or other
 // captures), sandboxed, with no Node.js, no permissions, no pop-ups, and no downloads.
 const { app, BrowserWindow, session } = require("electron");
 const crypto = require("node:crypto");
@@ -59,7 +59,7 @@ const PREPARE_PAGE = `(async () => {
     if (position === "fixed") el.style.setProperty("position", "absolute", "important");
     else if (position === "sticky") el.style.setProperty("position", "relative", "important");
   }
-  // Images that aren't already links link to their own web address, so studyGuide can offer "Open in browser".
+  // Images that aren't already links link to their own web address, so Margin can offer "Open in browser".
   for (const img of document.querySelectorAll("img")) {
     const src = img.currentSrc || img.src;
     if (!/^https?:/i.test(src) || img.closest("a[href]")) continue;
@@ -79,7 +79,7 @@ const PREPARE_PAGE = `(async () => {
 async function captureWebpage(rawUrl, approvedLocal, signal) {
   if (signal?.aborted) return { cancelled: true };
   const url = new URL(rawUrl);
-  const ses = session.fromPartition(`studyguide-webpage-${crypto.randomUUID()}`); // in-memory only
+  const ses = session.fromPartition(`margin-webpage-${crypto.randomUUID()}`); // in-memory only
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.on("will-download", (event) => event.preventDefault());

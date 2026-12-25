@@ -7,9 +7,9 @@ import { electronPath } from "./electron-path.mjs";
 import { readerPage } from "./reader-page.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const pdfPath = process.env.STUDYGUIDE_LOCAL_PDF || path.join(root, "public", "sample.pdf");
-const modelId = process.env.STUDYGUIDE_LOCAL_MODEL || "qwen2.5:1.5b";
-const env = { ...process.env, STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-local-exam-")), STUDYGUIDE_TEST_HIDDEN: "1" };
+const pdfPath = process.env.MARGIN_LOCAL_PDF || path.join(root, "public", "sample.pdf");
+const modelId = process.env.MARGIN_LOCAL_MODEL || "qwen2.5:1.5b";
+const env = { ...process.env, MARGIN_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "margin-local-exam-")), MARGIN_TEST_HIDDEN: "1" };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: electronPath(env), args: [root, "--mute-audio"], env, timeout: 60_000 });
 
@@ -28,13 +28,13 @@ try {
       if (String(url).includes("11434") && String(url).includes("chat/completions")) { state.requests.push(String(options?.body ?? "")); response.clone().text().then(text => state.responses.push(text)).catch(() => {}); }
       return response;
     };
-    const target = webContents.getAllWebContents().find(item => item.getURL().startsWith("app://studyguide/"));
+    const target = webContents.getAllWebContents().find(item => item.getURL().startsWith("app://margin/"));
     const originalSend = target.send.bind(target);
     target.send = (channel, ...args) => {
-      if (channel === "studyguide:ai-event" && args[0]?.type === "error") state.errors.push(args[0]);
+      if (channel === "margin:ai-event" && args[0]?.type === "error") state.errors.push(args[0]);
       return originalSend(channel, ...args);
     };
-    target.send("studyguide:open-file", { name: data.name, data: Buffer.from(data.bytes) });
+    target.send("margin:open-file", { name: data.name, data: Buffer.from(data.bytes) });
   }, { name: path.basename(pdfPath), bytes: Array.from(bytes) });
 
   const window = await app.firstWindow();

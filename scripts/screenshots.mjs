@@ -13,7 +13,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const out = path.join(root, "docs", "screenshots");
 mkdirSync(out, { recursive: true });
 
-const env = { ...process.env, STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-shots-")), STUDYGUIDE_TEST_HIDDEN: "1" };
+const env = { ...process.env, MARGIN_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "margin-shots-")), MARGIN_TEST_HIDDEN: "1" };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: electronPath(env), args: [root, "--mute-audio", "--force-device-scale-factor=2"], env, timeout: 60_000 });
 try {
@@ -28,7 +28,7 @@ try {
   const pageText = () => page.locator(".textLayer span:not(.markedContent)").first().waitFor({ timeout: 30_000 });
   // Startup reopens the last document, so a reload is how the theme changes here.
   const theme = async (name) => {
-    await page.evaluate((name) => localStorage.setItem("studyguide:theme", name), name);
+    await page.evaluate((name) => localStorage.setItem("margin:theme", name), name);
     await page.reload();
     await pageText();
   };
@@ -49,7 +49,7 @@ try {
   await pageText();
   await theme("light");
 
-  await highlight("A short tour of studyGuide", "yellow");
+  await highlight("A short tour of Margin", "yellow");
   await highlight("page. The sidebar on the left", "green");
   await highlight("Drag a PDF file anywhere", "pink");
   await page.getByRole("tab", { name: /Notes/ }).click();
@@ -58,12 +58,12 @@ try {
   await page.locator(".page").first().click({ position: { x: 20, y: 20 } });
   await shot("highlights-and-notes");
 
-  const status = await page.evaluate(() => window.studyGuideDesktop.ai.status());
+  const status = await page.evaluate(() => window.marginDesktop.ai.status());
   if (status.claude?.loggedIn) {
-    await page.evaluate(() => localStorage.setItem("studyguide:ai-provider", "claude"));
+    await page.evaluate(() => localStorage.setItem("margin:ai-provider", "claude"));
     await page.getByRole("tab", { name: /Pages/ }).click();
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
-    await page.locator('[aria-label="Ask AI"] textarea').fill("What can I do with this document in studyGuide? Keep it short.");
+    await page.locator('[aria-label="Ask AI"] textarea').fill("What can I do with this document in Margin? Keep it short.");
     await page.keyboard.press("Enter");
     await page.locator('[aria-label="Stop"]').waitFor({ timeout: 30_000 });
     await page.locator('[aria-label="Stop"]').waitFor({ state: "detached", timeout: 180_000 });

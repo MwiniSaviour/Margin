@@ -1,11 +1,11 @@
-// The first half of studyGuide's built-in Word converter (convert.cjs prints the result): turns a .docx into an HTML page.
+// The first half of Margin's built-in Word converter (convert.cjs prints the result): turns a .docx into an HTML page.
 // It runs in a utility process of its own, so a document built to exhaust memory or stall the parser (a small file
-// can unpack into gigabytes) takes down only this process, not studyGuide.
+// can unpack into gigabytes) takes down only this process, not Margin.
 const fs = require("node:fs");
 const { boundedParts } = require("./docx-parts.cjs");
 const { readRegular } = require("./document-files.cjs");
 
-// studyGuide's own layout: a printed page with Word's usual defaults.
+// Margin's own layout: a printed page with Word's usual defaults.
 const DOCUMENT_CSS = `
 @page { margin: 1in; }
 body { font-family: Calibri, Carlito, "Segoe UI", Arial, sans-serif; font-size: 11pt; line-height: 1.4; color: #000; margin: 0; overflow-wrap: break-word; }

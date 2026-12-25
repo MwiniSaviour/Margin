@@ -19,7 +19,7 @@ function memoryStore(initial: Record<string, string> = {}): AffiliateStore & { v
 }
 
 describe("affiliate referral capture", () => {
-  it("normalizes valid studyGuide affiliate codes and rejects others", () => {
+  it("normalizes valid Margin affiliate codes and rejects others", () => {
     expect(normalizeAffiliateCode(" scal-abcdefgh ")).toBe("SCAL-ABCDEFGH");
     expect(normalizeAffiliateCode("SCAL-ABCDEFGH")).toBe("SCAL-ABCDEFGH");
     expect(normalizeAffiliateCode("SCAL-123")).toBeNull();

@@ -7,7 +7,7 @@ export interface ReaderErrorRecord {
   platform: string;
 }
 
-const KEY = "studyguide:last-reader-error";
+const KEY = "margin:last-reader-error";
 let last: ReaderErrorRecord | null = null;
 
 export function recordReaderError(error: unknown, componentStack = ""): ReaderErrorRecord {
@@ -17,11 +17,11 @@ export function recordReaderError(error: unknown, componentStack = ""): ReaderEr
     stack: error instanceof Error ? error.stack ?? "" : "",
     componentStack,
     href: typeof location === "undefined" ? "" : location.href,
-    platform: typeof window === "undefined" ? "web" : window.studyGuideDesktop?.platform ?? "web",
+    platform: typeof window === "undefined" ? "web" : window.marginDesktop?.platform ?? "web",
   };
   last = record;
   try { localStorage.setItem(KEY, JSON.stringify(record)); } catch { /* Storage may be unavailable. */ }
-  try { console.error("studyGuide reader failed", error, componentStack); } catch { /* Logging must never throw. */ }
+  try { console.error("Margin reader failed", error, componentStack); } catch { /* Logging must never throw. */ }
   return record;
 }
 

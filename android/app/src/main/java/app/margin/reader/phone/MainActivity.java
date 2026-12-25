@@ -1,4 +1,4 @@
-package app.studyguide.reader.phone;
+package app.margin.reader.phone;
 
 import android.content.Intent;
 import android.net.Uri;
@@ -10,7 +10,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        registerPlugin(StudyGuideAiPlugin.class);
+        registerPlugin(MarginAiPlugin.class);
         handleIntent(getIntent());
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
@@ -26,6 +26,6 @@ public class MainActivity extends BridgeActivity {
     private void handleIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         Uri uri = intent.getData();
-        if (uri != null) StudyGuideAiPlugin.queueIncoming(this, uri);
+        if (uri != null) MarginAiPlugin.queueIncoming(this, uri);
     }
 }

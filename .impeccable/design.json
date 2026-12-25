@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-12-10T11:53:34.7382467Z",
-  "title": "Design System: studyGuide",
+  "title": "Design System: Margin",
   "extensions": {
     "colorMeta": {
       "white": {
@@ -210,7 +210,7 @@
       "kind": "custom",
       "refersTo": "legal-page",
       "description": "The legal.css reading column: white ground, hairline sections, and vermilion links.",
-      "html": "<article class=\"ds-legal\"><header class=\"ds-legal-header\"><a class=\"ds-legal-brand\" href='index.html'>study<span>Guide</span></a><a href='index.html'>Back to home</a></header><main class=\"ds-legal-main\"><h1>Terms of Use</h1><p class=\"ds-legal-effective\">Effective 10 December 2026 · Scalmint · Wa, Ghana</p><section><h2>1. Who we are</h2><p>studyGuide is provided by Scalmint, based in Wa, Ghana.</p></section></main></article>",
+      "html": "<article class=\"ds-legal\"><header class=\"ds-legal-header\"><a class=\"ds-legal-brand\" href='index.html'>Mar<span>gin</span></a><a href='index.html'>Back to home</a></header><main class=\"ds-legal-main\"><h1>Terms of Use</h1><p class=\"ds-legal-effective\">Effective 10 December 2026 · Scalmint · Wa, Ghana</p><section><h2>1. Who we are</h2><p>Margin is provided by Scalmint, based in Wa, Ghana.</p></section></main></article>",
       "css": ".ds-legal { background: var(--white, #ffffff); color: var(--ink, #151515); font-family: \"Archivo\", Arial, sans-serif; font-size: 16px; line-height: 1.7; } .ds-legal a { color: inherit; text-decoration-color: var(--vermilion, #cb3f24); text-underline-offset: 4px; } .ds-legal a:focus-visible { outline: 2px solid var(--vermilion, #cb3f24); outline-offset: 4px; } .ds-legal-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 48px; border-bottom: 1px solid var(--line, #d9d7d2); } .ds-legal-brand { font-family: \"Bodoni Moda\", Georgia, serif; font-size: 1.35rem; font-weight: 600; letter-spacing: -0.02em; text-decoration: none; } .ds-legal-brand span { color: var(--vermilion, #cb3f24); } .ds-legal-header a:last-child { font-size: 0.75rem; letter-spacing: 0.12em; text-decoration: none; text-transform: uppercase; } .ds-legal-main { max-width: 860px; margin: 0 auto; padding: clamp(64px, 9vw, 120px) 48px; } .ds-legal-main h1 { margin: 0; font-family: \"Bodoni Moda\", Georgia, serif; font-size: clamp(2.8rem, 6vw, 5rem); font-weight: 600; line-height: 1; letter-spacing: -0.04em; } .ds-legal-effective { margin: 24px 0 0; color: var(--muted, #5b5b58); font-size: 0.75rem; letter-spacing: 0.16em; text-transform: uppercase; } .ds-legal-main section { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line, #d9d7d2); } .ds-legal-main h2 { margin: 0 0 16px; font-family: \"Bodoni Moda\", Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.4rem); font-weight: 600; letter-spacing: -0.03em; } .ds-legal-main p { max-width: 72ch; margin: 0 0 16px; } @media (max-width: 720px) { .ds-legal-header { padding-left: 20px; padding-right: 20px; } .ds-legal-main { padding-left: 20px; padding-right: 20px; } }"
     }
   ],

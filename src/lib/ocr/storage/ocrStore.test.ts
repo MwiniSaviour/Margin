@@ -130,7 +130,7 @@ describe("upgrading an existing library", () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
     await new Promise<void>((resolve, reject) => {
-      const request = factory.open("studyguide", 5);
+      const request = factory.open("margin", 5);
       request.onupgradeneeded = () => {
         const db = request.result;
         for (const name of ["recent", "notes", "ai"]) db.createObjectStore(name, { keyPath: "id" });
@@ -148,10 +148,10 @@ describe("upgrading an existing library", () => {
       };
       request.onerror = () => reject(request.error);
     });
-    const { getNotes, openStudyGuideDatabase } = await import("../../../recent");
+    const { getNotes, openMarginDatabase } = await import("../../../recent");
     const { saveOcrPage, getOcrPages } = await import("./ocrStore");
     expect((await getNotes("doc")).value?.note).toBe("keep");
-    const db = await openStudyGuideDatabase();
+    const db = await openMarginDatabase();
     expect(["ocr", "versions", "versionPdfs"].every(name => db.objectStoreNames.contains(name))).toBe(true);
     expect(db.transaction("versions").objectStore("versions").indexNames.contains("byFamily")).toBe(true);
     await saveOcrPage("doc", 1, [{ str: "saved" }]);
@@ -166,7 +166,7 @@ describe("upgrading an existing library", () => {
 
     // Both pre-migration and currently shipping libraries can contain notes.
     await new Promise<void>((resolve, reject) => {
-      const request = factory.open("studyguide", version);
+      const request = factory.open("margin", version);
       request.onupgradeneeded = () => {
         for (const name of ["recent", "notes", "ai"]) request.result.createObjectStore(name, { keyPath: "id" });
       };
@@ -233,7 +233,7 @@ describe("language-aware recognized text", () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
     await new Promise<void>((resolve, reject) => {
-      const request = factory.open("studyguide", 6);
+      const request = factory.open("margin", 6);
       request.onupgradeneeded = () => {
         const db = request.result;
         for (const name of ["recent", "notes", "ai"]) db.createObjectStore(name, { keyPath: "id" });
@@ -253,9 +253,9 @@ describe("language-aware recognized text", () => {
       };
       request.onerror = () => reject(request.error);
     });
-    const { openStudyGuideDatabase, getNotes, getAiHistory, saveAiHistory, saveNotes, clearStoredData } = await import("../../../recent");
+    const { openMarginDatabase, getNotes, getAiHistory, saveAiHistory, saveNotes, clearStoredData } = await import("../../../recent");
     const { saveOcrPage, getOcrPages } = await import("./ocrStore");
-    const db = await openStudyGuideDatabase();
+    const db = await openMarginDatabase();
     expect(db.version).toBe(11);
     expect([...db.objectStoreNames]).toEqual(expect.arrayContaining(["ocr", "study", "sounds", "courseFiles", "clearGenerations", "versions", "versionPdfs"]));
     const before = await getNotes("doc");

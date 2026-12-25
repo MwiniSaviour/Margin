@@ -43,7 +43,7 @@ export function createSharedPaymentsApi(options: SharedPaymentsApiOptions) {
       const body = await request("/api/payments/initialize", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...input, product: "studyguide" }),
+        body: JSON.stringify({ ...input, product: "margin" }),
       });
       const data = body?.data as Record<string, unknown> | undefined;
       if (body?.status !== true || !data) return null;

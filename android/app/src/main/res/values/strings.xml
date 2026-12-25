@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">studyGuide</string>
-    <string name="title_activity_main">studyGuide</string>
-    <string name="package_name">app.studyguide.reader.phone</string>
-    <string name="custom_url_scheme">app.studyguide.reader.phone</string>
+    <string name="app_name">Margin</string>
+    <string name="title_activity_main">Margin</string>
+    <string name="package_name">app.margin.reader.phone</string>
+    <string name="custom_url_scheme">app.margin.reader.phone</string>
 </resources>

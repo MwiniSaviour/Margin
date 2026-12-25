@@ -5,7 +5,7 @@ Status: Approved for implementation
 
 ## Problem
 
-The user reports that none of the note/prompt image features appear in the running app. Verification shows the running executable is `C:\Users\pc\AppData\Local\Programs\studyGuide\studyGuide.exe` (an older build), while new builds were installed to `...\studyGuideApp\studyGuide.exe`. Both desktop and Start Menu shortcuts still point to the old path. Separately, dragging an image onto a focused note/prompt field still triggers the global “Drop a PDF or link to open” overlay because the global window drop handler always wins when the drop lands outside the textarea.
+The user reports that none of the note/prompt image features appear in the running app. Verification shows the running executable is `C:\Users\pc\AppData\Local\Programs\Margin\Margin.exe` (an older build), while new builds were installed to `...\MarginApp\Margin.exe`. Both desktop and Start Menu shortcuts still point to the old path. Separately, dragging an image onto a focused note/prompt field still triggers the global “Drop a PDF or link to open” overlay because the global window drop handler always wins when the drop lands outside the textarea.
 
 ## Goals
 
@@ -22,7 +22,7 @@ The user reports that none of the note/prompt image features appear in the runni
 
 ## Decisions
 
-1. **Install target:** use only `...\Programs\studyGuide\studyGuide.exe`. Do not create or use a `studyGuideApp` location. Update both `.lnk` shortcuts to the canonical `studyGuide` executable.
+1. **Install target:** use only `...\Programs\Margin\Margin.exe`. Do not create or use a `MarginApp` location. Update both `.lnk` shortcuts to the canonical `Margin` executable.
 2. **Focused drop registry:** add `src/imageDropTarget.ts` with a `WeakMap<HTMLElement, (files: File[]) => void>` and helpers to register/unregister a field and read the focused handler.
 3. **Field registration:** note textareas, the on-page NoteBox, Ask AI composer, and QuickDiscuss composer register their `addImages` handler via a ref and mark themselves `data-image-drop="true"`.
 4. **Global drop routing:** in `App.tsx`, before document import, check whether `document.activeElement` is a registered image-drop field. If so and the drop contains image files, call that field's handler, prevent default, suppress the overlay, and return. Otherwise keep the existing document/link import path.

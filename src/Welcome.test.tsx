@@ -27,7 +27,7 @@ vi.mock("./study", async importOriginal => {
 beforeAll(() => {
   Object.assign(globalThis, { indexedDB: new IDBFactory(), IDBKeyRange });
   Object.assign(window, {
-    studyGuideDesktop: {
+    marginDesktop: {
       getAppInfo: async () => ({ version: "" }),
       onUpdateStatus: () => () => {},
       chooseFolder: async () => null,
@@ -148,7 +148,7 @@ describe("library home page", () => {
   it("shows a trial reminder from day five", async () => {
     vi.stubEnv("VITE_PAYMENTS_ENABLED", "1");
     vi.stubEnv("VITE_PAYMENTS_LICENSE_PUBLIC_KEY", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
-    localStorage.setItem("studyguide:entitlement", JSON.stringify({
+    localStorage.setItem("margin:entitlement", JSON.stringify({
       trialStartedAt: Date.now() - 5 * 86_400_000, licenseToken: "", licenseHighWaterMs: 0,
       email: "", reference: "", lastOnlineCheckAt: 0,
     }));
@@ -162,7 +162,7 @@ describe("library home page", () => {
     vi.stubEnv("VITE_PAYMENTS_ENABLED", "1");
     vi.stubEnv("VITE_PAYMENTS_LICENSE_PUBLIC_KEY", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
     const now = Date.now();
-    localStorage.setItem("studyguide:entitlement", JSON.stringify({
+    localStorage.setItem("margin:entitlement", JSON.stringify({
       trialStartedAt: now - 60 * 86_400_000, licenseToken: "", licenseHighWaterMs: now - 5 * 86_400_000,
       email: "learner@example.com", reference: "SG-PAID-1", lastOnlineCheckAt: now - 5 * 86_400_000,
     }));
@@ -190,7 +190,7 @@ describe("library home page", () => {
 
   it("keeps the library minimal when no study data exists", async () => {
     await mount();
-    expect(container.textContent).toContain("studyGuide / Library");
+    expect(container.textContent).toContain("Margin / Library");
     expect(container.textContent).not.toContain("Learning at a glance");
     expect(container.textContent).not.toContain("Keep readings, quizzes, and review progress together.");
     expect(container.querySelectorAll(".library-kpi-empty")).toHaveLength(4);

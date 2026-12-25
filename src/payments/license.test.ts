@@ -23,13 +23,13 @@ async function sign(claims: LicenseClaims, privateKey: CryptoKey): Promise<strin
 }
 
 const claims: LicenseClaims = {
-  iss: "scalmint-payments", aud: "studyguide", product: "studyguide",
+  iss: "scalmint-payments", aud: "margin", product: "margin",
   sub: "email-hash", ref: "PAY-1", kind: "one-time", months: 1,
   issuedAt: 0, expiresAt: 30 * 86_400_000, platform: "any",
 };
 
 describe("license verification", () => {
-  it("accepts a correctly signed studyGuide license", async () => {
+  it("accepts a correctly signed Margin license", async () => {
     const { publicKey, privateKey } = await keyPair();
     expect(await verifyLicense(await sign(claims, privateKey), publicKey, { nowMs: 1, emailHash: "email-hash" }))
       .toMatchObject({ ref: "PAY-1", months: 1 });

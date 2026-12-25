@@ -41,16 +41,16 @@ jobs:
       - name: Smoke test (Linux, virtual display)
         if: runner.os == 'Linux'
         run: |
-          # Ubuntu 24.04 restricts the user namespaces Chromium's sandbox needs; installed studyGuide packages
+          # Ubuntu 24.04 restricts the user namespaces Chromium's sandbox needs; installed Margin packages
           # ship an AppArmor profile for this, but the development Electron binary doesn't.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           npx --no-install playwright-core install ffmpeg
           xvfb-run -a npm run test:reader-security
-          STUDYGUIDE_PRINT_VIDEO=1 STUDYGUIDE_LINK_VIDEO=1 xvfb-run -a npm run smoke
+          MARGIN_PRINT_VIDEO=1 MARGIN_LINK_VIDEO=1 xvfb-run -a npm run smoke
       - name: Reader security regressions
         if: runner.os != 'Linux'
         env:
-          STUDYGUIDE_TEST_CLIENT_IDENTITY: ${{ runner.os == 'Windows' && '1' || '0' }}
+          MARGIN_TEST_CLIENT_IDENTITY: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: npm run test:reader-security
       - name: Smoke test
         if: runner.os != 'Linux'

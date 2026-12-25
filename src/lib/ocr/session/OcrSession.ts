@@ -14,7 +14,7 @@ export class OcrSession {
   readonly pdf: PDFDocumentProxy;
   /** Pages with recognized text, by page number. */
   readonly pages = new Map<number, unknown[]>();
-  /** Pages whose recognized text is already inside the PDF itself, because it is a copy that studyGuide saved. */
+  /** Pages whose recognized text is already inside the PDF itself, because it is a copy that Margin saved. */
   readonly embedded = new Set<number>();
   /** Bumped whenever a page gains text, so caches built from page text know to refresh. */
   version = 0;
@@ -101,7 +101,7 @@ export class OcrSession {
     }
   }
 
-  /** A copy saved by studyGuide lists, in its document info, the pages it carries recognized text for. */
+  /** A copy saved by Margin lists, in its document info, the pages it carries recognized text for. */
   async #readEmbedded() {
     try {
       const { info } = await this.pdf.getMetadata();

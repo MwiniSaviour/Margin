@@ -1,12 +1,12 @@
-# Offline-First Local Runtime Foundation for studyGuide — Design Spec
+# Offline-First Local Runtime Foundation for Margin — Design Spec
 
 **Date:** 2026-12-02
 **Status:** Approved design — implementation plan follows after spec review
-**Product:** studyGuide (verified: `package.json` `name: studyguide`, `productName: studyGuide`, `appId: app.studyguide.reader`; `README.md` title `# studyGuide`)
+**Product:** Margin (verified: `package.json` `name: margin`, `productName: Margin`, `appId: app.margin.reader`; `README.md` title `# Margin`)
 
 ## 1. Problem and goals
 
-studyGuide's Ask AI currently depends on cloud providers. The product direction is **local AI first, offline by default**: all AI work happens on the user's device, with network access used only to download a runtime or model (and the existing, user-controlled update check). The app should recommend the smallest capable local model for the device, run it through mature runtimes, and enforce a hard RAM/disk budget.
+Margin's Ask AI currently depends on cloud providers. The product direction is **local AI first, offline by default**: all AI work happens on the user's device, with network access used only to download a runtime or model (and the existing, user-controlled update check). The app should recommend the smallest capable local model for the device, run it through mature runtimes, and enforce a hard RAM/disk budget.
 
 Goals for v1:
 - Local chat with detected Ollama or llama-server models, entirely offline.
@@ -24,11 +24,11 @@ Non-goals for v1:
 | Decision | Choice |
 |---|---|
 | Codebase | Modify the existing desktop app in place; reuse `electron/ai.cjs`, `electron/custom-endpoint.cjs`, `electron/network.cjs`, `src/AiPanel.tsx`, `src/documentText.ts`, existing IPC and CSP |
-| Product name | studyGuide |
+| Product name | Margin |
 | Default mode | Offline · Local only; no network calls for AI status, discovery, retrieval or inference |
 | Online mode | Explicit user action; cloud providers only reachable there |
 | Runtimes | Ollama (`/api/tags`) and llama-server (`/v1/models`), both OpenAI Chat Completions compatible |
-| Provisioning | Detect + guide: no studyGuide-managed downloads; user downloads models via the runtime; studyGuide supplies OS-specific steps and copyable commands |
+| Provisioning | Detect + guide: no Margin-managed downloads; user downloads models via the runtime; Margin supplies OS-specific steps and copyable commands |
 | Selection | Local preferred when healthy; detected existing models suggested first |
 | Memory policy | Hard budget, context-first; refuse before any request that would thrash |
 | Long documents | Passage retrieval ranked by the existing search index, with page numbers; no full-document dump |
@@ -69,7 +69,7 @@ Displays only: mode indicator, local status, detected models, suggestion cards, 
 3. `MemoryBudget` validates the request for the selected model and context size.
 4. `PassageRetriever` scores the `[Page N]` blocks returned by `src/documentText.ts` by term overlap with the question (ignoring stopwords), keeping only matching pages when any exist, and fits them to the context's character budget. Selected-passage questions use the existing context chip verbatim. Whole-document questions with no term matches fall back to evenly sampled pages, all labeled `[Page N]`.
 5. `LocalRuntimeAdapter` sends the Chat Completions request with `stream: true` to the loopback endpoint.
-6. SSE deltas flow through the existing `studyguide:ai-event` channel; the panel renders them with the existing Markdown/citation UI.
+6. SSE deltas flow through the existing `margin:ai-event` channel; the panel renders them with the existing Markdown/citation UI.
 7. On completion, error or cancellation, the existing persistence path stores the conversation locally (password-protected documents remain session-only).
 
 ## 5. Memory budget
@@ -84,9 +84,9 @@ Policy:
 
 ## 6. Interface changes
 
-- `src/desktop.d.ts`: extend `StudyGuideAi` with `localStatus()`, `localModels()`, `localSetConfig()` and `mode()` / `setMode()`; add `provider: "local"` to the `ask` request type.
+- `src/desktop.d.ts`: extend `MarginAi` with `localStatus()`, `localModels()`, `localSetConfig()` and `mode()` / `setMode()`; add `provider: "local"` to the `ask` request type.
 - `electron/ai.cjs`: add `"local"` to `validRequest`'s provider list and to the provider map; register local handlers; do not add a new IPC namespace.
-- `electron/preload.cjs`: expose the new methods through the existing `window.studyGuideDesktop.ai` surface.
+- `electron/preload.cjs`: expose the new methods through the existing `window.marginDesktop.ai` surface.
 - Settings → Ask AI: local endpoints/ports, manual GGUF path, mode switch, kill switch for local runtime support.
 
 ## 7. Error handling

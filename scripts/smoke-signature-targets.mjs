@@ -13,7 +13,7 @@ export async function checkSignatureTargets(app, page, photo, shots) {
   ].entries()) sheet.drawText(text, { x: 50, y: 700 - index * 20, size: 10, font });
   sheet.drawText("Witness signature: __________", { x: 50, y: 150, size: 12, font });
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
-    "studyguide:open-file", { name: "Signature captions.pdf", data: Buffer.from(data) }), Array.from(await pdf.save()));
+    "margin:open-file", { name: "Signature captions.pdf", data: Buffer.from(data) }), Array.from(await pdf.save()));
   await page.window.waitForFunction(() => document.title.startsWith("Signature captions.pdf"));
   await page.locator(".textLayer span:not(.markedContent)").first().waitFor();
   await page.getByTitle("Add a signature").click();

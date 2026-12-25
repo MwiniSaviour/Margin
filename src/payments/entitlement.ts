@@ -31,7 +31,7 @@ export interface ApplyLicenseResult {
   claims: LicenseClaims | null;
 }
 
-const KEY = "studyguide:entitlement";
+const KEY = "margin:entitlement";
 
 export function emptyState(): EntitlementState {
   return {

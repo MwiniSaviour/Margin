@@ -11,7 +11,7 @@ import { createServer } from "vite";
 import prompts from "../electron/ai-prompt.cjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const profile = mkdtempSync(path.join(os.tmpdir(), "studyguide-reader-test-"));
+const profile = mkdtempSync(path.join(os.tmpdir(), "margin-reader-test-"));
 const server = await createServer({ root, logLevel: "error", server: { host: "127.0.0.1", port: 0,
   fs: { allow: [root, realpathSync(path.join(root, "node_modules"))] } },
   plugins: [{ name: "seed-legacy-database", configureServer(server) {
@@ -46,7 +46,7 @@ let app;
 try {
   await server.listen();
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
-  const env = { ...process.env, STUDYGUIDE_DEV_URL: origin, STUDYGUIDE_TEST_HIDDEN: "1", STUDYGUIDE_TEST_USER_DATA: profile };
+  const env = { ...process.env, MARGIN_DEV_URL: origin, MARGIN_TEST_HIDDEN: "1", MARGIN_TEST_USER_DATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ executablePath: electronPath(env), env,
     args: [root, "--mute-audio", ...(process.platform === "linux" && process.getuid?.() === 0 ? ["--no-sandbox"] : [])] });
@@ -66,7 +66,7 @@ try {
       new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") + ":" + size;
     const smallId = await legacyDigest(data, data.length);
     const sampled = await legacyDigest(large.slice(1), large.length);
-    const request = indexedDB.open("studyguide", 3);
+    const request = indexedDB.open("margin", 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       const cards = db.createObjectStore("recent", { keyPath: "id" });
@@ -81,7 +81,7 @@ try {
     };
     await new Promise((resolve, reject) => { request.onsuccess = resolve; request.onerror = reject; });
     request.result.close();
-    localStorage.setItem("studyguide:active-document", "shared.pdf:" + data.length);
+    localStorage.setItem("margin:active-document", "shared.pdf:" + data.length);
     const [card] = await recent.listRecent();
     const a = await recent.contentKey(large), b = await recent.contentKey(other);
     const oldNotes = await recent.getNotes(a), oldChat = await recent.getAiHistory(a);

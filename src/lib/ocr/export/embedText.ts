@@ -6,7 +6,7 @@ import { formatPages, PAGES_KEY } from "./pageList";
 import { placeWords } from "./placeWords";
 
 /** The name the text's font goes by in each page's resources. */
-const FONT_TAG = "StudyGuideOcr";
+const FONT_TAG = "MarginOcr";
 
 /**
  * Returns `bytes` with the words of `pages` (page number to recognized text items) laid invisibly over those pages.
@@ -47,7 +47,7 @@ export async function embedRecognizedText(bytes: Uint8Array, pages: ReadonlyMap<
     page.pushOperators(...operators, lib.endText(), lib.popGraphicsState());
   }
 
-  // Which pages have recognized text, so studyGuide doesn't offer to read them again when the copy is opened.
+  // Which pages have recognized text, so Margin doesn't offer to read them again when the copy is opened.
   const { context } = doc;
   let info = context.lookupMaybe(context.trailerInfo.Info, lib.PDFDict);
   const pageList = lib.PDFName.of(PAGES_KEY);

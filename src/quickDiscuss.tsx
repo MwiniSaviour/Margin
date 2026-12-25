@@ -89,7 +89,7 @@ export function buildQuickMessages(passage: QuickPassage, turns: QuickTurn[] = [
 }
 
 /** Finds a local model that can look at images, preferring the one chosen in Settings. */
-async function findLocalVisionModel(ai: StudyGuideAi) {
+async function findLocalVisionModel(ai: MarginAi) {
   try {
     const statuses = await ai.localStatus(savedLocalEndpoints());
     const models = statuses
@@ -176,7 +176,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   onSaveDiscussion?: (saved: QuickSavePayload) => void;
   initialTurns?: SavedTurn[];
 }) {
-  const ai = window.studyGuideDesktop?.ai;
+  const ai = window.marginDesktop?.ai;
   const [messages, setMessages] = useState<QuickTurn[]>(() => (initialTurns ?? []).map(turn => ({
     role: turn.role, content: turn.content, ...(turn.error ? { error: "Couldn't answer." } : {}),
   })));
@@ -258,7 +258,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
 
   const ask = useCallback(async (question: string, initial = false) => {
     if (!ai) {
-      setMessages([{ role: "assistant", content: "", error: "Ask AI is available in the studyGuide desktop app." }]);
+      setMessages([{ role: "assistant", content: "", error: "Ask AI is available in the Margin desktop app." }]);
       return;
     }
     if (!question.trim() || busyRef.current) return;

@@ -47,7 +47,7 @@ const TTS_WORKER = [
 
 function binaryName(name, platform = process.platform) {
   if (platform !== "win32") return name;
-  return name === "llama-server" ? "studyguide-runtime.exe" : `${name}.exe`;
+  return name === "llama-server" ? "margin-runtime.exe" : `${name}.exe`;
 }
 
 function binaryPath(root, name, platform = process.platform, arch = process.arch) {
@@ -265,7 +265,7 @@ function register(handle, send, { spawn: spawnImpl = spawn, execPath = process.e
         if (existing.state === "damaged") await modelStore.removeModel(dir, file);
         await modelStore.downloadModel({
           dir, model: file, fetch: (url, options) => net.fetch(url, options), signal: controller.signal,
-          onProgress: progress => send("studyguide:speech-progress", {
+          onProgress: progress => send("margin:speech-progress", {
             kind, file: file.id, at: completed + progress.at, total: current.totalBytes,
           }),
         });
@@ -279,34 +279,34 @@ function register(handle, send, { spawn: spawnImpl = spawn, execPath = process.e
     }
   };
 
-  handle("studyguide:speech-status", async () => ({ asr: await status("asr"), tts: await status("tts") }));
-  handle("studyguide:speech-download", async (_event, kind) => {
+  handle("margin:speech-status", async () => ({ asr: await status("asr"), tts: await status("tts") }));
+  handle("margin:speech-download", async (_event, kind) => {
     try { return await downloadModel(kind); }
     catch (error) { return { ok: false, error: error?.message || "The voice model could not be downloaded." }; }
   });
-  handle("studyguide:speech-cancel", async () => {
+  handle("margin:speech-cancel", async () => {
     download?.controller.abort();
     download = null;
     return { ok: true };
   });
-  handle("studyguide:speech-remove", async (_event, kind) => {
+  handle("margin:speech-remove", async (_event, kind) => {
     const model = speechModel(kind);
     if (!model) return { ok: false, error: "Unknown voice model." };
     for (const file of model.files) await modelStore.removeModel(dir, file);
     return { ok: true };
   });
-  handle("studyguide:speech-warm", async (_event, kind) => warmSelected(kind, {
+  handle("margin:speech-warm", async (_event, kind) => warmSelected(kind, {
     asr: () => asrSession.warm(), tts: () => ttsSession.warm(),
   }));
-  handle("studyguide:speech-stop", async () => {
+  handle("margin:speech-stop", async () => {
     await Promise.all([asrSession.stop(), ttsSession.stop()]);
     return { ok: true };
   });
-  handle("studyguide:speech-transcribe", async (_event, wav) => {
+  handle("margin:speech-transcribe", async (_event, wav) => {
     if (typeof wav !== "string" || wav.length < 32 || wav.length > 24_000_000) return { ok: false, error: "Invalid audio." };
     const current = await status("asr");
     if (!current?.installed) return { ok: false, error: "Download the offline voice model to use voice input.", code: "missing" };
-    const file = path.join(app.getPath("temp"), `studyguide-voice-${crypto.randomUUID()}.wav`);
+    const file = path.join(app.getPath("temp"), `margin-voice-${crypto.randomUUID()}.wav`);
     try {
       await fs.writeFile(file, Buffer.from(wav, "base64"));
       const text = await asrSession.send(async (state, command) => {
@@ -324,11 +324,11 @@ function register(handle, send, { spawn: spawnImpl = spawn, execPath = process.e
       await fs.rm(file, { force: true }).catch(() => {});
     }
   });
-  handle("studyguide:speech-speak", async (_event, text) => {
+  handle("margin:speech-speak", async (_event, text) => {
     if (typeof text !== "string" || !text.trim()) return { ok: false, error: "Nothing to speak." };
     const current = await status("tts");
     if (!current?.installed) return { ok: false, error: "Download the offline voice model to hear replies.", code: "missing" };
-    const file = path.join(app.getPath("temp"), `studyguide-speech-${crypto.randomUUID()}.wav`);
+    const file = path.join(app.getPath("temp"), `margin-speech-${crypto.randomUUID()}.wav`);
     try {
       const { model, mmproj } = paths("tts");
       await ttsSession.send({ exe: bin("llama-tts"), args: [

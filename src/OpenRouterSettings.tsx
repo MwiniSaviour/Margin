@@ -60,7 +60,7 @@ export function ModelPicker({ storageKey, load, validId, idExample }: PickerProp
   </div>;
 }
 
-export function OpenRouterSettings({ ai, configured, onConfigured }: { ai: StudyGuideAi; configured: boolean; onConfigured: (configured: boolean) => void }) {
+export function OpenRouterSettings({ ai, configured, onConfigured }: { ai: MarginAi; configured: boolean; onConfigured: (configured: boolean) => void }) {
   const key = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -76,7 +76,7 @@ export function OpenRouterSettings({ ai, configured, onConfigured }: { ai: Study
       onConfigured(!!result.configured);
       setEditing(false);
       setNotice(action === "check" ? "Connection verified." : "");
-      if (action !== "check") saveAiPreference("studyguide:ai-key-revision", crypto.randomUUID());
+      if (action !== "check") saveAiPreference("margin:ai-key-revision", crypto.randomUUID());
     } catch { setError("Couldn't update the OpenRouter key. Try again."); }
     finally { setBusy(false); }
   };
@@ -98,6 +98,6 @@ export function OpenRouterSettings({ ai, configured, onConfigured }: { ai: Study
     </form>}
     {notice && <p role="status" className="settings-hint">{notice}</p>}
     {error && <p role="alert" className="form-error">{error}</p>}
-    {configured && <ModelPicker storageKey="studyguide:ai-model:openrouter" load={ai.openRouterModels} validId={id => ROUTER_ID.test(id)} idExample="provider/model" />}
+    {configured && <ModelPicker storageKey="margin:ai-model:openrouter" load={ai.openRouterModels} validId={id => ROUTER_ID.test(id)} idExample="provider/model" />}
   </div>;
 }

@@ -1,4 +1,4 @@
-// studyGuide desktop shell: one window, PDFs (and Word documents, converted) opened from Explorer / "Open with",
+// Margin desktop shell: one window, PDFs (and Word documents, converted) opened from Explorer / "Open with",
 // files served over app://.
 const { app, BrowserWindow, Menu, protocol, net, ipcMain, dialog, shell, screen, session } = require("electron");
 const crypto = require("node:crypto");
@@ -17,10 +17,18 @@ const { OFFICE_FILE, openWord } = require("./convert.cjs");
 const { registerPrinting } = require("./printing.cjs");
 const { registerPayments } = require("./payments.cjs");
 const { MAX_DOCUMENT_BYTES, checkDiskPath, resolvePath, readRegular } = require("./document-files.cjs");
+const legacyMigration = require("./legacy-migration/migration.cjs");
 
-if (!app.isPackaged && process.env.STUDYGUIDE_TEST_USER_DATA) app.setPath("userData", process.env.STUDYGUIDE_TEST_USER_DATA);
+if (!app.isPackaged && process.env.MARGIN_TEST_USER_DATA) app.setPath("userData", process.env.MARGIN_TEST_USER_DATA);
+let migrationError = null;
+let migrationNeeded = false;
+try {
+  migrationNeeded = legacyMigration.prepare(app).needed;
+} catch (error) {
+  migrationError = error;
+}
 // Automated tests drive a window that never appears, so a local run doesn't take over the screen or focus.
-const TEST_HIDDEN = !app.isPackaged && process.env.STUDYGUIDE_TEST_HIDDEN === "1";
+const TEST_HIDDEN = !app.isPackaged && process.env.MARGIN_TEST_HIDDEN === "1";
 // macOS gives every ordinary app a Dock icon, whatever its windows do. An accessory app has none and can't come
 // forward by itself. The test scripts start a copy of Electron that is one from its first moment
 // (scripts/electron-path.mjs); this covers a hidden launch of the ordinary Electron, set right away because the Dock
@@ -30,19 +38,18 @@ if (TEST_HIDDEN && process.platform === "darwin") app.setActivationPolicy("acces
 const DIST = path.join(__dirname, "..", "dist");
 const MAX_RECENT_FILE_BYTES = 50 * 1024 * 1024;
 // Development only (e.g. http://localhost:5173); ignored by installed builds.
-const DEV_URL = !app.isPackaged && process.env.STUDYGUIDE_DEV_URL ? new URL(process.env.STUDYGUIDE_DEV_URL).origin : null;
+const DEV_URL = !app.isPackaged && process.env.MARGIN_DEV_URL ? new URL(process.env.MARGIN_DEV_URL).origin : null;
 const isAppUrl = (url) => {
-  try { return url.startsWith("app://studyguide/") || (!!DEV_URL && new URL(url).origin === DEV_URL); } catch { return false; }
+  try { return url.startsWith("app://margin/") || (!!DEV_URL && new URL(url).origin === DEV_URL); } catch { return false; }
 };
 
 // Sent as a response header on app:// (see csp.cjs). The page never needs the network here: PDFs are
 // read from disk, and "Open a link" downloads happen in this process.
-const CSP = csp({
-  connect: "'self' data: blob: https://api.paystack.co https://checkout.paystack.com https://www.scalmint.com https://scalmint.com",
-  script: ["https://js.paystack.co"],
-  frame: ["https://checkout.paystack.com", "https://js.paystack.co"],
-  style: ["https://paystack.com"],
-});
+const CSP_CONNECT = "'self' data: blob: https://api.paystack.co https://checkout.paystack.com https://www.scalmint.com https://scalmint.com";
+const CSP_SCRIPT = ["https://js.paystack.co"];
+const CSP_FRAME = ["https://checkout.paystack.com", "https://js.paystack.co"];
+const CSP_STYLE = ["https://paystack.com"];
+const CSP = csp({ connect: CSP_CONNECT, script: CSP_SCRIPT, frame: CSP_FRAME, style: CSP_STYLE });
 
 function isTrustedSender(event) {
   if (!win || event.sender !== win.webContents) return false;
@@ -61,7 +68,7 @@ const TITLEBAR = {
 
 const IS_MAC = process.platform === "darwin";
 const IS_LINUX = process.platform === "linux";
-const RELEASES_PAGE = "https://github.com/Forward-Future/studyguide-releases/releases/latest";
+const RELEASES_PAGE = "https://github.com/MwiniSaviour/Margin/releases/latest";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -112,7 +119,7 @@ async function sendFile(file) {
     const data = await readRegular(await resolvePath(file));
     const pathToken = crypto.randomUUID();
     writableFiles.set(pathToken, file);
-    if (!target.isDestroyed()) target.webContents.send("studyguide:open-file", { name: path.basename(file), data, pathToken });
+    if (!target.isDestroyed()) target.webContents.send("margin:open-file", { name: path.basename(file), data, pathToken });
 
   } catch (err) {
     dialog.showErrorBox("Couldn't open file", `${file}\n\n${err.userMessage ?? err.message}`);
@@ -120,17 +127,17 @@ async function sendFile(file) {
 }
 
 // A Word document opens as a PDF, saved next to it ("Report.docx" gets "Report.pdf") so it's there to share
-// afterwards. A folder studyGuide can't write to (a read-only share) just means the PDF isn't kept.
+// afterwards. A folder Margin can't write to (a read-only share) just means the PDF isn't kept.
 async function sendWordFile(file, target) {
   const send = (channel, payload) => { if (!target.isDestroyed()) target.webContents.send(channel, payload); };
   const original = path.basename(file);
   const token = crypto.randomUUID();
-  send("studyguide:converting", { name: original, token });
+  send("margin:converting", { name: original, token });
   try {
-    send("studyguide:open-file", { ...await openWord(file, (msg) => logConvert(`${file}: ${msg}`)), token });
+    send("margin:open-file", { ...await openWord(file, (msg) => logConvert(`${file}: ${msg}`)), token });
   } catch (error) {
     logConvert(`${file}: ${error?.stack || error}`);
-    send("studyguide:open-failed", { token, message: `Couldn't convert “${original}” to PDF. ${error?.userMessage ?? ""}`.trim() });
+    send("margin:open-failed", { token, message: `Couldn't convert “${original}” to PDF. ${error?.userMessage ?? ""}`.trim() });
   }
 }
 
@@ -141,7 +148,7 @@ function logConvert(msg) {
 }
 
 // ── Auto-update ──────────────────────────────────────────────────────
-// Installed copies check GitHub Releases (Forward-Future/studyguide-releases, see "publish" in package.json)
+// Installed copies check GitHub Releases (MwiniSaviour/Margin, see "publish" in package.json)
 // on launch and every few hours, download new versions in the background, and install them on quit
 // or when the user clicks "Restart" in the update banner. Progress is shown on the home screen and
 // logged to update.log in the app's user-data folder.
@@ -178,7 +185,7 @@ function logUpdate(msg) {
 
 function setUpdateStatus(status) {
   updateStatus = status;
-  win?.webContents.send("studyguide:update-status-changed", status);
+  win?.webContents.send("margin:update-status-changed", status);
 }
 
 async function checkForUpdates(manual = false) {
@@ -221,22 +228,22 @@ function installLocation() {
 }
 
 // macOS only installs updates signed with an Apple Developer ID. Release builds made with the Developer ID
-// certificate set studyguideMacSigned (see .github/workflows/release-build.yml); other Mac builds are told about
+// certificate set marginMacSigned (see .github/workflows/release-build.yml); other Mac builds are told about
 // new versions and download them from the releases page.
-const MAC_SIGNED = !!require("../package.json").studyguideMacSigned;
+const MAC_SIGNED = !!require("../package.json").marginMacSigned;
 const NOTIFY_ONLY = IS_MAC && !MAC_SIGNED;
 
 function setupAutoUpdate() {
   loadUpdatePreference();
   // Installed Windows builds, Linux AppImages, and Macs check for updates. Dev runs and the portable Windows exe
   // don't; Linux packages (.deb) are updated by apt along with the rest of the system.
-  // STUDYGUIDE_UPDATE_TEST lets the unpacked build be tested.
+  // MARGIN_UPDATE_TEST lets the unpacked build be tested.
   const kind = installKind();
   if (kind === "package") {
     updateStatus = { state: "unsupported", message: "system" };
     return;
   }
-  if ((kind === "development" && !process.env.STUDYGUIDE_UPDATE_TEST) || kind === "portable") {
+  if ((kind === "development" && !process.env.MARGIN_UPDATE_TEST) || kind === "portable") {
     updateStatus = { state: "unsupported" };
     return;
   }
@@ -258,7 +265,7 @@ function setupAutoUpdate() {
     logUpdate(`error: ${err?.stack || err}`);
     setUpdateStatus({ state: "error", message: String(err?.message || err).split("\n")[0] });
   });
-  logUpdate(`studyGuide ${app.getVersion()} (${process.arch}) starting update checks`);
+  logUpdate(`Margin ${app.getVersion()} (${process.arch}) starting update checks`);
   checkForUpdates();
   setInterval(() => void checkForUpdates(), UPDATE_INTERVAL_MS);
 }
@@ -276,7 +283,7 @@ function createWindow() {
         y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - Math.min(bounds.height, area.height))) }, maximized: saved.maximized === true };
     }
   } catch {}
-  const theme = "midnight"; // the page reports its real theme on load via studyguide:theme
+  const theme = "midnight"; // the page reports its real theme on load via margin:theme
   win = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -285,7 +292,7 @@ function createWindow() {
     minHeight: 480,
     show: false,
     backgroundColor: TITLEBAR[theme].color,
-    title: "studyGuide",
+    title: "Margin",
     icon: path.join(__dirname, "icon.png"),
     titleBarStyle: "hidden",
     // macOS keeps its traffic lights (inset into the top bar); Windows and Linux draw their window
@@ -303,7 +310,7 @@ function createWindow() {
 
   const cameraOwner = win.webContents;
   const trustedCameraOrigin = isAppUrl;
-  // studyGuide's own page may write (never read) the clipboard, for its Copy buttons.
+  // Margin's own page may write (never read) the clipboard, for its Copy buttons.
   const clipboardWrite = (contents, permission, url) =>
     contents === cameraOwner && permission === "clipboard-sanitized-write" && isAppUrl(url ?? "");
   const microphoneFlag = path.join(app.getPath("userData"), "microphone-allowed");
@@ -325,8 +332,8 @@ function createWindow() {
       type: "question",
       title: audio ? "Use microphone for voice input?" : "Use camera for signature?",
       message: audio
-        ? "Allow studyGuide to use your microphone for voice input?"
-        : "Allow studyGuide to use your camera to capture a signature?",
+        ? "Allow Margin to use your microphone for voice input?"
+        : "Allow Margin to use your camera to capture a signature?",
       detail: audio
         ? "Audio is used only while voice input is active."
         : "Camera images are processed on this device. No microphone is requested.",
@@ -374,19 +381,22 @@ function createWindow() {
       if (input.key.toLowerCase() === "t") command = "new";
       if (input.key.toLowerCase() === "w") command = "close";
     }
-    if (command) { event.preventDefault(); win.webContents.send("studyguide:tab-command", command); }
+    if (command) { event.preventDefault(); win.webContents.send("margin:tab-command", command); }
   });
-  win.loadURL(DEV_URL ? DEV_URL + "/" : "app://studyguide/index.html");
+  win.loadURL(migrationNeeded ? "app://margin/__margin-migrate.html" : DEV_URL ? DEV_URL + "/" : "app://margin/index.html");
 
   // Links inside PDFs open in the default browser, never in-app (see openLink).
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (migrationNeeded && url === `${legacyMigration.LEGACY_ORIGIN}/__margin-migrate-legacy.html`) {
+      return { action: "allow", overrideBrowserWindowOptions: { show: false, width: 1, height: 1, skipTaskbar: true } };
+    }
     void openLink(url);
     return { action: "deny" };
   });
-  // Subframes (the print frame) may only show studyGuide pages, local blob: PDFs, and Chromium's built-in PDF viewer.
+  // Subframes (the print frame) may only show Margin pages, local blob: PDFs, and Chromium's built-in PDF viewer.
   const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
   win.webContents.on("will-frame-navigate", (e) => {
-    const allowed = isAppUrl(e.url) || e.url.startsWith("blob:app://studyguide/") || e.url.startsWith(PDF_VIEWER) || e.url === "about:blank";
+    const allowed = isAppUrl(e.url) || e.url.startsWith("blob:app://margin/") || e.url.startsWith(PDF_VIEWER) || e.url === "about:blank";
     if (!e.isMainFrame && !allowed) e.preventDefault();
   });
   win.webContents.on("will-navigate", (e, url) => {
@@ -405,7 +415,7 @@ function createWindow() {
       cancelId: 1,
       title: "Unsaved changes",
       message: "One or more tabs have unsaved changes.",
-      detail: `Press ${IS_MAC ? "⌘S" : "Ctrl+S"} in each marked tab to save a copy before closing studyGuide.`,
+      detail: `Press ${IS_MAC ? "⌘S" : "Ctrl+S"} in each marked tab to save a copy before closing Margin.`,
     });
     if (choice === 0) e.preventDefault();
   });
@@ -426,7 +436,7 @@ function setupMacMenu() {
           accelerator: "CommandOrControl+P",
           enabled: false,
           click: () => {
-            if (win && !win.isDestroyed()) win.webContents.send("studyguide:menu-command", "print");
+            if (win && !win.isDestroyed()) win.webContents.send("margin:menu-command", "print");
           },
         },
         { type: "separator" },
@@ -446,8 +456,8 @@ const MAX_URL_PDF_BYTES = MAX_DOCUMENT_BYTES;
 // Shown in dialogs: long enough to see where a link goes, short enough that the dialog stays readable.
 const shortUrl = (url) => (url.href.length > 300 ? url.href.slice(0, 300) + "…" : url.href);
 
-// studyGuide's own links (src/ai.ts) open without asking.
-const STUDYGUIDE_LINKS = new Set([
+// Margin's own links (src/ai.ts) open without asking.
+const MARGIN_LINKS = new Set([
   "https://chatgpt.com/settings/usage",
   "https://claude.com/claude-code",
   "https://antigravity.google/docs/getting-started",
@@ -455,13 +465,13 @@ const STUDYGUIDE_LINKS = new Set([
 ]);
 let askingAboutLink = false;
 
-// Links open in the browser (mailto: in the mail app), never in studyGuide, and only once the user has seen where they go:
+// Links open in the browser (mailto: in the mail app), never in Margin, and only once the user has seen where they go:
 // a PDF decides both a link's address and its clickable area, which can be invisible and cover the whole page.
 async function openLink(rawUrl) {
   let url;
   try { url = new URL(rawUrl); } catch { return; }
   if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "mailto:") return;
-  if (!STUDYGUIDE_LINKS.has(url.href)) {
+  if (!MARGIN_LINKS.has(url.href)) {
     if (askingAboutLink || !win) return; // one question at a time
     askingAboutLink = true;
     const mail = url.protocol === "mailto:";
@@ -479,8 +489,8 @@ async function openLink(rawUrl) {
   await shell.openExternal(url.href);
 }
 
-// Asked before studyGuide opens an address on this computer or the local network, here rather than in the page: a document
-// that managed to run code in the page could otherwise use studyGuide to reach them.
+// Asked before Margin opens an address on this computer or the local network, here rather than in the page: a document
+// that managed to run code in the page could otherwise use Margin to reach them.
 async function confirmLocalAddress(url, addresses, signal) {
   const { response } = await dialog.showMessageBox(win, {
     signal, // closing the tab that asked dismisses the question, as if Cancel was chosen
@@ -507,7 +517,7 @@ function pdfNameFromResponse(url, disposition) {
 // Resolves to { name, data } or { error } (error text is shown to the user as-is), or to { cancelled: true }
 // once `signal` aborts.
 async function downloadPdf(url, approvedLocal, signal) {
-  const ses = session.fromPartition(`studyguide-download-${crypto.randomUUID()}`); // in-memory only
+  const ses = session.fromPartition(`margin-download-${crypto.randomUUID()}`); // in-memory only
   const guard = await guardSession(ses, session.defaultSession, approvedLocal, app);
   if (signal.aborted) {
     guard.close();
@@ -540,12 +550,12 @@ async function downloadPdf(url, approvedLocal, signal) {
     request.on("redirect", (_status, _method, redirectUrl) => {
       const next = new URL(redirectUrl, url);
       if (++hops > 10) return finish({ error: "That link redirects too many times." });
-      if (next.protocol !== "http:" && next.protocol !== "https:") return finish({ error: "That link redirects somewhere studyGuide can't open." });
+      if (next.protocol !== "http:" && next.protocol !== "https:") return finish({ error: "That link redirects somewhere Margin can't open." });
       url = next;
       request.followRedirect();
     });
     request.on("error", () => finish({ error: guard.refusedLocal()
-      ? "That link leads to a local network address, so studyGuide didn't follow it." : `Couldn't reach ${url.hostname}.` }));
+      ? "That link leads to a local network address, so Margin didn't follow it." : `Couldn't reach ${url.hostname}.` }));
     request.on("response", (response) => {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return finish({ error: `The server responded with ${response.statusCode}${response.statusMessage ? " " + response.statusMessage : ""}.` });
@@ -611,9 +621,23 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    if (migrationError) {
+      dialog.showErrorBox("Margin couldn't move your library", `Your existing data was not changed. ${migrationError?.message ?? ""}`.trim());
+      app.quit();
+      return;
+    }
     protocol.handle("app", async (req) => {
       const { host, pathname } = new URL(req.url);
-      if (host !== "studyguide") return new Response("Not found", { status: 404 });
+      const migrationFile = host === legacyMigration.LEGACY_HOST ? legacyMigration.legacyFiles().get(pathname)
+        : host === "margin" ? legacyMigration.profileFiles().get(pathname) : null;
+      if (migrationFile) {
+        if (!migrationNeeded) return new Response("Not found", { status: 404 });
+        const response = await net.fetch(pathToFileURL(migrationFile).toString());
+        const headers = new Headers(response.headers);
+        headers.set("Content-Security-Policy", CSP);
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      }
+      if (host !== "margin") return new Response("Not found", { status: 404 });
       let file;
       try { file = path.normalize(path.join(DIST, decodeURIComponent(pathname))); } catch { return new Response("Bad request", { status: 400 }); }
       if (!file.startsWith(DIST + path.sep)) return new Response("Forbidden", { status: 403 });
@@ -623,7 +647,7 @@ if (!app.requestSingleInstanceLock()) {
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     });
 
-    // Only studyGuide's own page may call into the main process.
+    // Only Margin's own page may call into the main process.
     const handle = (channel, listener) => ipcMain.handle(channel, (event, ...args) => {
       if (!isTrustedSender(event)) throw new Error("Untrusted sender");
       return listener(event, ...args);
@@ -637,19 +661,24 @@ if (!app.requestSingleInstanceLock()) {
     registerPrinting(handle, () => win);
     registerPayments(handle, () => win);
 
-    handle("studyguide:ready", () => {
+    handle("margin:ready", () => {
       rendererReady = true;
       const files = pendingFiles.splice(0);
       if (files.length) setTimeout(() => void sendFiles(files), 0);
       return files.length > 0;
     });
-    // Word documents picked or dropped in studyGuide (PDFs are read by the page itself).
-    handle("studyguide:open-document", (_event, file) => {
+    handle("margin:migration-complete", () => {
+      legacyMigration.complete(app.getPath("userData"));
+      migrationNeeded = false;
+      return true;
+    });
+    // Word documents picked or dropped in Margin (PDFs are read by the page itself).
+    handle("margin:open-document", (_event, file) => {
       if (typeof file !== "string" || !OFFICE_FILE.test(file) || !path.isAbsolute(file)) throw new Error("Not an Office document");
       return openWord(file, (msg) => logConvert(`${file}: ${msg}`));
     });
     // Saves document edits back to the original file. Only paths registered when that file was opened can be written.
-    handle("studyguide:save-document", async (_event, token, data) => {
+    handle("margin:save-document", async (_event, token, data) => {
       const file = typeof token === "string" ? writableFiles.get(token) : null;
       if (!file) return { ok: false, error: "This document has no original file to update." };
       const bytes = Buffer.from(data ?? []);
@@ -658,7 +687,7 @@ if (!app.requestSingleInstanceLock()) {
       try {
         checkDiskPath(file);
         const target = await resolvePath(file);
-        temp = `${target}.studyguide-${process.pid}.tmp`;
+        temp = `${target}.margin-${process.pid}.tmp`;
         await fs.promises.writeFile(temp, bytes);
         await fs.promises.rename(temp, target);
         return { ok: true };
@@ -670,7 +699,7 @@ if (!app.requestSingleInstanceLock()) {
     // Course folders are read here so the page only receives the PDF bytes it will actually import.
     // Presentations are converted on this side: renderer-created File objects have no disk path.
 
-    handle("studyguide:pick-course-folder", async () => {
+    handle("margin:pick-course-folder", async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "Choose a course folder" });
       if (canceled || !filePaths[0]) return null;
       const root = filePaths[0];
@@ -712,7 +741,7 @@ if (!app.requestSingleInstanceLock()) {
     // One link opens at a time. The page names its request so it can stop it (a closed tab, another document
     // opened instead): an abandoned link would otherwise keep every other one waiting until it timed out.
     let importing = null;
-    handle("studyguide:fetch-pdf", async (_event, rawUrl, id) => {
+    handle("margin:fetch-pdf", async (_event, rawUrl, id) => {
       let url;
       try { url = new URL(typeof rawUrl === "string" && rawUrl.length <= 8192 ? rawUrl.trim() : ""); }
       catch { return { error: "That isn't a valid web address." }; }
@@ -733,29 +762,29 @@ if (!app.requestSingleInstanceLock()) {
         return signal.aborted ? { cancelled: true } : { error: `Couldn't open a verified connection to ${url.hostname}.` };
       } finally { importing = null; }
     });
-    handle("studyguide:cancel-fetch-pdf", (_event, id) => {
+    handle("margin:cancel-fetch-pdf", (_event, id) => {
       if (importing?.id && importing.id === id) importing.controller.abort();
       return true;
     });
-    handle("studyguide:app-info", () => ({ version: app.getVersion(), mode: installKind(), location: installLocation(), platform: process.platform,
+    handle("margin:app-info", () => ({ version: app.getVersion(), mode: installKind(), location: installLocation(), platform: process.platform,
       notifyOnly: NOTIFY_ONLY }));
-    handle("studyguide:open-installation", () => shell.openPath(installLocation()));
-    handle("studyguide:open-download", () => shell.openExternal(RELEASES_PAGE));
-    handle("studyguide:download-ocr-model", async (_event, code) => {
+    handle("margin:open-installation", () => shell.openPath(installLocation()));
+    handle("margin:open-download", () => shell.openExternal(RELEASES_PAGE));
+    handle("margin:download-ocr-model", async (_event, code) => {
       const { downloadOcrModel } = await import("./ocr-download.mjs");
       return downloadOcrModel(code, (url, options) => net.fetch(url, options));
     });
-    handle("studyguide:update-state", () => updateStatus);
-    handle("studyguide:auto-update-setting", () => automaticUpdates);
-    handle("studyguide:set-auto-update-setting", (_event, enabled) => saveUpdatePreference(enabled));
-    on("studyguide:check-update", () => void checkForUpdates(true));
-    on("studyguide:install-update", () => {
+    handle("margin:update-state", () => updateStatus);
+    handle("margin:auto-update-setting", () => automaticUpdates);
+    handle("margin:set-auto-update-setting", (_event, enabled) => saveUpdatePreference(enabled));
+    on("margin:check-update", () => void checkForUpdates(true));
+    on("margin:install-update", () => {
       if (updateReady) autoUpdater.quitAndInstall(true, true);
     });
-    on("studyguide:can-print", (_e, enabled) => {
+    on("margin:can-print", (_e, enabled) => {
       if (printMenuItem) printMenuItem.enabled = !!enabled && !!win && !win.isDestroyed();
     });
-    on("studyguide:theme", (_e, theme) => {
+    on("margin:theme", (_e, theme) => {
       if (win && Object.hasOwn(TITLEBAR, theme)) {
         if (!IS_MAC) win.setTitleBarOverlay(TITLEBAR[theme]);
         win.setBackgroundColor(TITLEBAR[theme].color);

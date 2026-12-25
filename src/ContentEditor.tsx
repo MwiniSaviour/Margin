@@ -87,7 +87,7 @@ export function ContentEditor({ ref, nextSelection, pdf, viewer, bus, snapshot, 
         const view = viewer.getPageView(page-1);
         if (!view?.div.isConnected || !view.pdfPage || !view.div.querySelector(".canvasWrapper")) continue;
         let host = hosts.get(page);
-        if (!host) { host = document.createElement("div"); host.className = "studyguide-content-layer"; host.tabIndex = -1; hosts.set(page,host); }
+        if (!host) { host = document.createElement("div"); host.className = "margin-content-layer"; host.tabIndex = -1; hosts.set(page,host); }
         if (host.parentElement !== view.div) {
           view.div.append(host);
           if (selectedRef.current?.page === page && input.current && host.contains(input.current)) {
@@ -205,7 +205,7 @@ export function ContentEditor({ ref, nextSelection, pdf, viewer, bus, snapshot, 
   useEffect(() => {
     if (!selected) return;
     const outside = (e: PointerEvent) => {
-      if (!pending.current && e.target instanceof Element && !e.target.closest(".studyguide-inline-text, .studyguide-image-actions, .studyguide-content-target, [data-insert-image]")) void finish();
+      if (!pending.current && e.target instanceof Element && !e.target.closest(".margin-inline-text, .margin-image-actions, .margin-content-target, [data-insert-image]")) void finish();
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
@@ -219,7 +219,7 @@ export function ContentEditor({ ref, nextSelection, pdf, viewer, bus, snapshot, 
 
   return <>
     {surfaces.map(s => createPortal(<>
-      {(targets.get(s.page) ?? []).map(t => <button key={t.index} type="button" className="studyguide-content-target"
+      {(targets.get(s.page) ?? []).map(t => <button key={t.index} type="button" className="margin-content-target"
         data-kind={t.kind} data-locked={t.kind === "text" && unsupportedDirection(t.label) ? "" : undefined}
         aria-label={t.label} aria-pressed={selected?.page === s.page && selected.target === t}
         disabled={busy || !!imageDraft} style={rectangle(t,s.viewport)} onClick={() => pick(s,t)}
@@ -231,11 +231,11 @@ export function ContentEditor({ ref, nextSelection, pdf, viewer, bus, snapshot, 
         }} />)}
       {imageDraft?.page === s.page && <ImagePlacement draft={imageDraft} viewport={s.viewport} onChange={setImageDraft} disabled={busy} />}
       {selected?.page === s.page && (selected.target.kind === "text" ? <>
-        <div className="studyguide-old-text" style={{ ...rectangle(selected.target,s.viewport), background: selected.paper }} />
-        <input ref={input} className="studyguide-inline-text" dir="auto" aria-label="Edit text on page" maxLength={32767}
+        <div className="margin-old-text" style={{ ...rectangle(selected.target,s.viewport), background: selected.paper }} />
+        <input ref={input} className="margin-inline-text" dir="auto" aria-label="Edit text on page" maxLength={32767}
           style={{ ...inputStyle(selected.target,s.viewport,selected.paper),
             ...(selected.target.fitted || isArabicText(selected.target.label) || isArabicText(value)
-              ? { fontFamily: "StudyGuideArabic, sans-serif" } : face?.target === selected.target ? { fontFamily: face.family } : {}) }} value={value} readOnly={busy}
+              ? { fontFamily: "MarginArabic, sans-serif" } : face?.target === selected.target ? { fontFamily: face.family } : {}) }} value={value} readOnly={busy}
           onChange={e => { setValue(e.target.value); setError(""); }}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return;
@@ -243,7 +243,7 @@ export function ContentEditor({ ref, nextSelection, pdf, viewer, bus, snapshot, 
             if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void finish(); }
             if (e.key === "Escape" && !pending.current) { e.stopPropagation(); selectedRef.current = null; setSelected(null); setError(""); }
           }} />
-      </> : <div className="studyguide-image-actions" style={{ left: rectangle(selected.target,s.viewport).left, top: rectangle(selected.target,s.viewport).top }}>
+      </> : <div className="margin-image-actions" style={{ left: rectangle(selected.target,s.viewport).left, top: rectangle(selected.target,s.viewport).top }}>
         <button className="btn" disabled={busy} onClick={() => file.current?.click()}>Replace image…</button>
         <input hidden ref={file} type="file" aria-label="Replacement image" accept="image/png,image/jpeg" onChange={e => {
           const picked = e.target.files?.[0]; e.target.value = "";
@@ -251,11 +251,11 @@ export function ContentEditor({ ref, nextSelection, pdf, viewer, bus, snapshot, 
         }} />
       </div>)}
     </>,s.host,s.page))}
-    {imageDraft && <div className="studyguide-place-actions" role="toolbar" aria-label="Image placement">
+    {imageDraft && <div className="margin-place-actions" role="toolbar" aria-label="Image placement">
       <button type="button" className="btn" disabled={busy} onClick={() => { setImageDraft(null); setError(""); }}>Cancel</button>
       <button type="button" className="btn primary" disabled={busy} onClick={() => void finish()}>Place image</button>
     </div>}
-    <div className="studyguide-edit-status" role={error ? "alert" : "status"}>{error || (busy ? "Applying edit…" :
+    <div className="margin-edit-status" role={error ? "alert" : "status"}>{error || (busy ? "Applying edit…" :
       !imageDraft && surfaces.length > 0 && surfaces.every(s => targets.get(s.page)?.length === 0) ? "No editable text or images on this page." : "")}</div>
   </>;
 }

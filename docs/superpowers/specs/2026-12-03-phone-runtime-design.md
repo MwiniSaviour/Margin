@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-03
 **Status:** Approved direction — implementation follows, with native build limits stated explicitly
-**Product:** studyGuide mobile, the same webview as desktop, fully offline
+**Product:** Margin mobile, the same webview as desktop, fully offline
 
 ## 1. Goals and decisions
 
-The phone app reuses the exact studyGuide web UI inside a Capacitor WebView. Everything works offline after the user downloads models. Android is first, iOS later. The web layer keeps one AI contract (`StudyGuideAi` in `src/desktop.d.ts`) so no screens are rewritten.
+The phone app reuses the exact Margin web UI inside a Capacitor WebView. Everything works offline after the user downloads models. Android is first, iOS later. The web layer keeps one AI contract (`MarginAi` in `src/desktop.d.ts`) so no screens are rewritten.
 
 | Decision | Choice |
 |---|---|
@@ -22,13 +22,13 @@ The phone app reuses the exact studyGuide web UI inside a Capacitor WebView. Eve
 ## 2. Architecture
 
 ### Web layer
-- `src/mobileAi.ts` implements `StudyGuideAi` by calling a Capacitor plugin, mapping plugin events to `AiEvent`, and exposing the same `onEvent` subscription shape as Electron.
-- `src/mobile.ts` installs the adapter as `window.studyGuideDesktop` when Capacitor is detected, leaving the existing UI untouched.
+- `src/mobileAi.ts` implements `MarginAi` by calling a Capacitor plugin, mapping plugin events to `AiEvent`, and exposing the same `onEvent` subscription shape as Electron.
+- `src/mobile.ts` installs the adapter as `window.marginDesktop` when Capacitor is detected, leaving the existing UI untouched.
 - `src/phoneModels.ts` holds the shared model catalog, device-tier sizing rules, filename/manifest parsing and download URL allowlist. It is pure TypeScript and unit-tested.
 - `src/PhoneModelSettings.tsx` provides the model list, detection results, download progress, deletion, and the "use this one" action.
 
 ### Native Android layer
-- `StudyGuideAiPlugin` (Java, Capacitor `@Plugin`/`@PluginMethod`) implements the bridge.
+- `MarginAiPlugin` (Java, Capacitor `@Plugin`/`@PluginMethod`) implements the bridge.
 - `ModelSessionManager` owns the single active LiteRT-LM session, cancellation, streaming callbacks and unload.
 - `ModelStore` lists detected models, verifies downloads, writes sidecar manifests and deletes files.
 - `VisionSession` and `SpeechSession` reuse the same manager, with one model resident at a time.

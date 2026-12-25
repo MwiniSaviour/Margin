@@ -31,7 +31,7 @@ describe("bundled llama-server runtime", () => {
 
   it("resolves the packaged binary per platform", () => {
     expect(runtime.binaryPath({ resourcesPath: "C:/app/resources", platform: "win32", arch: "x64" }))
-      .toMatch(/llama-server[\\/]win32-x64[\\/]studyguide-runtime\.exe$/);
+      .toMatch(/llama-server[\\/]win32-x64[\\/]margin-runtime\.exe$/);
     expect(runtime.binaryPath({ resourcesPath: "/app/resources", platform: "darwin", arch: "arm64" }))
       .toMatch(/llama-server[\\/]darwin-arm64[\\/]llama-server$/);
   });
@@ -63,10 +63,10 @@ describe("bundled llama-server runtime", () => {
   it("maps a late spawn ENOENT to a precise error instead of leaking it", async () => {
     const child = new FakeChild();
     const manager = runtime.createRuntimeManager({
-      binaryPath: "C:/missing/studyguide-runtime.exe", modelPath: "/models/model.gguf",
+      binaryPath: "C:/missing/margin-runtime.exe", modelPath: "/models/model.gguf",
       exists: () => true,
       spawn: () => {
-        setTimeout(() => child.emit("error", Object.assign(new Error("spawn studyguide-runtime.exe ENOENT"), { code: "ENOENT" })), 1);
+        setTimeout(() => child.emit("error", Object.assign(new Error("spawn margin-runtime.exe ENOENT"), { code: "ENOENT" })), 1);
         return child;
       },
       findPort: async () => 43123, token: "token-1",
@@ -80,7 +80,7 @@ describe("bundled llama-server runtime", () => {
   it("refuses to spawn when the resolved binary is missing", async () => {
     const spawn = vi.fn();
     const manager = runtime.createRuntimeManager({
-      binaryPath: "C:/missing/studyguide-runtime.exe", modelPath: "/models/model.gguf",
+      binaryPath: "C:/missing/margin-runtime.exe", modelPath: "/models/model.gguf",
       exists: () => false, spawn,
       findPort: async () => 43123, token: "token-1",
       fetch: async () => new Response("no", { status: 500 }),
@@ -126,11 +126,11 @@ describe("bundled llama-server runtime", () => {
   });
 
   it("keeps the renamed server binary on Windows but not the other voice binaries", () => {
-    expect(speech.binaryName("llama-server", "win32")).toBe("studyguide-runtime.exe");
+    expect(speech.binaryName("llama-server", "win32")).toBe("margin-runtime.exe");
     expect(speech.binaryName("llama-mtmd-cli", "win32")).toBe("llama-mtmd-cli.exe");
     expect(speech.binaryName("llama-server", "darwin")).toBe("llama-server");
     expect(speech.binaryPath("C:/app/resources", "llama-server", "win32", "x64"))
-      .toMatch(/llama-server[\\/]win32-x64[\\/]studyguide-runtime\.exe$/);
+      .toMatch(/llama-server[\\/]win32-x64[\\/]margin-runtime\.exe$/);
   });
 });
 
@@ -160,9 +160,9 @@ describe("runtime binary recovery", () => {
 
   it("maps a spawn ENOENT to the precise missing-runtime message", () => {
     const error = downloader.friendlySpawnError(
-      Object.assign(new Error("spawn C:/app/studyguide-runtime.exe ENOENT"), { code: "ENOENT" }));
+      Object.assign(new Error("spawn C:/app/margin-runtime.exe ENOENT"), { code: "ENOENT" }));
     expect(error.message).toBe(downloader.MISSING_RUNTIME_ERROR);
-    expect(error.message).not.toMatch(/ENOENT|studyguide-runtime\.exe/);
+    expect(error.message).not.toMatch(/ENOENT|margin-runtime\.exe/);
   });
 
   it("installs the pinned runtime into userData when neither copy exists", async () => {
@@ -171,7 +171,7 @@ describe("runtime binary recovery", () => {
     const download = vi.fn(async () => 3);
     const extract = vi.fn(async ({ target: directory }: { target: string }) => {
       mkdirSync(directory, { recursive: true });
-      writeFileSync(path.join(directory, "studyguide-runtime.exe"), "binary");
+      writeFileSync(path.join(directory, "margin-runtime.exe"), "binary");
     });
     expect(await downloader.ensureUserDataRuntime({ userData, platform, arch, download, extract }))
       .toEqual({ path: target, source: "downloaded" });

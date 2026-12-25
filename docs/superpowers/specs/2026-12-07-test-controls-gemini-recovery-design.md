@@ -45,7 +45,7 @@ Google AI Studio rate limits are per project, not per key. Grounding with Google
 
 ### Shared model recovery (`src/AiPanel.tsx`)
 
-- Handle `MODEL_NOT_FOUND` from any cloud provider: clear `studyguide:ai-model:<provider>`, fetch that provider's model list, save the first valid id, notify the user, and retry the original request once.
+- Handle `MODEL_NOT_FOUND` from any cloud provider: clear `margin:ai-model:<provider>`, fetch that provider's model list, save the first valid id, notify the user, and retry the original request once.
 - Do not retry more than once and do not clear a manually typed model on unrelated errors.
 
 ### Prompt rules (`electron/ai-prompt.cjs`)

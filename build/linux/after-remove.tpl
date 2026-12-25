@@ -25,7 +25,7 @@ if [ -f "$APPARMOR_PROFILE_DEST" ]; then
   fi
   rm -f "$APPARMOR_PROFILE_DEST"
 fi
-# studyGuide: remove the apt source and key when studyGuide is removed (not during upgrades).
+# Margin: remove the apt source and key when Margin is removed (not during upgrades).
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
-  rm -f '/etc/apt/sources.list.d/studyguide.list' '/usr/share/keyrings/studyguide-archive-keyring.gpg'
+  rm -f '/etc/apt/sources.list.d/margin.list' '/usr/share/keyrings/margin-archive-keyring.gpg'
 fi

@@ -1,6 +1,6 @@
 # Code signing
 
-The release workflow uses three GitHub environments in **Forward-Future/studyguide**. Keep Apple credentials in
+The release workflow uses three GitHub environments in **MwiniSaviour/Margin**. Keep Apple credentials in
 `release-macos`, Azure credentials in `release-windows`, and the successor apt signing subkey in `release-linux`.
 Configure each environment to accept only release tags matching `v*` and require an independent release reviewer.
 Protect the creation, update and deletion of those tags with a repository ruleset. These controls are configured
@@ -15,7 +15,7 @@ and macOS builds use an ad-hoc signature until those platform credentials are co
 ## macOS: Apple Developer ID (signing + notarization)
 
 What it fixes: no "can't verify the developer" block on first launch, and **Macs install updates automatically** (the
-build sets `studyguideMacSigned`, which turns on silent updates in `electron/main.cjs`).
+build sets `marginMacSigned`, which turns on silent updates in `electron/main.cjs`).
 
 1. Enroll in the [Apple Developer Program](https://developer.apple.com/programs/enroll/) (US$99/year). An organization
    enrollment needs a D-U-N-S number and shows the company name; an individual enrollment shows your name.
@@ -28,14 +28,14 @@ build sets `studyguideMacSigned`, which turns on silent updates in `electron/mai
 5. Add the secrets:
 
    ```sh
-   base64 -i DeveloperID.p12 | gh secret set MAC_CERTIFICATE_P12_BASE64 --env release-macos --repo Forward-Future/studyguide
-   gh secret set MAC_CERTIFICATE_PASSWORD --env release-macos --repo Forward-Future/studyguide      # the .p12 password
-   gh secret set APPLE_ID --env release-macos --repo Forward-Future/studyguide                      # your Apple ID email
-   gh secret set APPLE_APP_SPECIFIC_PASSWORD --env release-macos --repo Forward-Future/studyguide
-   gh secret set APPLE_TEAM_ID --env release-macos --repo Forward-Future/studyguide
+   base64 -i DeveloperID.p12 | gh secret set MAC_CERTIFICATE_P12_BASE64 --env release-macos --repo MwiniSaviour/Margin
+   gh secret set MAC_CERTIFICATE_PASSWORD --env release-macos --repo MwiniSaviour/Margin      # the .p12 password
+   gh secret set APPLE_ID --env release-macos --repo MwiniSaviour/Margin                      # your Apple ID email
+   gh secret set APPLE_APP_SPECIFIC_PASSWORD --env release-macos --repo MwiniSaviour/Margin
+   gh secret set APPLE_TEAM_ID --env release-macos --repo MwiniSaviour/Margin
    ```
 
-The next `npm run release` produces a signed, notarized Mac app. Macs running an earlier, unsigned studyGuide still see the
+The next `npm run release` produces a signed, notarized Mac app. Macs running an earlier, unsigned Margin still see the
 "download" prompt once; after installing the signed version, updates are automatic.
 
 ## Windows: Azure Trusted Signing
@@ -52,13 +52,13 @@ certificates), and Windows checks the publisher on every update.
 5. Add the secrets:
 
    ```sh
-   gh secret set AZURE_TENANT_ID --env release-windows --repo Forward-Future/studyguide
-   gh secret set AZURE_CLIENT_ID --env release-windows --repo Forward-Future/studyguide
-   gh secret set AZURE_CLIENT_SECRET --env release-windows --repo Forward-Future/studyguide
-   gh secret set AZURE_SIGNING_ENDPOINT --env release-windows --repo Forward-Future/studyguide     # e.g. https://eus.codesigning.azure.net
-   gh secret set AZURE_SIGNING_ACCOUNT --env release-windows --repo Forward-Future/studyguide      # Trusted Signing account name
-   gh secret set AZURE_SIGNING_PROFILE --env release-windows --repo Forward-Future/studyguide      # certificate profile name
-   gh secret set AZURE_SIGNING_PUBLISHER --env release-windows --repo Forward-Future/studyguide    # exactly the validated publisher name
+   gh secret set AZURE_TENANT_ID --env release-windows --repo MwiniSaviour/Margin
+   gh secret set AZURE_CLIENT_ID --env release-windows --repo MwiniSaviour/Margin
+   gh secret set AZURE_CLIENT_SECRET --env release-windows --repo MwiniSaviour/Margin
+   gh secret set AZURE_SIGNING_ENDPOINT --env release-windows --repo MwiniSaviour/Margin     # e.g. https://eus.codesigning.azure.net
+   gh secret set AZURE_SIGNING_ACCOUNT --env release-windows --repo MwiniSaviour/Margin      # Trusted Signing account name
+   gh secret set AZURE_SIGNING_PROFILE --env release-windows --repo MwiniSaviour/Margin      # certificate profile name
+   gh secret set AZURE_SIGNING_PUBLISHER --env release-windows --repo MwiniSaviour/Margin    # exactly the validated publisher name
    ```
 
 ## Linux apt signing bridge
@@ -72,8 +72,8 @@ checks the signed package index, the .deb digest and version, and the public key
 
 Keep the bridge release and its signed apt metadata available at the immutable `v1.10.9` release URL.
 Clients must install the bridge package before a successor-only feed can work; refreshing the index alone is
-insufficient. Clients that miss the bridge can temporarily point their existing studyGuide apt source to
-`https://github.com/Forward-Future/studyguide-releases/releases/download/v1.10.9` with the same `signed-by`
+insufficient. Clients that miss the bridge can temporarily point their existing Margin apt source to
+`https://github.com/MwiniSaviour/Margin/releases/download/v1.10.9` with the same `signed-by`
 keyring and `./` distribution, install the bridge through apt, then restore the normal latest-release URL.
 
 Before a future cutover, independently escrow and test recovery of the successor primary key, confirm the

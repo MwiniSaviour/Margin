@@ -7,7 +7,7 @@ export interface PurchaseRecord {
   at: number;
 }
 
-const KEY = "studyguide:purchase-history";
+const KEY = "margin:purchase-history";
 
 function valid(value: unknown): value is PurchaseRecord {
   if (!value || typeof value !== "object") return false;

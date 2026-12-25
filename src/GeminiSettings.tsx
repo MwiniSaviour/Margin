@@ -4,7 +4,7 @@ import { ModelPicker } from "./OpenRouterSettings";
 
 export const GEMINI_ID = /^[a-z\d][a-z\d._-]{0,127}$/i;
 
-export function GeminiSettings({ ai, configured, onConfigured }: { ai: StudyGuideAi; configured: boolean; onConfigured: (configured: boolean) => void }) {
+export function GeminiSettings({ ai, configured, onConfigured }: { ai: MarginAi; configured: boolean; onConfigured: (configured: boolean) => void }) {
   const key = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -20,14 +20,14 @@ export function GeminiSettings({ ai, configured, onConfigured }: { ai: StudyGuid
       onConfigured(!!result.configured);
       setEditing(false);
       setNotice(action === "check" ? "Connection verified." : "");
-      if (action !== "check") saveAiPreference("studyguide:ai-key-revision", crypto.randomUUID());
+      if (action !== "check") saveAiPreference("margin:ai-key-revision", crypto.randomUUID());
     } catch { setError("Couldn't update the Gemini key. Try again."); }
     finally { setBusy(false); }
   };
   return <div className="router-settings">
     <p className="settings-hint">Google bills your Gemini API key. When you ask, Google receives the text you ask about and the conversation.{" "}
       <a href={GEMINI_KEYS_URL} target="_blank" rel="noreferrer">Get a key in Google AI Studio</a>.</p>
-    <p className="settings-hint">Native Web uses Google Search grounding, which has a separate daily request quota for your Google project. If that quota is reached, studyGuide continues from the document.</p>
+    <p className="settings-hint">Native Web uses Google Search grounding, which has a separate daily request quota for your Google project. If that quota is reached, Margin continues from the document.</p>
     {configured && !editing ? <div className="settings-row">
       <div className="settings-label"><span>API key</span><small>Stored securely on this device.</small></div>
       <button className="link small" disabled={busy} onClick={() => { setEditing(true); setNotice(""); setError(""); }}>Manage key</button>
@@ -44,7 +44,7 @@ export function GeminiSettings({ ai, configured, onConfigured }: { ai: StudyGuid
     </form>}
     {notice && <p role="status" className="settings-hint">{notice}</p>}
     {error && <p role="alert" className="form-error">{error}</p>}
-    {configured && <ModelPicker storageKey="studyguide:ai-model:gemini" load={ai.geminiModels}
+    {configured && <ModelPicker storageKey="margin:ai-model:gemini" load={ai.geminiModels}
       validId={id => GEMINI_ID.test(id) && !id.includes("..")} idExample="gemini-2.5-flash" />}
   </div>;
 }

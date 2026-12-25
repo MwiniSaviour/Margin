@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-06
 **Status:** Approved design - implementation plan follows
-**Product:** studyGuide (`studyguide`, `app.studyguide.reader`)
+**Product:** Margin (`margin`, `app.margin.reader`)
 
 ## 1. Problem
 

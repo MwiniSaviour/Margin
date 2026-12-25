@@ -27,8 +27,8 @@ function decodeBase64Url(value: string): Uint8Array {
 function isClaims(value: unknown): value is LicenseClaims {
   if (!value || typeof value !== "object") return false;
   const claim = value as Partial<LicenseClaims>;
-  return claim.iss === "scalmint-payments" && claim.aud === "studyguide"
-    && claim.product === "studyguide" && claim.platform === "any"
+  return claim.iss === "scalmint-payments" && claim.aud === "margin"
+    && claim.product === "margin" && claim.platform === "any"
     && typeof claim.sub === "string" && claim.sub.length > 0
     && typeof claim.ref === "string" && claim.ref.length > 0
     && (claim.kind === "one-time" || claim.kind === "subscription")

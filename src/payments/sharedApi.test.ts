@@ -18,7 +18,7 @@ describe("shared payments API", () => {
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.test/api/payments/initialize");
     expect(JSON.parse(String(init.body))).toMatchObject({
-      email: "a@b.com", months: 12, product: "studyguide", affiliateCode: "SCAL-ABCDEFGH",
+      email: "a@b.com", months: 12, product: "margin", affiliateCode: "SCAL-ABCDEFGH",
     });
   });
 

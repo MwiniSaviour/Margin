@@ -39,7 +39,7 @@ export const MOBILE_CONTEXT_CHARS = 4_000;
 export const MOBILE_IDLE_UNLOAD_MS = 60_000;
 export const PHONE_CONTEXT_TOKENS = 2048;
 
-type AskRequest = Parameters<StudyGuideAi["ask"]>[0];
+type AskRequest = Parameters<MarginAi["ask"]>[0];
 
 function cap(text: string, limit: number): string {
   return text.length > limit ? text.slice(0, limit) : text;
@@ -149,7 +149,7 @@ export interface MobilePlugin {
   status(): Promise<MobilePluginStatus>;
   takeIncomingFile?(): Promise<{ name?: string; mime?: string; data?: string } | null>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
-  ask(request: Parameters<StudyGuideAi["ask"]>[0]): Promise<boolean>;
+  ask(request: Parameters<MarginAi["ask"]>[0]): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
@@ -191,7 +191,7 @@ function safeRemoveListener(listener: { remove(): void } | null) {
   } catch { /* The bridge may already be gone when the panel closes. */ }
 }
 
-export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
+export function createMobileAi(plugin: MobilePlugin): MarginAi {
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let downloadId = "";
   let downloadBytes = 0;

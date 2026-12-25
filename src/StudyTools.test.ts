@@ -432,13 +432,13 @@ let aiRequests: StubAiRequest[];
 let aiCancelled: string[];
 
 beforeEach(() => {
-  localStorage.setItem("studyguide:ai-mode", "online");
-  localStorage.setItem("studyguide:ai-provider", "gemini");
-  localStorage.setItem("studyguide:ai-gemini-mode", "api");
+  localStorage.setItem("margin:ai-mode", "online");
+  localStorage.setItem("margin:ai-provider", "gemini");
+  localStorage.setItem("margin:ai-gemini-mode", "api");
   aiListeners = new Set();
   aiRequests = [];
   aiCancelled = [];
-  (window as unknown as { studyGuideDesktop: unknown }).studyGuideDesktop = { ai: {
+  (window as unknown as { marginDesktop: unknown }).marginDesktop = { ai: {
     onEvent: (callback: (event: StubAiEvent) => void) => {
       aiListeners.add(callback);
       return () => { aiListeners.delete(callback); };
@@ -459,7 +459,7 @@ afterEach(() => {
   container.remove();
   document.body.innerHTML = "";
   localStorage.clear();
-  delete (window as unknown as { studyGuideDesktop?: unknown }).studyGuideDesktop;
+  delete (window as unknown as { marginDesktop?: unknown }).marginDesktop;
 });
 
 const emitAi = async (id: string, type: string, extra: Partial<StubAiEvent> = {}) => {

@@ -1,6 +1,6 @@
 import { DOCUMENT_INDEX_VERSION, type DocumentIndex } from "./documentIndex";
 
-const DB_NAME = "studyguide-doc-index";
+const DB_NAME = "margin-doc-index";
 const DB_VERSION = 1;
 const STORE = "docIndex";
 const GENERATIONS = "generations";

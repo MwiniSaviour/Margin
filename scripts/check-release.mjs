@@ -1,4 +1,4 @@
-// Checks that a published studyGuide release is complete for every platform: all installers are attached, and every
+// Checks that a published Margin release is complete for every platform: all installers are attached, and every
 // update feed (Windows, macOS, Linux AppImage, and the apt repository) offers that same version.
 //
 //   node scripts/check-release.mjs            # the latest release
@@ -8,26 +8,26 @@
 // publishing and by the daily "Release check" workflow.
 import { pathToFileURL } from "node:url";
 
-export const RELEASES_REPO = "Forward-Future/studyguide-releases";
+export const RELEASES_REPO = "MwiniSaviour/Margin";
 
 /** The files produced by each release job, and the update feeds whose versions must match the release. */
 export const RELEASE_ARTIFACTS = {
-  "studyguide-windows": [
-    { name: "studyGuide-Setup.exe" }, { name: "studyGuide-Setup.exe.blockmap" }, { name: "studyGuide-Portable.exe" },
+  "margin-windows": [
+    { name: "Margin-Setup.exe" }, { name: "Margin-Setup.exe.blockmap" }, { name: "Margin-Portable.exe" },
     { name: "latest.yml", feed: "yaml" },
   ],
-  "studyguide-macos": [
-    { name: "studyGuide-mac.dmg" }, { name: "studyGuide-mac.dmg.blockmap" }, { name: "studyGuide-mac.zip" },
-    { name: "studyGuide-mac.zip.blockmap" }, { name: "latest-mac.yml", feed: "yaml" },
+  "margin-macos": [
+    { name: "Margin-mac.dmg" }, { name: "Margin-mac.dmg.blockmap" }, { name: "Margin-mac.zip" },
+    { name: "Margin-mac.zip.blockmap" }, { name: "latest-mac.yml", feed: "yaml" },
   ],
-  "studyguide-linux": [
-    { name: "studyGuide-linux-x86_64.AppImage" }, { name: "studyGuide-linux-amd64.deb" }, { name: "latest-linux.yml", feed: "yaml" },
+  "margin-linux": [
+    { name: "Margin-linux-x86_64.AppImage" }, { name: "Margin-linux-amd64.deb" }, { name: "latest-linux.yml", feed: "yaml" },
     { name: "Packages", feed: "apt" }, { name: "Packages.gz" }, { name: "Release" }, { name: "InRelease" }, { name: "Release.gpg" },
   ],
 };
 export const REQUIRED_ASSETS = Object.values(RELEASE_ARTIFACTS).flat();
 
-const headers = { Accept: "application/vnd.github+json", "User-Agent": "studyguide-release-check" };
+const headers = { Accept: "application/vnd.github+json", "User-Agent": "margin-release-check" };
 if (process.env.GITHUB_TOKEN || process.env.GH_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN || process.env.GH_TOKEN}`;
 
 export async function checkRelease(tag = "latest") {

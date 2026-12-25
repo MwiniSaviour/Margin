@@ -1,5 +1,5 @@
 export const AFFILIATE_TTL_MS = 30 * 86_400_000;
-const KEY = "studyguide:affiliate-ref";
+const KEY = "margin:affiliate-ref";
 const CODE_PATTERN = /^SCAL-[A-Z0-9]{8}$/;
 
 export interface AffiliateStore {

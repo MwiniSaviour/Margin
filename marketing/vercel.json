@@ -1,8 +1,8 @@
 {
   "redirects": [
     {
-      "source": "/downloads/studyguide-installer.exe",
-      "destination": "https://github.com/MwiniSaviour/studyGuide/releases/latest/download/studyGuide-Setup.exe",
+      "source": "/downloads/margin-installer.exe",
+      "destination": "https://github.com/MwiniSaviour/Margin/releases/latest/download/Margin-Setup.exe",
       "statusCode": 301
     }
   ]

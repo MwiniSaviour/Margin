@@ -3,8 +3,8 @@ import { createMobileAi, type MobilePlugin } from "./mobileAi";
 
 export function installMobileDesktop(): boolean {
   if (!Capacitor.isNativePlatform()) return false;
-  const plugin = registerPlugin<MobilePlugin>("StudyGuideAi");
-  window.studyGuideDesktop = {
+  const plugin = registerPlugin<MobilePlugin>("MarginAi");
+  window.marginDesktop = {
     ai: createMobileAi(plugin),
     platform: Capacitor.getPlatform(),
     onOpenFile: () => () => {},
@@ -29,7 +29,7 @@ export function installMobileDesktop(): boolean {
     checkForUpdates: () => {},
     getAutoUpdateEnabled: async () => false,
     setAutoUpdateEnabled: async () => false,
-  } as unknown as StudyGuideDesktop;
+  } as unknown as MarginDesktop;
   document.documentElement.classList.add("phone", `platform-${Capacitor.getPlatform()}`);
   return true;
 }
@@ -37,7 +37,7 @@ export function installMobileDesktop(): boolean {
 export async function takeIncomingMobileFile(): Promise<{ name: string; file: File } | null> {
   if (!Capacitor.isNativePlatform()) return null;
   try {
-    const plugin = registerPlugin<MobilePlugin>("StudyGuideAi");
+    const plugin = registerPlugin<MobilePlugin>("MarginAi");
     const result = await plugin.takeIncomingFile?.();
     if (!result?.data) return null;
     const binary = atob(result.data);

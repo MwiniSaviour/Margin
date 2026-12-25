@@ -1,7 +1,7 @@
-# studyGuide
+# Margin
 
-A fast, clean PDF reader for Windows, macOS, and Linux. Read, highlight, annotate, sign, and ask AI about your
-documents. Free and open source, with no studyGuide account required.
+Margin — Calm AI PDF Reader & Study Companion. Read, highlight, annotate, sign, and ask AI about your documents on
+Windows, macOS, and Linux. Free and open source, with no Margin account required.
 
 
 | Highlights and notes | Search |
@@ -11,26 +11,26 @@ documents. Free and open source, with no studyGuide account required.
 
 | Platform | Download | Updates |
 | --- | --- | --- |
-| **Windows** 10/11 (64-bit) | [studyGuide-Setup.exe](https://github.com/Forward-Future/studyguide-releases/releases/latest/download/studyGuide-Setup.exe) | Automatic |
-| **macOS** 12 or later (Apple Silicon and Intel) | [studyGuide-mac.dmg](https://github.com/Forward-Future/studyguide-releases/releases/latest/download/studyGuide-mac.dmg) | studyGuide tells you when a new version is out |
-| **Linux**: Ubuntu, Debian, and derivatives (64-bit) | [studyGuide-linux-amd64.deb](https://github.com/Forward-Future/studyguide-releases/releases/latest/download/studyGuide-linux-amd64.deb) | Automatic, with your system updates (apt) |
-| **Linux**: other distributions (64-bit) | [studyGuide-linux-x86_64.AppImage](https://github.com/Forward-Future/studyguide-releases/releases/latest/download/studyGuide-linux-x86_64.AppImage) | Automatic |
+| **Windows** 10/11 (64-bit) | [Margin-Setup.exe](https://github.com/MwiniSaviour/Margin/releases/latest/download/Margin-Setup.exe) | Automatic |
+| **macOS** 12 or later (Apple Silicon and Intel) | [Margin-mac.dmg](https://github.com/MwiniSaviour/Margin/releases/latest/download/Margin-mac.dmg) | Margin tells you when a new version is out |
+| **Linux**: Ubuntu, Debian, and derivatives (64-bit) | [Margin-linux-amd64.deb](https://github.com/MwiniSaviour/Margin/releases/latest/download/Margin-linux-amd64.deb) | Automatic, with your system updates (apt) |
+| **Linux**: other distributions (64-bit) | [Margin-linux-x86_64.AppImage](https://github.com/MwiniSaviour/Margin/releases/latest/download/Margin-linux-x86_64.AppImage) | Automatic |
 
-[All releases](https://github.com/Forward-Future/studyguide-releases/releases) · [Changelog](CHANGELOG.md) · Prefer not to
-install on Windows? **studyGuide-Portable.exe** on the release page runs as-is (it doesn't auto-update).
+[All releases](https://github.com/MwiniSaviour/Margin/releases) · [Changelog](CHANGELOG.md) · Prefer not to
+install on Windows? **Margin-Portable.exe** on the release page runs as-is (it doesn't auto-update).
 
-studyGuide's builds aren't signed with paid developer certificates yet, so the first launch needs one extra step:
+Margin's builds aren't signed with paid developer certificates yet, so the first launch needs one extra step:
 
 - **Windows:** if SmartScreen warns, choose **More info → Run anyway**.
-- **macOS:** open the DMG and drag studyGuide to Applications. The first time you open it, macOS says it can't verify the
+- **macOS:** open the DMG and drag Margin to Applications. The first time you open it, macOS says it can't verify the
   developer: click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
-- **Linux (.deb):** `sudo apt install ./studyGuide-linux-amd64.deb`, then open studyGuide from your applications menu. The
-  package adds studyGuide's signed apt repository, so new versions arrive with your regular system updates (or
+- **Linux (.deb):** `sudo apt install ./Margin-linux-amd64.deb`, then open Margin from your applications menu. The
+  package adds Margin's signed apt repository, so new versions arrive with your regular system updates (or
   `sudo apt update && sudo apt upgrade`). Copies installed from a .deb before 1.9 need the new .deb installed once.
-- **Linux (AppImage):** make it executable (`chmod +x studyGuide-linux-x86_64.AppImage`) and run it. AppImages need FUSE 2:
+- **Linux (AppImage):** make it executable (`chmod +x Margin-linux-x86_64.AppImage`) and run it. AppImages need FUSE 2:
   `sudo apt install libfuse2t64` on Ubuntu 24.04 or later, `libfuse2` on older releases.
 
-Or build studyGuide yourself from source (below).
+Or build Margin yourself from source (below).
 
 ## Features
 
@@ -39,19 +39,19 @@ Or build studyGuide yourself from source (below).
 - **Document tabs.** Pick or drop several PDFs together, or choose **More → New tab**. The tab strip appears beneath
   the toolbar when two or more tabs are open. Each document keeps its page, zoom, and edits when you switch.
 - **PDF URLs:** choose **Open from URL** (`Ctrl+Shift+O`), or drop a link or paste it with `Ctrl+V` outside a text
-  field to fill it in, then press **Open**. studyGuide downloads and opens the PDF, follows redirects, and uses the server's
-  filename when available. studyGuide asks once more before opening an address on your computer or local network.
-- **Webpage to PDF:** use the same URL workflow for a webpage. studyGuide converts it into a PDF with selectable text,
+  field to fill it in, then press **Open**. Margin downloads and opens the PDF, follows redirects, and uses the server's
+  filename when available. Margin asks once more before opening an address on your computer or local network.
+- **Webpage to PDF:** use the same URL workflow for a webpage. Margin converts it into a PDF with selectable text,
   ready for highlights, notes, and Ask AI. The conversion preserves the site's on-screen layout, backgrounds,
   transparency, colors, and images instead of switching to its print styles.
-- **Word documents to PDF:** open a `.docx` or `.doc` file the same ways as a PDF (**Open with → studyGuide**, the file
-  picker, or drag and drop). studyGuide opens the PDF and saves a private copy beside the original when possible
+- **Word documents to PDF:** open a `.docx` or `.doc` file the same ways as a PDF (**Open with → Margin**, the file
+  picker, or drag and drop). Margin opens the PDF and saves a private copy beside the original when possible
   ("Report.docx" gets "Report.pdf"). Occupied names get a number. Reopening reuses a copy only if both files still
-  match studyGuide's conversion record. Opening a symbolic link, or a file on a separate volume on macOS, skips the
-  automatic save. studyGuide converts with
+  match Margin's conversion record. Opening a symbolic link, or a file on a separate volume on macOS, skips the
+  automatic save. Margin converts with
   Microsoft Word on Windows when it's installed, otherwise with LibreOffice, otherwise with its own converter for
   `.docx` (text, headings, lists, tables, and images, in a simpler layout). `.doc` files need Word or LibreOffice,
-  except on macOS. Installing studyGuide adds it to **Open with** for Word documents without making it their default app.
+  except on macOS. Installing Margin adds it to **Open with** for Word documents without making it their default app.
 - **Password-protected PDFs:** enter the password to read and annotate a protected document. These documents are not
   kept in the recent library, and their annotations and AI conversations are not persisted locally between sessions.
 - **Sample document:** try the built-in tour from the home screen without finding a PDF first.
@@ -70,7 +70,7 @@ URL opening, webpage conversion, and Word conversion require the desktop app. Fa
   you want more reading space.
 - **Personal bookmarks:** click the ribbon beside a page number in **Pages** to save or remove a bookmark without
   leaving your current page. Turn on **Bookmarked** at the top of the sidebar to see just your saved pages,
-  then select a thumbnail to jump to it. These bookmarks are included in Markdown and JSON exports. studyGuide remembers them locally
+  then select a thumbnail to jump to it. These bookmarks are included in Markdown and JSON exports. Margin remembers them locally
   when you reopen a PDF, except for password-protected documents.
 - **Organize pages** from either sidebar tab. Drag thumbnails or enter a new position, or turn or delete selected pages. Ctrl-click
   (⌘-click on macOS) or Shift-click to select several, then choose **Rotate left**, **Rotate right**, or **Delete**. Undo and redo with `Ctrl+Z` and
@@ -102,9 +102,9 @@ The editor works with unsigned, unencrypted PDFs.
 
 ### Highlight, draw, and take notes
 
-- **Select text in scans.** studyGuide recognizes English by default. In **Settings → General → Reading → Scan languages**, search
+- **Select text in scans.** Margin recognizes English by default. In **Settings → General → Reading → Scan languages**, search
   for a language by its English or local name. Select the languages in your document. The dropdown shows the total
-  size of any packs to download. studyGuide keeps them on this device for offline use and re-reads open scans.
+  size of any packs to download. Margin keeps them on this device for offline use and re-reads open scans.
   The page you jump to gets priority. A message above the page controls shows when text is still being prepared.
   Once it clears, drag across the words to copy, highlight, or ask about a passage. Recognition runs offline.
 - **One-click highlights:** select text, then choose yellow, green, blue, pink, or red from the selection toolbar;
@@ -137,14 +137,14 @@ The editor works with unsigned, unencrypted PDFs.
 Choose **Sign** in the toolbar to add a signature.
 
 - **Capture on paper:** sign with dark ink on white paper, then use your camera or upload a PNG, JPEG, or WebP photo.
-- **Clean up the image:** studyGuide removes the paper background and trims the image on your device. Use **Adjust crop and ink** if you need to refine it.
+- **Clean up the image:** Margin removes the paper background and trims the image on your device. Use **Adjust crop and ink** if you need to refine it.
 - **Sign a detected field:** click an empty PDF signature field, then choose your saved signature or initials from the picker beside it. The chosen image fits the field. If you have no saved signatures yet, clicking the field opens capture with that field selected. A page with a single field also offers a signing shortcut at the bottom.
-- **Suggested placement:** On PDFs with selectable text, click a printed line labeled **Signature** or **Initials** to pick a saved mark beside it. studyGuide recognizes drawn rules and underscores. When it finds only a possible signing area, **Review signature** lets you check the placement.
+- **Suggested placement:** On PDFs with selectable text, click a printed line labeled **Signature** or **Initials** to pick a saved mark beside it. Margin recognizes drawn rules and underscores. When it finds only a possible signing area, **Review signature** lets you check the placement.
 - **Preview and position:** review the actual page, pick a suggestion or place the signature manually, and adjust its
   width before approving.
 - **Explicit approval:** click the sign button on a detected field or **Approve and add signature** in the preview. Signatures are visual stamps,
   not certificate-based digital signatures. Use **Save a copy** to keep a signed PDF; placed signatures are not part
-  of studyGuide's automatic annotation restoration.
+  of Margin's automatic annotation restoration.
 - **Optional reuse:** select **Remember this signature** and give it a name, such as “Initials”.
   Open **Sign** again to choose a saved signature or capture another. Remove individual signatures in
   **Settings → Storage → Signatures**.
@@ -193,7 +193,7 @@ Ask AI is optional and desktop-only. See [Using Ask AI](#using-ask-ai) for setup
 
 - **Save a copy** (`Ctrl+S`) exports a PDF with page annotations, including highlights and attached notes, drawings,
   text boxes, and visual signatures. Your original file is not overwritten. Whole-document notes and AI chat history
-  stay in studyGuide; copy notes as Markdown when you want to share them.
+  stay in Margin; copy notes as Markdown when you want to share them.
 - **Print** (`Ctrl+P`, or `⌘P` on macOS) previews each page at its own proportions and prints the annotated PDF. On desktop, choose **Advanced** for [poster, booklet, or multiple pages per sheet](docs/printing.md).
 - **Document info** shows available metadata: filename, title, author, subject, page count and size, file size,
   creation/modification dates, generating application, producer, and PDF version.
@@ -205,7 +205,7 @@ Ask AI is optional and desktop-only. See [Using Ask AI](#using-ask-ai) for setup
 
 Open **⋯ → Settings** or press `Ctrl+,`. **General** contains appearance, reading, and update preferences.
 Use **Ask AI** to connect providers and **Storage** to manage saved annotations, conversations, and signatures.
-**About studyGuide** shows the version, installed/portable edition, and installation location, with a shortcut to open that folder.
+**About Margin** shows the version, installed/portable edition, and installation location, with a shortcut to open that folder.
 
 <p>
 </p>
@@ -215,7 +215,7 @@ Use **Ask AI** to connect providers and **Storage** to manage saved annotations,
 - **Installed Windows:** updates download in the background and install silently on exit, or when you choose
   **Restart and update**, without repeating the Setup wizard.
 - **Linux AppImage:** downloads updates and replaces the AppImage. **Linux .deb:** updates through the signed apt
-  repository and your system updater; studyGuide's toggle does not disable apt updates.
+  repository and your system updater; Margin's toggle does not disable apt updates.
 - **macOS:** current unsigned builds notify you and offer the download; self-installing updates require a signed
   build. **Windows portable:** download a replacement manually.
 - **Visible update status:** checking, download progress, update-ready prompts, and errors are shown in the app.
@@ -252,14 +252,14 @@ On macOS, use `⌘` wherever this table says `Ctrl`. Press `?` with a document o
   Pages whose text the export font cannot represent stay available for recognition when reopened.
 - Ask AI uses extracted text, not page images, and includes up to about 400,000 characters of document text. Long
   documents may be truncated; AI answers can be wrong, so check the cited pages.
-- studyGuide opens PDFs up to 300 MiB and 10,000 pages. Webpage conversion uses a separate session, so pages behind a
+- Margin opens PDFs up to 300 MiB and 10,000 pages. Webpage conversion uses a separate session, so pages behind a
   login may not load. Desktop URL imports need a direct connection or an HTTP(S) system proxy that accepts
   numeric-address tunnels. Local-network access requires approval for the requested origin.
 - On upgrading from 1.10.8 or earlier, Recent keeps the stored PDFs and rebuilds their previews when opened.
   Notes and chat on files up to 2 MiB keep their existing content identity. Larger files had only a partial hash,
-  so studyGuide keeps those legacy records on disk without attaching them to a potentially different document.
+  so Margin keeps those legacy records on disk without attaching them to a potentially different document.
 - Automatic local saving is not cloud sync or a replacement for exporting a PDF copy. Password-protected documents
-  are not saved in studyGuide between sessions.
+  are not saved in Margin between sessions.
 
 ## Using Ask AI
 
@@ -268,23 +268,23 @@ Then pick a provider at the top of the panel:
 
 - **ChatGPT:** click **Continue with ChatGPT** and sign in in your browser. Questions use your ChatGPT plan (Go, Plus,
   or Pro), and usage counts toward that plan's limits; manage it in
-  [ChatGPT settings](https://chatgpt.com/settings/usage). Sign out, or change the default provider, in studyGuide's **Settings**.
+  [ChatGPT settings](https://chatgpt.com/settings/usage). Sign out, or change the default provider, in Margin's **Settings**.
 - **Claude:** install [Claude Code](https://claude.com/claude-code), run `claude` once in a terminal, and sign in with
-  your Claude account (Pro or Max). Then click **Check again** in studyGuide. Questions use your Claude subscription.
+  your Claude account (Pro or Max). Then click **Check again** in Margin. Questions use your Claude subscription.
 - **Gemini:** use either your Google AI / Antigravity subscription through the
   [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`) or your own
   [Gemini API key](https://aistudio.google.com/apikey). For Antigravity, install `agy`, sign in once in a terminal, then
-  click **Check again** in studyGuide and pick any model available on your plan. To use a Gemini API key instead, switch
+  click **Check again** in Margin and pick any model available on your plan. To use a Gemini API key instead, switch
   **Connection** to **API key** under **Settings → Ask AI**, verify your key, and pick a model. Google bills API-key
-  usage directly. For API-key passage questions studyGuide sends the selected passage, page number, filename and conversation.
+  usage directly. For API-key passage questions Margin sends the selected passage, page number, filename and conversation.
 - **OpenRouter:** under **Settings → Ask AI**, choose OpenRouter and verify your [OpenRouter API key](https://openrouter.ai/settings/keys).
   Search the text models or enter a model ID. OpenRouter bills your key. Reopen this section to check the connection,
   replace the key, or remove it. If a model's context is too small for a document, choose a larger model or ask about
-  a selected passage. For passage questions studyGuide sends the selected passage, page number, filename and conversation.
+  a selected passage. For passage questions Margin sends the selected passage, page number, filename and conversation.
 - **Custom endpoint:** under **Settings → Ask AI**, choose Custom endpoint and enter the base URL of any server that
   accepts OpenAI-style Chat Completions (for example `https://api.example.com/v1`, or `http://localhost:11434/v1` for
   Ollama), plus its API key if it needs one. Then pick a model from the server's list or enter a model ID. The address
-  must use `https://`, except for this computer or your local network. studyGuide asks before it connects to an address there,
+  must use `https://`, except for this computer or your local network. Margin asks before it connects to an address there,
   and later requests reach only the local addresses you approved. A plain `http://` address is never used to send to the
   internet, even if its name later points there. That server's own terms and billing apply.
 
@@ -292,7 +292,7 @@ Ask AI is available in the desktop app only, not the browser version.
 
 ## Privacy
 
-studyGuide requires no studyGuide account, has no analytics or telemetry, and never uploads your documents on its own. It makes
+Margin requires no Margin account, has no analytics or telemetry, and never uploads your documents on its own. It makes
 network requests only to:
 
 - check GitHub for updates (installed copies; can be turned off in **Settings**),
@@ -307,16 +307,16 @@ network requests only to:
   installed Claude Code, Google for Gemini (directly or through your installed Antigravity CLI), OpenRouter and the provider serving your chosen OpenRouter model, or the custom endpoint you
   entered. Their privacy terms apply to that data.
 
-studyGuide stores a Gemini API key, an OpenRouter key, or a custom endpoint's key only with operating-system credential protection. If secure storage is unavailable,
-enable or unlock your system key store to connect. For ChatGPT, studyGuide stores its sign-in tokens in its data folder (below, under `ai`), encrypted with the system's
+Margin stores a Gemini API key, an OpenRouter key, or a custom endpoint's key only with operating-system credential protection. If secure storage is unavailable,
+enable or unlock your system key store to connect. For ChatGPT, Margin stores its sign-in tokens in its data folder (below, under `ai`), encrypted with the system's
 credential protection (Windows data protection, the macOS Keychain, or the Linux secret store; if a Linux desktop has
-no secret store, you sign in again each time studyGuide starts), and never exposes them to the page. For Claude and Antigravity, studyGuide runs your own CLI with tools blocked;
+no secret store, you sign in again each time Margin starts), and never exposes them to the page. For Claude and Antigravity, Margin runs your own CLI with tools blocked;
 it never sees or stores your Claude or Google account credentials. The question's context is isolated in a temporary folder
 and deleted as soon as the answer finishes. Each document's Ask AI conversation is saved with it on this computer (except for password-protected documents) and
 is there when you reopen the document; the **+** button in the panel starts over and deletes it.
 
-Stored locally in your user profile (`%APPDATA%\studyGuide` on Windows, `~/Library/Application Support/studyGuide` on macOS,
-`~/.config/studyGuide` on Linux): recently opened PDFs and their thumbnails (up to 8,
+Stored locally in your user profile (`%APPDATA%\Margin` on Windows, `~/Library/Application Support/Margin` on macOS,
+`~/.config/Margin` on Linux): recently opened PDFs and their thumbnails (up to 8,
 removable from the home screen with **Clear all**; password-protected PDFs are never kept), highlights, notes, and
 Ask AI conversations for each document (except password-protected ones), reading positions, preferences, and any
 signature images you choose to remember. Apart from provider credentials, this data isn't encrypted, so anyone with access to your
@@ -332,9 +332,9 @@ npm run app        # build and run the desktop app
 npm run smoke      # end-to-end check: launches the built app and exercises the basics
 npm run dev        # browser version with hot reload at http://localhost:5173
 
-npm run dist:win   # on Windows: release/studyGuide-Setup.exe and release/studyGuide-Portable.exe
-npm run dist:mac   # on macOS: release/studyGuide-mac.dmg (universal: Apple Silicon and Intel)
-npm run dist:linux # on Linux: release/studyGuide-linux-x86_64.AppImage and release/studyGuide-linux-amd64.deb
+npm run dist:win   # on Windows: release/Margin-Setup.exe and release/Margin-Portable.exe
+npm run dist:mac   # on macOS: release/Margin-mac.dmg (universal: Apple Silicon and Intel)
+npm run dist:linux # on Linux: release/Margin-linux-x86_64.AppImage and release/Margin-linux-amd64.deb
 ```
 
 Each platform's installers are built on that platform; GitHub Actions builds all three for every release. If your
@@ -361,7 +361,7 @@ privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE). studyGuide includes third-party software under its own licenses; see
+[MIT](LICENSE). Margin includes third-party software under its own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 

@@ -94,16 +94,16 @@ export function SignatureDialog({ pdf, pageNumber, targets, onApprove, onClose }
   };
   useEffect(() => {
     const onSwitch = () => { if (window.frameElement?.hasAttribute("inert")) stopCamera(); };
-    window.addEventListener("studyguide:tab-visibility", onSwitch);
-    return () => window.removeEventListener("studyguide:tab-visibility", onSwitch);
+    window.addEventListener("margin:tab-visibility", onSwitch);
+    return () => window.removeEventListener("margin:tab-visibility", onSwitch);
   }, []);
   const startCamera = async () => {
     const generation = ++captureGeneration.current;
     setCameraStarting(true);
     setError("");
     try {
-      // Desktop camera permission belongs to the studyGuide window that asks for consent.
-      const devices = window.studyGuideDesktop ? window.parent.navigator.mediaDevices : navigator.mediaDevices;
+      // Desktop camera permission belongs to the Margin window that asks for consent.
+      const devices = window.marginDesktop ? window.parent.navigator.mediaDevices : navigator.mediaDevices;
       if (!devices?.getUserMedia) throw new Error("Camera isn't available. Upload a photo instead.");
       const stream = await devices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
       if (!mounted.current || generation !== captureGeneration.current) { stream.getTracks().forEach(track => track.stop()); return; }

@@ -1,5 +1,5 @@
 // Copies pdf.js runtime assets (CJK cmaps, standard fonts, wasm decoders, ICC profiles) into public/.
-// quickjs-eval.* runs JavaScript embedded in PDFs, which studyGuide never does, so it stays out.
+// quickjs-eval.* runs JavaScript embedded in PDFs, which Margin never does, so it stays out.
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename, resolve } from "node:path";
 

@@ -18,7 +18,7 @@ describe("course documents", () => {
 
   it("falls back to legacy recent rows for older courses", async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open("studyguide", 11);
+      const open = indexedDB.open("margin", 11);
       open.onupgradeneeded = () => {
         for (const name of ["recent", "recentByName", "notes", "ai", "vision", "ocr", "versions", "versionPdfs", "clearGenerations", "study", "sounds", "courseFiles"]) {
           if (!open.result.objectStoreNames.contains(name)) open.result.createObjectStore(name, { keyPath: "id" });

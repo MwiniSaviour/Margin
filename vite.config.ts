@@ -14,7 +14,7 @@ const CSP = csp({
 
 // Build only: the dev server needs its HMR websocket and inline preamble, which a CSP would block.
 const cspMeta: Plugin = {
-  name: "studyguide-csp-meta",
+  name: "margin-csp-meta",
   apply: "build",
   transformIndexHtml: (html) =>
     html.replace("<title>", `<meta http-equiv="Content-Security-Policy" content="${CSP}" />\n    <title>`),

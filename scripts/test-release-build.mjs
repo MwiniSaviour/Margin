@@ -58,17 +58,17 @@ test("archives must be unexpired and belong to the same run and SHA", () => {
 });
 
 test("only manifest files from the correct platform directory can be published", (t) => {
-  const folder = mkdtempSync(path.join(tmpdir(), "studyguide-release-test-"));
+  const folder = mkdtempSync(path.join(tmpdir(), "margin-release-test-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   for (const [group, assets] of Object.entries(RELEASE_ARTIFACTS)) {
     mkdirSync(path.join(folder, group));
     for (const { name } of assets) writeFileSync(path.join(folder, group, name), "");
   }
-  const mac = path.join(folder, "studyguide-macos");
-  const win = path.join(folder, "studyguide-windows");
+  const mac = path.join(folder, "margin-macos");
+  const win = path.join(folder, "margin-windows");
   const files = releaseFiles(folder);
-  assert.ok(files.includes(path.join(mac, "studyGuide-mac.zip.blockmap")));
-  assert.ok(files.includes(path.join(mac, "studyGuide-mac.dmg.blockmap")));
+  assert.ok(files.includes(path.join(mac, "Margin-mac.zip.blockmap")));
+  assert.ok(files.includes(path.join(mac, "Margin-mac.dmg.blockmap")));
   writeFileSync(path.join(mac, "unrelated.exe"), "");
   assert.throws(() => releaseFiles(folder));
   rmSync(path.join(mac, "unrelated.exe"));

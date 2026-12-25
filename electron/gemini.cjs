@@ -53,7 +53,7 @@ function geminiImagePart(image) {
   return { inlineData: { mimeType: `image/${match[1].toLowerCase()}`, data: match[2].replace(/\s+/g, "") } };
 }
 
-/** Converts studyGuide's chat turns to Gemini's alternating user/model contents array. */
+/** Converts Margin's chat turns to Gemini's alternating user/model contents array. */
 function buildContents(input, image) {
   const contents = [];
   for (const item of input) {
@@ -90,7 +90,7 @@ function groundingFooter(metadata) {
   }
   const parts = [];
   if (sources.length) parts.push("\n\nWeb sources: " + sources.join(", "));
-  // The API also supplies an HTML search widget; studyGuide shows the queries as plain text instead of rendering HTML.
+  // The API also supplies an HTML search widget; Margin shows the queries as plain text instead of rendering HTML.
   const queries = (Array.isArray(metadata.webSearchQueries) ? metadata.webSearchQueries : [])
     .filter(query => typeof query === "string" && query.trim()).slice(0, 3).map(query => query.trim().slice(0, 120));
   if (queries.length) parts.push("\n\nRelated searches: " + queries.join(" · "));

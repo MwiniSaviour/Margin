@@ -56,17 +56,17 @@ if apparmor_status --enabled > /dev/null 2>&1; then
   fi
 fi
 
-# studyGuide: receive updates through apt. Adds studyGuide's signed package source (hosted on its GitHub releases)
+# Margin: receive updates through apt. Adds Margin's signed package source (hosted on its GitHub releases)
 # and the key that signs it, unless the administrator already configured or removed them deliberately.
-STUDYGUIDE_KEYRING='/usr/share/keyrings/studyguide-archive-keyring.gpg'
-STUDYGUIDE_SOURCE='/etc/apt/sources.list.d/studyguide.list'
+MARGIN_KEYRING='/usr/share/keyrings/margin-archive-keyring.gpg'
+MARGIN_SOURCE='/etc/apt/sources.list.d/margin.list'
 # An upgrade is complete only once apt can use the new keyring. Preserve the old file on errors.
-key_tmp=$(mktemp /usr/share/keyrings/.studyguide-archive-keyring.XXXXXX) || exit 1
-if ! install -m 0644 '/opt/${sanitizedProductName}/resources/studyguide-archive-keyring.gpg' "$key_tmp" ||
-   ! mv -fT -- "$key_tmp" "$STUDYGUIDE_KEYRING"; then
+key_tmp=$(mktemp /usr/share/keyrings/.margin-archive-keyring.XXXXXX) || exit 1
+if ! install -m 0644 '/opt/${sanitizedProductName}/resources/margin-archive-keyring.gpg' "$key_tmp" ||
+   ! mv -fT -- "$key_tmp" "$MARGIN_KEYRING"; then
   rm -f -- "$key_tmp"
   exit 1
 fi
-if [ ! -e "$STUDYGUIDE_SOURCE" ] && [ ! -e '/etc/apt/sources.list.d/studyguide.list.disabled' ]; then
-  echo "deb [arch=amd64 signed-by=$STUDYGUIDE_KEYRING] https://github.com/Forward-Future/studyguide-releases/releases/latest/download ./" > "$STUDYGUIDE_SOURCE" || true
+if [ ! -e "$MARGIN_SOURCE" ] && [ ! -e '/etc/apt/sources.list.d/margin.list.disabled' ]; then
+  echo "deb [arch=amd64 signed-by=$MARGIN_KEYRING] https://github.com/MwiniSaviour/Margin/releases/latest/download ./" > "$MARGIN_SOURCE" || true
 fi

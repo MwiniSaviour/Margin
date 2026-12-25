@@ -1,7 +1,7 @@
 ; Included by electron-builder's Windows installer (build/installer.nsh is its default include).
 ;
-; Word documents (.doc, .docx) get studyGuide in "Open with", which converts them to PDF. They're registered here rather
-; than in package.json's fileAssociations, which would also make studyGuide the default app and take double-click away
+; Word documents (.doc, .docx) get Margin in "Open with", which converts them to PDF. They're registered here rather
+; than in package.json's fileAssociations, which would also make Margin the default app and take double-click away
 ; from Word.
 
 ; Restart uses --updated /S --force-run. Keep the old image from starting again while the
@@ -15,7 +15,7 @@
     Pop $2
     StrCpy $previousExeHandle $1
     ${If} $1 != -1
-    ${OrIf} $2 != 32 ; ERROR_SHARING_VIOLATION while studyGuide is exiting
+    ${OrIf} $2 != 32 ; ERROR_SHARING_VIOLATION while Margin is exiting
       ${ExitDo}
     ${EndIf}
     Sleep 100
@@ -28,18 +28,18 @@
   ${AndIf} ${isUpdated}
   ${AndIf} ${isForceRun}
     ${IfNot} ${UAC_IsInnerInstance}
-      Banner::show /NOUNLOAD /set 1030 "studyGuide will reopen when the update finishes." "Updating studyGuide"
+      Banner::show /NOUNLOAD /set 1030 "Margin will reopen when the update finishes." "Updating Margin"
     ${EndIf}
     !insertmacro holdPreviousExecutable
   ${EndIf}
 !macroend
 
 !macro customInstall
-  WriteRegStr SHELL_CONTEXT "Software\Classes\studyGuide.WordDocument" "" "Word Document"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\studyGuide.WordDocument\DefaultIcon" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\studyGuide.WordDocument\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
-  WriteRegNone SHELL_CONTEXT "Software\Classes\.docx\OpenWithProgids" "studyGuide.WordDocument"
-  WriteRegNone SHELL_CONTEXT "Software\Classes\.doc\OpenWithProgids" "studyGuide.WordDocument"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Margin.WordDocument" "" "Word Document"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Margin.WordDocument\DefaultIcon" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Margin.WordDocument\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+  WriteRegNone SHELL_CONTEXT "Software\Classes\.docx\OpenWithProgids" "Margin.WordDocument"
+  WriteRegNone SHELL_CONTEXT "Software\Classes\.doc\OpenWithProgids" "Margin.WordDocument"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ${If} ${Silent}
   ${AndIf} ${isUpdated}
@@ -56,8 +56,8 @@
 !macroend
 
 !macro customUnInstall
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.docx\OpenWithProgids" "studyGuide.WordDocument"
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.doc\OpenWithProgids" "studyGuide.WordDocument"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\studyGuide.WordDocument"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.docx\OpenWithProgids" "Margin.WordDocument"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.doc\OpenWithProgids" "Margin.WordDocument"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Margin.WordDocument"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

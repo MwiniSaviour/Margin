@@ -141,7 +141,7 @@ describe("embedRecognizedText", () => {
     expect(await textOn(result.bytes, 1)).toEqual([]);
     expect(flat(await textOn(result.bytes, 2))).toBe("naïve");
     const { info } = await (await openPdf(result.bytes)).getMetadata();
-    expect((info as { Custom: Map<string, string> }).Custom.get("StudyGuideOcrPages")).toBe("2");
+    expect((info as { Custom: Map<string, string> }).Custom.get("MarginOcrPages")).toBe("2");
   });
 
   it("skips words it can't place, and adds no font to a page with none", async () => {
@@ -149,8 +149,8 @@ describe("embedRecognizedText", () => {
     expect(await textOn(out, 1)).toEqual([]);
     const reloaded = await PDFDocument.load(out);
     const fonts = (n: number) => String(reloaded.getPage(n).node.Resources()?.lookup(PDFName.of("Font")));
-    expect(fonts(0)).not.toContain("StudyGuideOcr");
-    expect(fonts(1)).toContain("StudyGuideOcr");
+    expect(fonts(0)).not.toContain("MarginOcr");
+    expect(fonts(1)).toContain("MarginOcr");
   });
 
   it("ignores pages the document doesn't have", async () => {
@@ -175,7 +175,7 @@ describe("embedRecognizedText", () => {
     const out = await embed(await blank(6), [[1, [word("a", 72, 700, 10)]], [2, []], [3, [word("c", 72, 700, 10)]]], [5]);
     const { info } = await (await openPdf(out)).getMetadata();
     // pdf.js hands the document info's own entries over as a Map.
-    expect((info as { Custom: Map<string, string> }).Custom.get("StudyGuideOcrPages")).toBe("1,3,5");
+    expect((info as { Custom: Map<string, string> }).Custom.get("MarginOcrPages")).toBe("1,3,5");
   });
 
   it("keeps the document's own details, and adds the record to a file that had none", async () => {
@@ -185,7 +185,7 @@ describe("embedRecognizedText", () => {
 
     const withoutInfo = await blank(1, (doc) => { doc.context.trailerInfo.Info = undefined; });
     const meta = await (await openPdf(await embed(withoutInfo, [[1, [word("a", 72, 700, 10)]]]))).getMetadata();
-    expect((meta.info as { Custom: Map<string, string> }).Custom.get("StudyGuideOcrPages")).toBe("1");
+    expect((meta.info as { Custom: Map<string, string> }).Custom.get("MarginOcrPages")).toBe("1");
   });
 
   it("keeps notes and highlights saved with pdf.js", async () => {

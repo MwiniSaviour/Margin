@@ -8,8 +8,8 @@ import { formatClock, readingPosition } from "./readingPosition";
 import { readingChunks, selectVoiceModels, type ReadingChunk } from "./voiceModels";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
-const DEFAULT_VOICE_KEY = "studyguide:default-voice";
-const HIGHLIGHT_KEY = "studyguide:read-highlight";
+const DEFAULT_VOICE_KEY = "margin:default-voice";
+const HIGHLIGHT_KEY = "margin:read-highlight";
 const WAVE = Array.from({ length: 52 }, (_, index) => {
   const middle = 1 - Math.abs(index - 25.5) / 25.5;
   const ripple = Math.sin(index * 1.18) * 0.14 + Math.sin(index * 0.47 + 1.3) * 0.1;
@@ -31,7 +31,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
   numPages: number;
   onGoToPage: (page: number) => void;
 }) {
-  const ai = window.studyGuideDesktop?.ai;
+  const ai = window.marginDesktop?.ai;
   const native = typeof ai?.startReading === "function";
   const speechAvailable = typeof speechSynthesis !== "undefined" && typeof SpeechSynthesisUtterance !== "undefined";
   const [active, setActive] = useState(false);

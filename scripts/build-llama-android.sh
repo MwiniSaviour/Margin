@@ -60,9 +60,10 @@ cmake -S "$ROOT/android/app/src/main/cpp" -B "$BUILD_DIR" \
     -DLLAMA_CPP_SOURCE="$SOURCE_DIR" \
     -DBUILD_SHARED_LIBS=ON \
     -DGGML_NATIVE=OFF \
-    -DGGML_BACKEND_DL=ON \
-    -DGGML_CPU_ALL_VARIANTS=ON \
+    -DGGML_BACKEND_DL=OFF \
+    -DGGML_CPU_ALL_VARIANTS=OFF \
     -DGGML_OPENMP=OFF \
+    -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 \
     -DLLAMA_BUILD_COMMON=OFF \
     -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF \
@@ -71,11 +72,15 @@ cmake -S "$ROOT/android/app/src/main/cpp" -B "$BUILD_DIR" \
 
 cmake --build "$BUILD_DIR" --target studyguide_llama_jni --parallel "$JOBS"
 
+# The CPU backend is linked into libggml.so (GGML_BACKEND_DL=OFF), so it is a
+# normal DT_NEEDED library and registers itself. Dynamic backend discovery cannot
+# work on Android because extractNativeLibs=false keeps the .so files inside the APK.
+rm -f "$JNI_DIR"/libggml-cpu-*.so "$JNI_DIR"/libggml-cpu.so
 cp -f "$BUILD_DIR"/libstudyguide_llama_jni.so "$JNI_DIR"/
 cp -f "$BUILD_DIR"/bin/libllama.so. "$JNI_DIR"/libllama.so
 cp -f "$BUILD_DIR"/bin/libggml.so. "$JNI_DIR"/libggml.so
 cp -f "$BUILD_DIR"/bin/libggml-base.so. "$JNI_DIR"/libggml-base.so
-cp -f "$BUILD_DIR"/bin/libggml-cpu-*.so "$JNI_DIR"/
+cp -f "$BUILD_DIR"/bin/libggml-cpu.so. "$JNI_DIR"/libggml-cpu.so
 cp -f "$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI_DIR"/
 
 # CMake emits SONAME/DT_NEEDED with a trailing dot when VERSION is empty. Android
@@ -86,7 +91,7 @@ import sys
 jni = Path(sys.argv[1])
 for library in jni.glob('*.so*'):
     data = library.read_bytes()
-    for name in ('libllama.so', 'libggml.so', 'libggml-base.so'):
+    for name in ('libllama.so', 'libggml.so', 'libggml-base.so', 'libggml-cpu.so'):
         data = data.replace((name + '.').encode() + b'\0', name.encode() + b'\0\0')
     library.write_bytes(data)
 PY

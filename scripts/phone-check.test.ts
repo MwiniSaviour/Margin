@@ -86,11 +86,13 @@ describe("llama.cpp JNI build", () => {
   });
 
   it("configures every required CMake flag in both the script and the CMake project", () => {
-    const flags = ["BUILD_SHARED_LIBS=ON", "GGML_NATIVE=OFF", "GGML_BACKEND_DL=ON",
-      "GGML_CPU_ALL_VARIANTS=ON", "GGML_OPENMP=OFF", "LLAMA_BUILD_COMMON=OFF"];
+    const flags = ["BUILD_SHARED_LIBS=ON", "GGML_NATIVE=OFF", "GGML_BACKEND_DL=OFF",
+      "GGML_CPU_ALL_VARIANTS=OFF", "GGML_OPENMP=OFF", "LLAMA_BUILD_COMMON=OFF",
+      "GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16"];
     for (const flag of flags) {
       expect(script()).toContain(`-D${flag}`);
-      expect(cmake()).toContain(flag.replace("=", " "));
+      const setting = `GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16"`;
+      expect(cmake()).toContain(flag.startsWith("GGML_CPU_ARM_ARCH=") ? setting : flag.replace("=", " "));
     }
     expect(script()).toContain("-DANDROID_ABI=arm64-v8a");
     expect(script()).toContain("-DANDROID_STL=c++_shared");
@@ -125,7 +127,7 @@ describe("llama.cpp JNI build", () => {
   it("uses document context and measured decode rate for GGUF/MTP decisions", () => {
     const source = pluginSource();
     const llama = source.slice(source.indexOf("fun llamaAsk("), source.indexOf("fun cancel(call: PluginCall)"));
-    expect(llama).toContain("val prompt = promptFrom(document, messages)");
+    expect(llama).toContain("val prompt = templated ?: promptFrom(document, messages)");
     expect(llama).not.toContain("getString(\"question\")");
     const prepare = source.slice(source.indexOf("fun prepare("), source.indexOf("fun ask(modelPath"));
     expect(prepare).toContain("offResult.decodeTokensPerSecond > result.decodeTokensPerSecond");
@@ -237,7 +239,7 @@ describe("LiteRT prepare freshness and probe diagnostics", () => {
     const block = status();
     expect(block).toContain("sessions.needsPrepare(chosen.path)");
     expect(block).toContain(".put(\"needsPrepare\", needsPrepare)");
-    expect(block).toContain(".put(\"prepared\", chosen != null && !needsPrepare)");
+    expect(block).toContain(".put(\"prepared\", chosen != null && (isGguf || !needsPrepare))");
   });
 
   it("exposes a native offlineEnsure that prepares through the single-thread executor", () => {
@@ -285,7 +287,7 @@ describe("LiteRT prepare freshness and probe diagnostics", () => {
     const block = source.slice(source.indexOf("fun ask(call: PluginCall)"), source.indexOf("fun llamaAsk("));
     expect(block).toContain("call.getInt(\"contextTokens\") ?: ModelSessionManager.MAX_NUM_TOKENS");
     expect(block).toContain("ModelSessionManager.MIN_CONTEXT_TOKENS..ModelSessionManager.MAX_CONTEXT_TOKENS");
-    expect(block).toContain("sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens)");
+    expect(block).toContain("sessions.ask(found.path, prompt, contextTokens, maxOutputTokens)");
   });
 });
 
@@ -348,7 +350,7 @@ describe("LiteRT thinking, output budget and crash safety", () => {
     const plugin = between("fun ask(call: PluginCall)", "fun llamaAsk(");
     expect(plugin).toContain('call.getInt("maxOutputTokens") ?: ModelSessionManager.DEFAULT_MAX_OUTPUT_TOKENS');
     expect(plugin).toContain("coerceIn(ModelSessionManager.MIN_MAX_OUTPUT_TOKENS, ModelSessionManager.MAX_MAX_OUTPUT_TOKENS)");
-    expect(plugin).toContain("sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens)");
+    expect(plugin).toContain("sessions.ask(found.path, prompt, contextTokens, maxOutputTokens)");
     const manager = between("fun ask(\n", "fun describe(");
     expect(manager).toContain("maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS");
     expect(source()).toContain("MIN_MAX_OUTPUT_TOKENS = 32");

@@ -45,6 +45,7 @@ export const MOBILE_HISTORY_TURN_CHARS = 1_200;
 export const MOBILE_CONTEXT_CHARS = 4_000;
 export const MOBILE_IDLE_UNLOAD_MS = 60_000;
 export const PHONE_CONTEXT_TOKENS = 2048;
+export const PHONE_MAX_OUTPUT_TOKENS = 2048;
 
 type AskRequest = Parameters<StudyGuideAi["ask"]>[0];
 
@@ -178,12 +179,12 @@ export interface MobilePlugin {
   cancel(id: string): Promise<boolean>;
   unload?(): Promise<boolean>;
   pickModel?(): Promise<MobilePluginStatus>;
-  selectModel?(path: string): Promise<MobilePluginStatus>;
+  selectModel?(request: { path: string }): Promise<MobilePluginStatus>;
   llamaAsk?(request: Record<string, unknown>): Promise<{ ok: boolean; engine?: string; error?: string }>;
-  hfSearch?(query: string, maxBytes: number): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
-  hfModel?(id: string): Promise<HfPhoneFile>;
+  hfSearch?(request: { query: string; maxBytes: number }): Promise<{ ok: boolean; models?: HfPhoneModel[]; error?: string; failedLookups?: number }>;
+  hfModel?(request: { id: string }): Promise<HfPhoneFile>;
   download?(request: PhoneDownloadRequest): Promise<MobilePluginStatus>;
-  remove?(path: string): Promise<boolean>;
+  remove?(request: { path: string }): Promise<boolean>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
   addListener(name: "aiEvent" | "downloadProgress", callback: (event: AiEvent | { percent: number }) => void): Promise<{ remove(): void }>;
   speech?(request: { text: string; model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
@@ -194,7 +195,7 @@ export interface MobilePlugin {
   pauseReading?(): Promise<ReadingActionResult>;
   resumeReading?(): Promise<ReadingActionResult>;
   stopReading?(): Promise<ReadingActionResult>;
-  setReadingRate?(rate: number): Promise<ReadingActionResult>;
+  setReadingRate?(request: { rate: number }): Promise<ReadingActionResult>;
 }
 
 export interface ReadingActionResult { ok: boolean; error?: string }
@@ -251,7 +252,12 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     localStatus: async endpoints => runtimeStatuses(await plugin.localStatus(endpoints)),
     offlineCatalog: async () => {
       let installed: PhoneRuntimeModel[] = [];
-      try { installed = (await plugin.status())?.models ?? []; }
+      let active = "";
+      try {
+        const status = await plugin.status();
+        installed = status?.models ?? [];
+        active = status?.active ?? "";
+      }
       catch { /* A bridge that is not ready yet simply has no installed models. */ }
       const catalog = PHONE_DOWNLOAD_MODELS.map(model => ({
         id: model.id,
@@ -260,7 +266,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         contextTokens: 4096,
         description: "Downloads once, then runs fully offline on this phone.",
         installed: installed.some(entry => /qwen3-0\.6b/i.test(entry.path ?? entry.name) && /\.litertlm$/i.test(entry.path ?? "")),
-        selected: false,
+        selected: !!active && /qwen3-0\.6b/i.test(active) && /\.litertlm$/i.test(active) && /qwen3-0\.6b/i.test(model.id),
       }));
       const seen = new Set(catalog.map(model => model.id));
       for (const model of installed) {
@@ -275,7 +281,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
           contextTokens: gguf ? PHONE_CONTEXT_TOKENS : 4096,
           description: gguf ? "GGUF · runs on the built-in llama.cpp engine." : "Already on this phone.",
           installed: true,
-          selected: false,
+          selected: !!active && (active === id || active === (model.path ?? "") || active === (model.name ?? "")),
         });
       }
       return catalog;
@@ -283,7 +289,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     offlineSelect: async id => {
       if (!plugin.selectModel) return { ok: true };
       try {
-        await plugin.selectModel(id);
+        await plugin.selectModel({ path: id });
         return { ok: true };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : "That model couldn't be selected." };
@@ -296,8 +302,10 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
           const result = await plugin.offlineEnsure();
           if (!result.ok) return { ok: false, error: result.error || "The phone AI runtime is not ready yet." };
           return { ok: true };
-        } catch {
-          return { ok: false, error: "The phone AI runtime is not ready yet." };
+        } catch (error) {
+          const firstLine = (error instanceof Error ? error.message : "").split("\n")[0].trim();
+          const message = firstLine.replace(/^(?:[\w$.]+(?:Exception|Error):\s*)+/, "").trim();
+          return { ok: false, error: message || "The phone AI runtime is not ready yet." };
         }
       }
       try {
@@ -349,7 +357,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
         const status = await plugin.status();
         const chosen = status?.models?.[0];
         if (!chosen) return { ok: true };
-        return { ok: await plugin.remove(chosen.path ?? chosen.name ?? "") };
+        return { ok: await plugin.remove({ path: chosen.path ?? chosen.name ?? "" }) };
       } catch {
         return { ok: false, error: "The model could not be removed." };
       }
@@ -382,7 +390,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
       const trimmed = query?.trim() ?? "";
       const search = !trimmed || trimmed.toLowerCase() === "chat" ? "qwen" : trimmed;
       try {
-        const result = await plugin.hfSearch(search, Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000);
+        const result = await plugin.hfSearch({ query: search, maxBytes: Number(maxBytes) > 0 ? maxBytes! : 4_000_000_000 });
         if (!result.ok) return { ok: false, error: result.error || "Model browsing failed." };
         const failedLookups = Number(result.failedLookups) || 0;
         return {
@@ -402,7 +410,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     hfPull: async (id) => {
       if (!plugin.hfModel || !plugin.download) return { ok: false, error: "Model downloads are unavailable here." };
       try {
-        const file = await plugin.hfModel(id);
+        const file = await plugin.hfModel({ id });
         if (!file.ok) return { ok: false, error: file.error || "That model could not be resolved." };
         downloadId = id;
         downloadBytes = file.bytes;
@@ -424,7 +432,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     pauseReading: plugin.pauseReading ? () => plugin.pauseReading!() : undefined,
     resumeReading: plugin.resumeReading ? () => plugin.resumeReading!() : undefined,
     stopReading: plugin.stopReading ? () => plugin.stopReading!() : undefined,
-    setReadingRate: plugin.setReadingRate ? rate => plugin.setReadingRate!(rate) : undefined,
+    setReadingRate: plugin.setReadingRate ? rate => plugin.setReadingRate!({ rate }) : undefined,
     ask: request => {
       cancelIdleUnload();
       if (plugin.llamaAsk && /\.gguf$/i.test(request.model)) {
@@ -437,7 +445,7 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
           messages: capped.messages,
           nCtx: PHONE_CONTEXT_TOKENS,
           threads: Math.max(2, Math.min(6, navigator.hardwareConcurrency || 4)),
-          maxTokens: request.maxOutputTokens ?? 2048,
+          maxTokens: Math.max(1, Math.min(request.maxOutputTokens ?? PHONE_MAX_OUTPUT_TOKENS, PHONE_MAX_OUTPUT_TOKENS)),
           moeCacheBytes: 0,
         };
         return plugin.llamaAsk(llamaRequest).then(result => {

@@ -42,6 +42,16 @@ object LlamaParams {
 }
 
 class LlamaEngine {
+    companion object {
+        @Volatile
+        var logSink: ((String) -> Unit)? = null
+
+        @JvmStatic
+        fun nativeLog(line: String) {
+            logSink?.invoke(line)
+        }
+    }
+
     interface Callback {
         fun onDelta(text: String)
         fun onDone()
@@ -66,8 +76,11 @@ class LlamaEngine {
         val context = LlamaParams.context(nCtx)
         val count = LlamaParams.threads(threads)
         require(moeCacheBytes >= 0) { "The expert cache must not be negative." }
+        logSink?.invoke("llama open loadLibrary start")
         System.loadLibrary("studyguide_llama_jni")
+        logSink?.invoke("llama open nativeOpen start")
         val opened = nativeOpen(path, context, count, moeCacheBytes)
+        logSink?.invoke("llama open nativeOpen done handle=$opened")
         check(opened > 0L) { "The GGUF model could not be opened." }
         handle = opened
         this.modelPath = path

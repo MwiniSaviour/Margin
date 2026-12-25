@@ -112,7 +112,7 @@ class ModelStore(private val context: Context) {
                 if (sha.length == 64 && json.optLong("size", -1) == size && json.optLong("modified", -1) == modified) return sha
             } catch (_: Exception) { }
         }
-        val digest = checksum(file)
+        val digest = try { checksum(file) } catch (_: Throwable) { return "" }
         digestPrefs.edit().putString(digestKey(file), JSONObject()
             .put("sha256", digest).put("size", size).put("modified", modified).toString()).apply()
         return digest
@@ -240,6 +240,10 @@ class ModelSessionManager(private val context: Context, private val store: Model
         const val MEMORY_PREFLIGHT_ERROR = "Not enough free memory for a larger paper. Close other apps and try again."
     }
 
+    var logger: ((String) -> Unit)? = null
+
+    private fun log(line: String) { logger?.invoke(line) }
+
     private val engineLock = Any()
     private val prefs = context.getSharedPreferences("studyguide-litert", Context.MODE_PRIVATE)
     private var engine: Engine? = null
@@ -263,7 +267,12 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private val cpuThreads: Int
         get() = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
 
-    private fun backend(path: String) = prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
+    // Accelerators are opt-in: a bad GPU/NPU driver aborts the process inside LiteRT,
+    // which no try/catch can recover from, so the default path stays on the CPU.
+    private fun acceleratorsAllowed() = prefs.getBoolean("allowAccelerators", false)
+
+    private fun backend(path: String): String =
+        if (!acceleratorsAllowed()) "cpu" else prefs.getString("backend:${key(path)}", "cpu") ?: "cpu"
 
     fun decodeTokensPerSecond(path: String): Double? =
         prefs.getFloat("decodeTps:${key(path)}", 0f).takeIf { it > 0 }?.toDouble()
@@ -359,15 +368,18 @@ class ModelSessionManager(private val context: Context, private val store: Model
             null,
             SpeculativeDecodingConfig(mode),
         )
+        log("litert init start backend=$backend vision=$vision mode=$mode ctx=$contextTokens path=$path")
         val started = System.nanoTime()
         val created = Engine(config)
         try {
             created.initialize()
         } catch (error: Throwable) {
+            log("litert init failed ${error.message}")
             closeQuietly(created)
             throw error
         }
         engineInitMillis = (System.nanoTime() - started) / 1_000_000
+        log("litert init done backend=$backend ms=$engineInitMillis")
         return created
     }
 
@@ -403,6 +415,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     @OptIn(ExperimentalApi::class)
     private fun probe(current: Engine, backend: String): ProbeResult = try {
+        log("litert probe start backend=$backend")
         val conversation = current.createConversation(ConversationConfig(
             maxOutputToken = 32,
             thinkingConfig = ThinkingConfig(enableThinking = false),
@@ -478,6 +491,7 @@ class ModelSessionManager(private val context: Context, private val store: Model
     private fun open(path: String, vision: Boolean = false, contextTokens: Int = MAX_NUM_TOKENS): Engine = synchronized(engineLock) {
         val chosen = backend(path)
         val bounded = contextTokens.coerceIn(MIN_CONTEXT_TOKENS, MAX_CONTEXT_TOKENS)
+        log("litert open path=$path backend=$chosen vision=$vision ctx=$bounded active=$activePath/$activeBackend")
         checkMemoryForContext(bounded)
         if (activePath != path || activeBackend != chosen || activeContextTokens != bounded || engine == null) {
             try {
@@ -490,7 +504,9 @@ class ModelSessionManager(private val context: Context, private val store: Model
                 activePath = path
                 activeBackend = chosen
                 activeContextTokens = bounded
+                log("litert open ready backend=$chosen")
             } catch (error: Throwable) {
+                log("litert open failed ${error.message}")
                 recoverFromMemoryError(error)
                 throw error
             }
@@ -500,10 +516,10 @@ class ModelSessionManager(private val context: Context, private val store: Model
 
     fun prepare(path: String, requested: String = "auto"): JSObject {
         val candidates = when (requested) {
-            "gpu" -> listOf("gpu", "cpu")
-            "npu" -> listOf("npu", "cpu")
+            "gpu" -> if (acceleratorsAllowed()) listOf("gpu", "cpu") else listOf("cpu")
+            "npu" -> if (acceleratorsAllowed()) listOf("npu", "cpu") else listOf("cpu")
             "cpu" -> listOf("cpu")
-            else -> listOf("gpu", "npu", "cpu")
+            else -> if (acceleratorsAllowed()) listOf("gpu", "npu", "cpu") else listOf("cpu")
         }
         val failures = JSONArray()
         val sha = modelSha(path)
@@ -602,30 +618,40 @@ class ModelSessionManager(private val context: Context, private val store: Model
             .coerceIn(MIN_MAX_OUTPUT_TOKENS, MAX_MAX_OUTPUT_TOKENS)
             .coerceAtMost((boundedContext - 256).coerceAtLeast(MIN_MAX_OUTPUT_TOKENS))
         try {
-            val conversation = open(modelPath, false, boundedContext).createConversation(ConversationConfig(
+            log("litert ask open")
+            val opened = open(modelPath, false, boundedContext)
+            log("litert ask engine ready")
+            val conversation = opened.createConversation(ConversationConfig(
                 maxOutputToken = boundedOutput,
                 thinkingConfig = ThinkingConfig(enableThinking = false),
             ))
+            log("litert ask conversation ready")
             turn.set(conversation)
             conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
+                private var first = true
                 override fun onMessage(message: Message) {
                     val text = message.toString()
+                    if (first && text.isNotEmpty()) { first = false; log("litert first token ${text.length} chars") }
                     if (text.isNotEmpty()) emit(text, false)
                 }
                 override fun onDone() {
+                    log("litert done")
                     captureBenchmark(conversation)
                     emit("", true)
                     turn.compareAndSet(conversation, null)
                     conversation.close()
                 }
                 override fun onError(error: Throwable) {
+                    log("litert callback error ${error.message}")
                     recoverFromMemoryError(error)
                     emit("error: ${errorText(error)}", true)
                     turn.compareAndSet(conversation, null)
                     conversation.close()
                 }
             })
+            log("litert send returned")
         } catch (error: Throwable) {
+            log("litert ask failed ${error.message}")
             recoverFromMemoryError(error)
             emit("error: ${errorText(error)}", true)
         }
@@ -774,8 +800,15 @@ class StudyGuideAiPlugin : Plugin() {
     private val executor = Executors.newSingleThreadExecutor()
     private val statusExecutor = Executors.newSingleThreadExecutor()
     private val store by lazy { ModelStore(context.applicationContext) }
-    private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
-    private val llama by lazy { LlamaEngine() }
+    private val sessions by lazy {
+        ModelSessionManager(context.applicationContext, store).also { manager ->
+            manager.logger = { line -> llamaLog(line) }
+        }
+    }
+    private val llama by lazy {
+        LlamaEngine.logSink = { line -> llamaLog(line) }
+        LlamaEngine()
+    }
     private val selectionPrefs by lazy {
         context.getSharedPreferences("studyguide-selected-model", Context.MODE_PRIVATE)
     }
@@ -889,6 +922,7 @@ class StudyGuideAiPlugin : Plugin() {
         val available = info.availMem
         val selected = selectedModelPath()
         val chosen = installed.firstOrNull { it.path == selected }
+            ?: installed.firstOrNull { it.path.endsWith(".gguf", ignoreCase = true) }
             ?: installed.firstOrNull { it.path == sessions.active() }
             ?: installed.firstOrNull()
         val isGguf = chosen?.path?.endsWith(".gguf", ignoreCase = true) == true
@@ -1144,9 +1178,11 @@ class StudyGuideAiPlugin : Plugin() {
     @PluginMethod
     fun selectModel(call: PluginCall) = postStatus(call) {
         val path = call.getString("path") ?: throw IllegalArgumentException("A model path is required.")
+        llamaLog("select requested path=$path models=${sessions.models().map { it.path }}")
         val found = sessions.models().firstOrNull { it.path == path }
             ?: throw IllegalArgumentException("That model is not on this device.")
         selectionPrefs.edit().putString("path", found.path).apply()
+        llamaLog("select wrote=${selectedModelPath()}")
         statusObject()
     }
 
@@ -1154,16 +1190,20 @@ class StudyGuideAiPlugin : Plugin() {
     fun offlineEnsure(call: PluginCall) = post(call) {
         val path = call.getString("path")?.takeIf { it.isNotEmpty() }
             ?: selectedModelPath().takeIf { it.isNotEmpty() }
+            ?: sessions.models().firstOrNull { it.path.endsWith(".gguf", ignoreCase = true) }?.path
             ?: sessions.models().firstOrNull()?.path
             ?: throw IllegalArgumentException("Download a model in Models to use Ask AI offline.")
+        llamaLog("ensure path=$path selected=${selectedModelPath()} models=${sessions.models().map { it.path }}")
         if (sessions.models().none { it.path == path }) {
             throw IllegalArgumentException("That model is not on this device.")
         }
         if (path.endsWith(".gguf", ignoreCase = true)) {
             synchronized(llama) {
                 if (!llama.isOpenFor(path)) {
+                    llamaLog("ensure gguf open start $path")
                     llama.open(path, ModelSessionManager.MAX_NUM_TOKENS,
                         Runtime.getRuntime().availableProcessors().coerceIn(1, 4), 0L)
+                    llamaLog("ensure gguf open done")
                 }
             }
             statusObject()
@@ -1205,6 +1245,7 @@ class StudyGuideAiPlugin : Plugin() {
             return
         }
         executor.execute {
+            llamaLog("import start count=${uris.size}")
             val imported = JSArray()
             val errors = ArrayList<String>()
             var prepared = false
@@ -1223,6 +1264,7 @@ class StudyGuideAiPlugin : Plugin() {
                     if (!(name.endsWith(".gguf", true) || name.endsWith(".litertlm", true))) {
                         throw IllegalArgumentException("Choose a .gguf or .litertlm model file.")
                     }
+                    llamaLog("import copy start $name")
                     val folder = File(context.filesDir, "models").apply { mkdirs() }
                     val target = File(folder, name)
                     val temp = File(target.absolutePath + ".part")
@@ -1239,6 +1281,7 @@ class StudyGuideAiPlugin : Plugin() {
                         }
                     } }
                     val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                    llamaLog("import copy done $name bytes=${temp.length()}")
                     if (!temp.renameTo(target)) { temp.delete(); throw IllegalStateException("Could not save the model.") }
                     val paramsB = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE)
                         .find(name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.6
@@ -1246,19 +1289,21 @@ class StudyGuideAiPlugin : Plugin() {
                         .put("paramsB", paramsB).put("quant", quantFromName(name)).put("sha256", sha)
                     File(target.absolutePath + ".json").writeText(sidecar.toString())
                     store.rememberDigest(target.absolutePath, sha)
-                    if (!name.endsWith(".gguf", ignoreCase = true)) {
-                        val prep = sessions.prepare(target.absolutePath)
-                        if (prep.optBoolean("ok", true)) prepared = true
-                    }
+                    // Loading is deferred until the model is selected: a LiteRT prepare here
+                    // can abort the process before the import finishes.
+                    llamaLog("import model ready $name")
                     sessions.models().firstOrNull { it.path == target.absolutePath }?.let { imported.put(it.toJson()) }
-                } catch (error: Exception) {
+                } catch (error: Throwable) {
+                    llamaLog("import failed ${error.message}")
                     errors.add("${uri.lastPathSegment ?: "model"}: ${error.message ?: "could not import"}")
                 }
             }
+            llamaLog("import done models=${imported.length()} errors=${errors.size}")
             if (imported.length() == 0) {
                 activity?.runOnUiThread { call.reject(errors.firstOrNull() ?: "The model could not be imported.") }
             } else {
                 activity?.runOnUiThread {
+                    llamaLog("import resolve")
                     call.resolve(statusObject().put("imported", imported).put("prepared", prepared)
                         .put("errors", errors.joinToString("; ")))
                 }
@@ -1300,11 +1345,13 @@ class StudyGuideAiPlugin : Plugin() {
             .coerceIn(ModelSessionManager.MIN_MAX_OUTPUT_TOKENS, ModelSessionManager.MAX_MAX_OUTPUT_TOKENS)
         val document = call.getObject("document") ?: JSObject()
         val messages = call.getArray("messages") ?: JSArray()
+        val isQwen3 = found.name.contains("qwen3", true) || found.path.contains("qwen3", true)
+        val prompt = promptFrom(document, messages) + if (isQwen3) "\n\n/no_think" else ""
         executor.execute {
             try {
                 llamaLog("litert start path=${found.path} ctx=$contextTokens max=$maxOutputTokens")
                 call.resolve(JSObject().put("ok", true))
-                sessions.ask(found.path, promptFrom(document, messages), contextTokens, maxOutputTokens) { text, done ->
+                sessions.ask(found.path, prompt, contextTokens, maxOutputTokens) { text, done ->
                     when {
                         !done -> emit(id, "delta", text)
                         text.startsWith("error: ") -> emit(id, "error", message = text.removePrefix("error: "))
@@ -1335,7 +1382,8 @@ class StudyGuideAiPlugin : Plugin() {
         val messages = call.getArray("messages") ?: JSArray()
         val nCtx = (call.getInt("nCtx") ?: 2048).coerceAtMost(ModelSessionManager.MAX_NUM_TOKENS)
         val threads = call.getInt("threads") ?: Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
-        val maxTokens = call.getInt("maxTokens") ?: 2048
+        val maxTokens = (call.getInt("maxTokens") ?: LlamaParams.MAX_TOKENS)
+            .coerceIn(1, LlamaParams.MAX_TOKENS)
         val moeCacheBytes = call.getLong("moeCacheBytes") ?: 0L
         llamaLog("llamaAsk path=$ggufPath name=${installed.name} quant=$quant ctx=$nCtx threads=$threads max=$maxTokens")
         executor.execute {

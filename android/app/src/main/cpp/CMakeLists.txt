@@ -9,9 +9,13 @@ endif()
 
 set(BUILD_SHARED_LIBS ON CACHE BOOL "Build shared libraries" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
-set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
-set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+# Android packages native libs inside the APK (extractNativeLibs=false), so the
+# dynamic backend loader cannot discover libggml-cpu-*.so. Link the CPU backend
+# statically instead (libggml.so -> libggml-cpu.so DT_NEEDED).
+set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ALL_VARIANTS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
 set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -21,7 +25,7 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${LLAMA_CPP_SOURCE}" "${CMAKE_BINARY_DIR}/llama.cpp")
 
 # Android extracts only lib*.so from an APK; versioned sonames such as libllama.so.1 are not installed.
-foreach(target llama ggml ggml-base)
+foreach(target llama ggml ggml-base ggml-cpu)
     if(TARGET ${target})
         set_target_properties(${target} PROPERTIES VERSION "" SOVERSION "")
     endif()

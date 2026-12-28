@@ -18,6 +18,16 @@ describe("phone download catalog", () => {
   it("falls back to the smallest model for an unknown id", () => {
     expect(phoneDownloadModel("missing").id).toBe(PHONE_DOWNLOAD_MODELS[0].id);
   });
+
+  it("pins the official litert-community Qwen3-0.6B bundle", () => {
+    const model = phoneDownloadModel("qwen3-0.6b-litert");
+    expect(model.url).toBe(
+      "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm",
+    );
+    expect(model.sha256).toBe("c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108");
+    expect(model.bytes).toBe(613_722_264);
+    expect(model.quant).toBe("Q8");
+  });
 });
 
 describe("phone model detection", () => {

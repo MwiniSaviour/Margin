@@ -1,10 +1,12 @@
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
 import type { CourseTreeNode, StudyCourse, StudyDocument } from "./study";
 import { addFolder, deleteFolder, fileDocumentIds, folderPaths, moveFile, renameFolder } from "./courseTree";
+import { useOutsideClose } from "./useOutsideClose";
 
 interface Props {
   course: StudyCourse;
+  currentDocumentId?: string;
   onOpenDocument: (document: StudyDocument) => void;
   onRemoveDocument: (id: string) => void;
   onUpdate: (update: (course: StudyCourse) => StudyCourse) => void;
@@ -21,14 +23,17 @@ function NewFolder({ onAdd }: { onAdd: (name: string) => void }) {
   </form>;
 }
 
-export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUpdate, onAddFiles }: Props) {
+export function CourseOrganizer({ course, currentDocumentId, onOpenDocument, onRemoveDocument, onUpdate, onAddFiles }: Props) {
   const tree = treeOf(course);
   const grouped = fileDocumentIds(tree);
   const [addingTo, setAddingTo] = useState<string | null | undefined>(undefined);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(() => new Set(folderPaths(tree).map(folder => folder.id)));
   const documents = new Map(course.documents.map(document => [document.id, document]));
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useOutsideClose(confirmRef, confirmingId !== null, () => setConfirmingId(null));
 
   const updateTree = (next: CourseTreeNode[]) => onUpdate(current => ({ ...current, folder: { name: current.folder?.name ?? current.name, tree: next } }));
   const toggle = (id: string) => setOpen(current => {
@@ -77,21 +82,38 @@ export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUp
     </div>;
   };
 
-  const renderFile = (id: string, name: string, path: string, depth: number) => (
-    <div className="library-document-item library-tree-file" key={`${id}-${path}`} draggable
+  const renderFile = (id: string, name: string, path: string, depth: number) => {
+    if (!documents.has(id)) return null;
+    const isCurrent = currentDocumentId === id;
+    const confirming = confirmingId === id;
+    return <div className={`library-document-item library-tree-file${isCurrent ? " current" : ""}${confirming ? " confirming" : ""}`}
+      key={`${id}-${path}`} draggable={!confirming}
       onDragStart={event => event.dataTransfer.setData("text/course-document", id)}
       style={{ paddingLeft: 8 + depth * 14, "--depth": depth } as CSSProperties}>
-      <button className="library-document-row" title={path} onClick={() => {
-        const document = documents.get(id);
-        if (document) onOpenDocument(document);
-      }}>
+      <button className={`library-document-row${isCurrent ? " current" : ""}`} title={path}
+        aria-current={isCurrent ? "true" : undefined} onClick={() => {
+          const document = documents.get(id);
+          if (document) onOpenDocument(document);
+        }}>
         <Icon name="file" size={14} />
         <span title={name}>{name}</span>
       </button>
       <button className="library-icon-button" title={`Remove ${name}`} aria-label={`Remove ${name}`}
-        onClick={() => onRemoveDocument(id)}><Icon name="close" size={13} /></button>
-    </div>
-  );
+        onPointerDown={event => event.stopPropagation()}
+        onMouseDown={event => event.stopPropagation()}
+        onClick={event => { event.stopPropagation(); setConfirmingId(confirming ? null : id); }}>
+        <Icon name="close" size={13} />
+      </button>
+      {confirming && <div className="library-confirm-popover" ref={confirmRef}
+        role="alertdialog" aria-label={`Remove ${name}?`}>
+        <span title={name}>Remove “{name}”?</span>
+        <div className="library-confirm-actions">
+          <button type="button" className="link small" onClick={() => setConfirmingId(null)}>Cancel</button>
+          <button type="button" className="btn primary" onClick={() => { setConfirmingId(null); onRemoveDocument(id); }}>Remove</button>
+        </div>
+      </div>}
+    </div>;
+  };
 
   return <div className="library-organizer"
     onDragOver={event => event.preventDefault()}

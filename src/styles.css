@@ -2328,6 +2328,59 @@ button.library-document-row:hover {
 .library-document-row.unavailable {
   opacity: 0.55;
 }
+.library-tree-file.current {
+  background: #ffffff;
+  color: #111111;
+  border-radius: 6px;
+}
+.library-tree-file.current .library-document-row,
+.library-tree-file.current .library-icon-button {
+  color: #111111;
+}
+.library-tree-file.current .library-document-row:hover {
+  color: #111111;
+  background: transparent;
+}
+.library-tree-file.current .library-icon-button:hover {
+  color: #111111;
+  background: #ececec;
+}
+.library-tree-file.confirming {
+  flex-wrap: wrap;
+}
+.library-confirm-popover {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 4px 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  font-size: 11.5px;
+}
+.library-confirm-popover > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.library-confirm-popover .btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+}
 .library-add-recent {
   gap: 8px;
   margin-top: 5px;

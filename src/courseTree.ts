@@ -61,6 +61,13 @@ export function deleteFolder(nodes: CourseTreeNode[], id: string): CourseTreeNod
   return [...remove(clone(nodes)), ...rescued(target.children)];
 }
 
+export function removeDocument(nodes: CourseTreeNode[], documentId: string): CourseTreeNode[] {
+  const remove = (items: CourseTreeNode[]): CourseTreeNode[] => items
+    .filter(node => node.kind !== "file" || node.documentId !== documentId)
+    .map(node => node.kind === "folder" ? { ...node, children: remove(node.children) } : node);
+  return remove(clone(nodes));
+}
+
 export function moveFile(nodes: CourseTreeNode[], documentId: string, targetId: string | null): CourseTreeNode[] {
   const target = targetId ? folderPaths(nodes).find(item => item.id === targetId) : null;
   const documents = (items: CourseTreeNode[]): StudyDocument[] => items.flatMap(node => node.kind === "file"

@@ -256,6 +256,39 @@ describe("library home page", () => {
     expect(container.textContent).toContain("Enter a course name first");
   });
 
+  it("imports files picked while creating a course", async () => {
+    const onImportToCourse = vi.fn();
+    const imported = new Promise<void>(resolve => { onImportToCourse.mockImplementation(() => resolve()); });
+    await mount({ onImportToCourse });
+    const create = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Create course");
+    await act(async () => { (create as HTMLButtonElement).click(); });
+    const name = container.querySelector("#new-course-name") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(name, "Biology");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const filesButton = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Files") as HTMLButtonElement;
+    const fileInput = container.querySelector('.create-course-form input[type="file"]') as HTMLInputElement;
+    const picked = [new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })];
+    const click = vi.spyOn(fileInput, "click").mockImplementation(() => {
+      Object.defineProperty(fileInput, "files", { value: picked, configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      filesButton.click();
+      await imported;
+    });
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(onImportToCourse).toHaveBeenCalledTimes(1);
+    expect(onImportToCourse).toHaveBeenCalledWith(expect.any(String), picked);
+    click.mockRestore();
+    const createdId = onImportToCourse.mock.calls[0][0] as string;
+    await act(async () => {
+      await updateStudyWorkspace(current => ({ ...current, courses: current.courses.filter(course => course.id !== createdId) }));
+    });
+  });
+
   it("opens the My Course page with the course grid", async () => {
     await mount();
     const button = [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === "My Course");

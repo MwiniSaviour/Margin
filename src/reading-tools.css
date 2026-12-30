@@ -2131,6 +2131,17 @@
 .study-course-title > svg:nth-child(2) { flex: none; color: var(--accent-text); }
 .study-course-title span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .study-course-title small { color: var(--text-3); font-size: 11px; }
+.study-course.active { background: transparent; }
+.study-course.active > .study-course-title {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #111111;
+}
+.study-course.active > .study-course-title > svg:first-child,
+.study-course.active > .study-course-title > svg:nth-child(2),
+.study-course.active > .study-course-title small {
+  color: #111111;
+}
 .study-course-documents { display: grid; gap: 2px; padding: 3px 4px 8px 26px; }
 .study-course-document { display: flex; width: 100%; max-width: 100%; min-width: 0; align-items: center; overflow: hidden; border-radius: 6px; }
 .study-course-document.current { background: var(--accent-soft); }

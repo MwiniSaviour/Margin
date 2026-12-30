@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CourseOrganizer } from "./CourseOrganizer";
 import { Icon } from "./icons";
 import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type StudyCourse, type StudyDocument } from "./study";
 import type { FolderNode, FolderSelection } from "./folderImport";
 import { FolderReview } from "./CourseExplorer";
+import { removeDocument as removeDocumentFromTree } from "./courseTree";
 import { useOutsideClose } from "./useOutsideClose";
 
 function fileIds(nodes: FolderNode[]): string[] {
@@ -41,6 +42,10 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderError, setFolderError] = useState("");
+  const currentCourseId = useMemo(
+    () => courses.find(course => course.documents.some(document => document.id === currentDocument.id))?.id ?? "",
+    [courses, currentDocument.id],
+  );
 
   const refresh = async () => {
     setLoading(true);
@@ -65,8 +70,14 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   }, []);
 
   useEffect(() => {
-    onCourseChange(courses.find(course => course.id === selectedId) ?? null);
-  }, [courses, selectedId, onCourseChange]);
+    if (!currentCourseId) return;
+    setExpanded(list => list.includes(currentCourseId) ? list : [...list, currentCourseId]);
+  }, [currentCourseId]);
+
+  useEffect(() => {
+    const focusId = currentCourseId || selectedId;
+    onCourseChange(courses.find(course => course.id === focusId) ?? null);
+  }, [courses, selectedId, currentCourseId, onCourseChange]);
 
   const save = async (update: (current: StudyCourse[]) => StudyCourse[]) => {
     setError("");
@@ -199,8 +210,9 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
         ) : courses.map(course => {
           const isExpanded = expanded.includes(course.id);
           const reviewing = pendingFolder?.courseId === course.id ? pendingFolder.selection : null;
+          const active = currentCourseId === course.id;
           return (
-            <section className={`study-course ${selectedId === course.id ? "selected" : ""}`} key={course.id}>
+            <section className={`study-course${selectedId === course.id ? " selected" : ""}${active ? " active" : ""}`} key={course.id}>
               <button className="study-course-title" aria-expanded={isExpanded} onClick={() => {
                 setSelectedId(course.id);
                 setExpanded(list => isExpanded ? list.filter(id => id !== course.id) : [...list, course.id]);
@@ -223,9 +235,15 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                     {folderError && <p className="study-library-error" role="alert">{folderError}</p>}
                   </>}
                   {!reviewing && <CourseOrganizer course={course}
+                    currentDocumentId={active ? currentDocument.id : undefined}
                     onOpenDocument={openDocument}
                     onRemoveDocument={documentId => void save(list => list.map(item => item.id === course.id
-                      ? { ...item, documents: item.documents.filter(file => file.id !== documentId) } : item))}
+                      ? {
+                          ...item,
+                          documents: item.documents.filter(file => file.id !== documentId),
+                          ...(item.folder ? { folder: { ...item.folder, tree: removeDocumentFromTree(item.folder.tree, documentId) } } : {}),
+                        }
+                      : item))}
                     onUpdate={update => void save(list => list.map(item => item.id === course.id ? update(item) : item))} />}
                   {(course.links ?? []).map(link => (
                     <div className="study-course-document study-course-link" key={link.id}>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecent, listRecent, type RecentFile } from "./recent";
 import { CourseOrganizer } from "./CourseOrganizer";
+import { removeDocument as removeDocumentFromTree } from "./courseTree";
 import { FolderReview } from "./CourseExplorer";
 import { droppedFolderSelection, folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
@@ -108,7 +109,7 @@ interface Props {
   onOpenUrl: () => void;
   onOpenRecent: (file: RecentFile) => void;
   onOpenCourseDocument: (document: StudyDocument) => void;
-  onImportToCourse: (courseId: string, files: FileList) => void;
+  onImportToCourse: (courseId: string, files: ArrayLike<File>) => void;
   onImportUrlToCourse: (courseId: string) => void;
   onOpenCourseLink: (url: string, courseId: string) => void;
   onPickFolder: () => Promise<FolderSelection | null>;
@@ -471,7 +472,6 @@ export function Welcome({
   const [creating, setCreating] = useState(false);
   const newCourseFileRef = useRef<HTMLInputElement>(null);
   const courseNameRef = useRef<HTMLInputElement>(null);
-  const pendingCourseId = useRef<string | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [error, setError] = useState("");
   const [recentError, setRecentError] = useState("");
@@ -596,11 +596,8 @@ export function Welcome({
     return id;
   };
 
-  const createCourseWithFiles = async () => {
+  const createCourseWithFiles = () => {
     if (!requireCourseName()) return;
-    const id = await createCourse(courseName);
-    if (!id) return;
-    pendingCourseId.current = id;
     newCourseFileRef.current?.click();
   };
 
@@ -642,6 +639,7 @@ export function Welcome({
     void persistCourses(current => current.map(course => course.id === courseId ? {
       ...course,
       documents: course.documents.filter(document => document.id !== documentId),
+      ...(course.folder ? { folder: { ...course.folder, tree: removeDocumentFromTree(course.folder.tree, documentId) } } : {}),
     } : course));
   };
 
@@ -740,14 +738,16 @@ export function Welcome({
               {courseError && <p className="library-error" role="alert">{courseError}</p>}
               <input ref={newCourseFileRef} type="file" multiple hidden accept={window.marginDesktop
                 ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
-                onChange={event => {
-                  const id = pendingCourseId.current;
-                  if (id && event.currentTarget.files) onImportToCourse(id, event.currentTarget.files);
-                  pendingCourseId.current = null;
+                onChange={async event => {
+                  const files = Array.from(event.currentTarget.files ?? []);
                   event.currentTarget.value = "";
+                  const name = courseName;
+                  if (!files.length || !name.trim()) return;
+                  const id = await createCourse(name);
+                  if (id) onImportToCourse(id, files);
                 }} />
               <div className="create-course-imports">
-                <button type="button" onClick={() => void createCourseWithFiles()}><Icon name="file" size={16} /> Files</button>
+                <button type="button" onClick={createCourseWithFiles}><Icon name="file" size={16} /> Files</button>
                 <button type="button" onClick={() => void createCourseWithFolder()}><Icon name="folder" size={16} /> Folder</button>
                 <button type="button" onClick={() => void createCourseWithUrl()}><Icon name="link" size={16} /> From URL</button>
               </div>

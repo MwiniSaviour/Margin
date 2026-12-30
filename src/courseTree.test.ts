@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CourseTreeNode } from "./study";
-import { addFolder, deleteFolder, fileDocumentIds, folderPaths, moveFile, renameFolder } from "./courseTree";
+import { addFolder, deleteFolder, fileDocumentIds, folderPaths, moveFile, removeDocument, renameFolder } from "./courseTree";
 
 const tree: CourseTreeNode[] = [
   { kind: "file", id: "f1", name: "notes.pdf", path: "notes.pdf", documentId: "doc1" },
@@ -32,5 +32,16 @@ describe("course tree", () => {
     const folder = withFolder.find(node => node.kind === "folder")!;
     const moved = moveFile(withFolder, "doc1", folder.id);
     expect(fileDocumentIds(deleteFolder(moved, folder.id)).has("doc1")).toBe(true);
+  });
+
+  it("removes a document from nested folders without touching other files", () => {
+    const withFolder = addFolder(tree, null, "Research");
+    const folder = withFolder.find(node => node.kind === "folder")!;
+    const moved = moveFile(withFolder, "doc1", folder.id);
+    const both: CourseTreeNode[] = [...moved, { kind: "file", id: "f2", name: "slides.pdf", path: "slides.pdf", documentId: "doc2" }];
+    const removed = removeDocument(both, "doc1");
+    expect(fileDocumentIds(removed).has("doc1")).toBe(false);
+    expect(fileDocumentIds(removed).has("doc2")).toBe(true);
+    expect(removed.some(node => node.kind === "folder")).toBe(true);
   });
 });

@@ -1046,11 +1046,29 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, [tabs]);
 
   useEffect(() => {
+    const frame = window.frameElement as HTMLIFrameElement | null;
+    if (frame?.inert) return;
     let cancelled = false;
-    void takeIncomingMobileFile().then(result => {
-      if (!cancelled && result) openFiles([result.file]);
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    let timer = 0;
+    const poll = async (attempts: number) => {
+      if (cancelled) return;
+      try {
+        const result = await takeIncomingMobileFile();
+        if (cancelled) return;
+        if (result) { openFiles([result.file]); return; }
+      } catch { /* Keep polling; the bridge may not be ready yet. */ }
+      if (attempts < 80) timer = window.setTimeout(() => { void poll(attempts + 1); }, 300);
+    };
+    void poll(0);
+    const restart = () => { if (!cancelled && document.visibilityState === "visible") void poll(0); };
+    document.addEventListener("visibilitychange", restart);
+    window.addEventListener("focus", restart);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", restart);
+      window.removeEventListener("focus", restart);
+    };
   }, [openFiles]);
 
   const attachToCourse = useCallback(async (courseId: string, document: StudyDocument) => {
@@ -2046,7 +2064,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     if (searchOpen) { setSearchOpen(false); return true; }
     if (aiOpen) { setAiOpen(false); return true; }
     if (phone && sidebar) { setSidebar(false); return true; }
-    if (navigationRef.current?.back) { navigationRef.current.back(); return true; }
+    if (navigation.back) { navigationRef.current?.back(); return true; }
     return false;
   };
 

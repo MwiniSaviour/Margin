@@ -30,6 +30,11 @@ export async function resolveTransientAsk(
     const found = (saved && available.find(entry => entry.id === saved.id && entry.baseUrl === saved.baseUrl))
       ?? available[0];
     if (!found) throw new Error("No local model is available.");
+    if (found.baseUrl === "phone" && ai.offlineEnsure) {
+      const ensured = await ai.offlineEnsure();
+      if (!stillCurrent()) return null;
+      if (!ensured.ok) throw new Error(ensured.error || "The phone AI runtime is not ready yet.");
+    }
     return {
       mode,
       provider: "local",

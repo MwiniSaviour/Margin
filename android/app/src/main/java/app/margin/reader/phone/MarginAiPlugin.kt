@@ -94,7 +94,7 @@ class ModelStore(private val context: Context) {
         get() = File(context.filesDir, "models").apply { mkdirs() }
 
     private val digestPrefs by lazy {
-        context.applicationContext.getSharedPreferences("margin-model-digests", Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences("studyguide-model-digests", Context.MODE_PRIVATE)
     }
 
     private fun digestKey(file: File) = "digest:${file.name}"
@@ -810,7 +810,7 @@ class MarginAiPlugin : Plugin() {
         LlamaEngine()
     }
     private val selectionPrefs by lazy {
-        context.getSharedPreferences("margin-selected-model", Context.MODE_PRIVATE)
+        context.getSharedPreferences("studyguide-selected-model", Context.MODE_PRIVATE)
     }
 
     private fun selectedModelPath(): String = selectionPrefs.getString("path", "") ?: ""
@@ -888,7 +888,7 @@ class MarginAiPlugin : Plugin() {
             try {
                 val resolver = context.contentResolver
                 var target = debugLogUri
-                    ?: context.getSharedPreferences("margin-llama-debug", Context.MODE_PRIVATE)
+                    ?: context.getSharedPreferences("studyguide-llama-debug", Context.MODE_PRIVATE)
                         .getString("uri", null)?.let(Uri::parse)
                 if (target == null) {
                     val values = ContentValues().apply {
@@ -899,7 +899,7 @@ class MarginAiPlugin : Plugin() {
                     target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     if (target != null) {
                         debugLogUri = target
-                        context.getSharedPreferences("margin-llama-debug", Context.MODE_PRIVATE)
+                        context.getSharedPreferences("studyguide-llama-debug", Context.MODE_PRIVATE)
                             .edit().putString("uri", target.toString()).apply()
                     }
                 }

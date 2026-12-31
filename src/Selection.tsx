@@ -19,7 +19,7 @@ export interface SelectionInfo {
   bottom: number;
 }
 
-const POPOVER_H = 86;
+const POPOVER_H = 186;
 
 /** Tracks the reader's text selection inside the document (hidden while the mouse is still dragging). */
 export function useTextSelection(container: HTMLElement | null, enabled: boolean, pdf: PDFDocumentProxy | undefined) {
@@ -133,7 +133,7 @@ export function SelectionPopover({ info, stageWidth, stageHeight = 0, colors, cu
     const el = noteRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
   }, [note]);
   const width = Math.min(30 * colors.length + 290, Math.max(220, stageWidth - 16));
   return (
@@ -143,7 +143,7 @@ export function SelectionPopover({ info, stageWidth, stageHeight = 0, colors, cu
       aria-label="Selected text"
       style={place(info, width, stageWidth <= 480 ? 96 : POPOVER_H, stageWidth, stageHeight)}
       // Keep the text selection alive while clicking buttons (but let the note field take focus).
-      onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
+      onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input, textarea")) e.preventDefault(); }}
     >
       <div className="pop-row" role="toolbar" aria-label="Highlight">
         {colors.map((c) => (

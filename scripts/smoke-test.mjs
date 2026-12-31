@@ -541,6 +541,18 @@ try {
   await page.mouse.up();
   await page.locator(".selection-popover").waitFor();
 
+  // The note field must take a click and typed text, and give a paragraph room to breathe.
+  const popNote = page.locator(".selection-popover .pop-note");
+  await popNote.click();
+  await page.keyboard.type("Smoke note");
+  assert.equal(await popNote.inputValue(), "Smoke note", "clicking the note field should let it take typed text");
+  const [noteBox, rowBox] = await Promise.all([popNote.boundingBox(), page.locator(".selection-popover .pop-row").boundingBox()]);
+  assert.ok(noteBox && noteBox.height >= 120, `the note field should be tall enough for a paragraph (was ${noteBox?.height}px)`);
+  assert.ok(noteBox && rowBox && noteBox.width >= rowBox.width - 2, "the note field should span the popover width");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  console.log("ok  selection note field takes focus, typed text, and spans a taller box");
+
   // Copy puts the selection on the system clipboard (whose contents are put back afterwards). Clipboard writes
   // need a focused window, which a CI desktop doesn't always give the app. Only CI runs it: on someone's own
   // computer it would briefly replace what they've copied (and anything but plain text wouldn't come back).

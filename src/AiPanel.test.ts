@@ -60,6 +60,7 @@ import {
   type ExamRequest,
 } from "./AiPanel";
 import type { ExamPaper, ExamQuestion } from "./examSchema";
+import { parsePartialExamPaper } from "./examSchema";
 import type { ExamQuestionFailure } from "./examValidation";
 import { listAiConversations, saveAiHistory } from "./recent";
 
@@ -176,6 +177,22 @@ describe("test generation request", () => {
     expect(studyQuestionCountFor("Start a 5-question test")).toBe(5);
     expect(studyQuestionCountFor("Start a 30-question test")).toBe(10);
     expect(studyQuestionCountFor("Start a quiz")).toBe(5);
+  });
+
+  it("keeps three streamed examination questions when correctAnswer corrects a one-based correctIndex", () => {
+    const source = "The page text names mitosis as cell division.";
+    const raw = JSON.stringify({
+      kind: "exam", mode: "exam", examType: "standard", title: "Paper",
+      questions: [1, 2, 3].map(index => ({
+        kind: "mcq", section: "objective", prompt: `Name process ${index}?`,
+        page: 1, source, marks: 1, options: ["Mitosis", "Meiosis", "Osmosis"],
+        correctIndex: 1, correctAnswer: "Mitosis", explanation: "The text names mitosis.",
+      })),
+    });
+    const partial = parsePartialExamPaper(raw, { mode: "exam", examType: "standard", count: 3, pageCount: 1 });
+    expect(partial?.questions).toHaveLength(3);
+    expect(partial?.questions.every(question => question.correctIndex === 0)).toBe(true);
+    expect(groundedPartialPaper(partial, `${source} More text.`)?.questions).toHaveLength(3);
   });
 
   it("gives exam generation enough output tokens for a full paper", () => {

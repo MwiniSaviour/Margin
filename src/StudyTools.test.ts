@@ -567,6 +567,29 @@ describe("Test surface", () => {
     expect(container.textContent).toContain("Question 1 of 5");
   });
 
+  it("lets an examination start after three streamed questions", async () => {
+    const examPaper = (questions: ExamQuestion[]): ExamPaper => ({
+      ...paperFor(questions),
+      mode: "exam",
+      examType: "standard",
+      title: "Practice examination",
+    });
+    let emit: (paper: ExamPaper | null) => void = () => {};
+    await mounting({ tab: "exam", id: 1, examType: "standard" }, {
+      generationProgress: 47,
+      generate: async (_request, onPartial) => {
+        emit = onPartial ?? (() => {});
+        return new Promise<ExamPaper>(() => {});
+      },
+    });
+    await act(async () => { emit(examPaper([mcq, essay, objective])); });
+    expect(container.textContent).toContain("Generating your examination: 47%.");
+    expect(container.textContent).toContain("You can start now");
+    expect(button("Start examination")?.disabled).toBe(false);
+    await click(button("Start examination"));
+    expect(container.textContent).toContain(mcq.prompt);
+  });
+
   it("shows a mode toggle on the same row and page controls", async () => {
     await mounting(null);
     expect(container.querySelector("h2")).toBeFalsy();

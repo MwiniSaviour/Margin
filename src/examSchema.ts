@@ -391,22 +391,38 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     }
     const zeroBased = index === cleaned.length && index > 0 ? index - 1 : index;
     if (zeroBased < 0 || zeroBased >= cleaned.length) return fail(`${label} has an invalid correctIndex.`);
+    const explicit: { field: string; index: number }[] = [];
     for (const field of ["correctAnswer", "answer", "key"] as const) {
       if (raw[field] === undefined) continue;
-      const explicit = explicitOptionIndex(cleaned, raw[field]);
-      if (explicit === null) {
+      const mapped = explicitOptionIndex(cleaned, raw[field]);
+      if (mapped === null) {
         return fail(`${label} has a ${field} that does not match exactly one option.`);
       }
-      if (explicit !== zeroBased) {
-        return fail(`${label} has a ${field} that disagrees with correctIndex.`);
+      explicit.push({ field, index: mapped });
+    }
+    const conflicting = explicit.filter(entry => entry.index !== zeroBased);
+    let keyIndex = zeroBased;
+    if (conflicting.length > 0) {
+      const stated = [uniqueOptionIndex(cleaned, source), uniqueOptionIndex(cleaned, explanation)]
+        .filter((value): value is number => value !== null);
+      const unanimous = explicit.every(entry => entry.index === conflicting[0].index);
+      const explicitIndex = unanimous ? conflicting[0].index : null;
+      const keySupported = stated.includes(zeroBased);
+      const explicitSupported = explicitIndex !== null && stated.includes(explicitIndex);
+      if (explicitIndex !== null && (explicitSupported || !keySupported)) keyIndex = explicitIndex;
+      const fields = [...new Set(conflicting.map(entry => entry.field))].join("/");
+      if (keyIndex !== zeroBased) {
+        warn(`answer key did not match ${fields}; used option ${String.fromCharCode(65 + keyIndex)} (${cleaned[keyIndex]}).`);
+      } else {
+        warn(`ignored ${fields} that disagreed with the supported answer key; kept option ${String.fromCharCode(65 + keyIndex)} (${cleaned[keyIndex]}).`);
       }
     }
-    const contradiction = optionContradiction(cleaned, zeroBased, explanation);
+    const contradiction = optionContradiction(cleaned, keyIndex, explanation);
     if (contradiction !== null) {
-      return fail(`${label} explanation names another option (${String.fromCharCode(65 + contradiction)}) instead of the correctIndex key.`);
+      return fail(`${label} explanation names another option (${String.fromCharCode(65 + contradiction)}) instead of the answer key.`);
     }
     question.options = cleaned;
-    question.correctIndex = zeroBased;
+    question.correctIndex = keyIndex;
   } else if (kind === "truefalse") {
     let key: boolean | null = null;
     if (raw.correctBoolean !== undefined) {

@@ -212,23 +212,28 @@ describe("parseExamPaper", () => {
     })]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/explanation.*option|option.*explanation/i) });
   });
 
-  it("rejects a contradictory correctAnswer but accepts one that agrees with correctIndex", () => {
-    expect(parseExamPaper(paper([question("mcq", 1, 1, {
+  it("reconciles a contradictory correctAnswer to the option the source or explanation supports", () => {
+    const parsed = parseValid(paper([question("mcq", 1, 1, {
       options: ["10", "8", "2", "4"],
       correctIndex: 3,
-      correctAnswer: "2",
-      explanation: "The binary number system uses base 2.",
-    })]), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/correctAnswer/i) });
-
-    const agreeing = parseValid(paper([question("mcq", 1, 1, {
-      options: ["10", "8", "2", "4"],
-      correctIndex: 2,
       correctAnswer: "2",
       source: "The binary number system uses base 2.",
       explanation: "The binary number system uses base 2.",
     })]), expectedQuiz);
-    expect(agreeing.questions[0].correctIndex).toBe(2);
-    expect(agreeing.reviewNotes).toEqual([]);
+    expect(parsed.questions[0].correctIndex).toBe(2);
+    expect(parsed.reviewNotes.join(" ")).toMatch(/correctAnswer|key/i);
+  });
+
+  it("keeps a source-supported correctIndex even when correctAnswer disagrees", () => {
+    const parsed = parseValid(paper([question("mcq", 1, 1, {
+      options: ["10", "8", "2", "4"],
+      correctIndex: 2,
+      correctAnswer: "4",
+      source: "The binary number system uses base 2.",
+      explanation: "The binary number system uses base 2.",
+    })]), expectedQuiz);
+    expect(parsed.questions[0].correctIndex).toBe(2);
+    expect(parsed.reviewNotes.join(" ")).toMatch(/correctAnswer/i);
   });
 
   it("allows an explanation to mention the key or negate another option", () => {
@@ -486,6 +491,22 @@ describe("parsePartialExamPaper", () => {
     expect(partial).toMatchObject({ id: "paper-streaming", title: "Streamed paper", mode: "quiz" });
     expect(partial?.questions.map(item => item.id)).toEqual(["question-1", "question-2"]);
     expect(partial?.totalMarks).toBe(2);
+  });
+
+  it("keeps a streamed question whose correctAnswer reconciles a wrong correctIndex", () => {
+    const raw = `{"kind":"exam","mode":"quiz","examType":"standard","title":"Streamed paper","questions":[`
+      + `${JSON.stringify(question("mcq", 1, 1, {
+        options: ["10", "8", "2", "4"],
+        correctIndex: 3,
+        correctAnswer: "2",
+        source: "The binary number system uses base 2.",
+        explanation: "The binary number system uses base 2.",
+      }))},`
+      + `${JSON.stringify(question("objective", 2, 1))},`
+      + `${JSON.stringify(question("objective", 3, 1))}]}`;
+    const partial = parsePartialExamPaper(raw, { mode: "quiz", examType: "standard", count: 5, pageCount: 3 });
+    expect(partial?.questions.map(item => item.id)).toEqual(["question-1", "question-2", "question-3"]);
+    expect(partial?.questions[0].correctIndex).toBe(2);
   });
 
   it("keeps raw-index ids when an earlier question is invalid", () => {

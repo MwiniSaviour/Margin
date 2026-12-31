@@ -54,11 +54,15 @@ object LegacyDataMigrator {
         } ?: return null
         val result = ArrayList<Entry>()
         cursor.use {
+            val pathIndex = it.getColumnIndex("path")
+            val sizeIndex = it.getColumnIndex("size")
+            val dirIndex = it.getColumnIndex("dir")
+            if (pathIndex < 0 || sizeIndex < 0 || dirIndex < 0) return null
             while (it.moveToNext()) {
-                val path = it.getString(0) ?: continue
+                val path = it.getString(pathIndex) ?: continue
                 val name = path.substringAfterLast('/')
                 if (SKIP.contains(name)) continue
-                result.add(Entry(path, it.getLong(1), it.getInt(2) == 1))
+                result.add(Entry(path, it.getLong(sizeIndex), it.getInt(dirIndex) == 1))
             }
         }
         return result

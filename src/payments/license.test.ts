@@ -35,6 +35,13 @@ describe("license verification", () => {
       .toMatchObject({ ref: "PAY-1", months: 1 });
   });
 
+  it("accepts a legacy studyGuide license from the same issuer", async () => {
+    const { publicKey, privateKey } = await keyPair();
+    const legacy = { ...claims, aud: "studyguide", product: "studyguide" };
+    expect(await verifyLicense(await sign(legacy, privateKey), publicKey, { nowMs: 1, emailHash: "email-hash" }))
+      .toMatchObject({ ref: "PAY-1", months: 1 });
+  });
+
   it("rejects a tampered payload", async () => {
     const { publicKey, privateKey } = await keyPair();
     const token = await sign(claims, privateKey);

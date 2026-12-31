@@ -2115,7 +2115,6 @@
   margin-bottom: 3px;
   border-radius: 7px;
 }
-.study-course.selected,
 .study-course.active { background: var(--accent-soft); }
 .study-course-title {
   width: 100%;

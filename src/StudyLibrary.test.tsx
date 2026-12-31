@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -107,6 +108,28 @@ describe("study library courses", () => {
     expect(biology.classList.contains("active")).toBe(false);
     expect(biology.querySelector(".library-tree-file.current")).toBeNull();
     expect(onCourseChange).toHaveBeenLastCalledWith(expect.objectContaining({ id: "course-hci" }));
+  });
+
+  it("highlights a selected course title without duplicating the active course panel on its items", async () => {
+    await updateStudyWorkspace(() => ({ id: "workspace", courses: [biologyCourse(), hciCourse()] }));
+    await mountLibrary({ id: "doc-1", name: "Notes.pdf" });
+    await waitFor(() => expect(container.querySelector(".study-course.active")).toBeTruthy());
+
+    const biology = [...container.querySelectorAll(".study-course")].find(section => section.textContent?.includes("Biology")) as HTMLElement;
+    await act(async () => { (biology.querySelector(".study-course-title") as HTMLButtonElement).click(); });
+    expect(biology.classList.contains("selected")).toBe(true);
+    expect(biology.classList.contains("active")).toBe(false);
+    expect(container.querySelector(".study-course.active")?.textContent).toContain("Human Computer Interaction 1");
+
+    const css = readFileSync("src/reading-tools.css", "utf8");
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(match => ({
+      selectors: match[1].split(",").map(selector => selector.trim()),
+      body: match[2],
+    }));
+    expect(rules.some(rule => rule.selectors.includes(".study-course.selected") && /background\s*:/.test(rule.body))).toBe(false);
+    expect(rules.some(rule => rule.selectors.includes(".study-course.active") && /background\s*:\s*var\(--accent-soft\)/.test(rule.body))).toBe(true);
+    expect(rules.some(rule => rule.selectors.includes(".study-course.selected > .study-course-title")
+      && /background\s*:\s*var\(--accent-soft\)/.test(rule.body))).toBe(true);
   });
 
   it("removes a file only after confirmation and prunes it from its folder tree", async () => {

@@ -325,7 +325,7 @@ describe("LiteRT thinking, output budget and crash safety", () => {
     expect(store).toContain("cachedChecksum(file)");
     expect(store).toContain("file.length()");
     expect(store).toContain("file.lastModified()");
-    expect(store).toContain("studyguide-model-digests");
+    expect(store).toContain("margin-model-digests");
     expect(store).not.toContain("expected.isNotEmpty() && expected == checksum(file)");
   });
 

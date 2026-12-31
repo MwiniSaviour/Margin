@@ -11,6 +11,20 @@
     <title>Margin</title>
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <script>
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith("studyguide:")) {
+            const target = "margin:" + key.slice("studyguide:".length);
+            if (localStorage.getItem(target) === null) {
+              const value = localStorage.getItem(key);
+              if (value !== null) localStorage.setItem(target, value);
+            }
+          }
+        }
+      } catch {}
+    </script>
     <script src="/theme-init.js"></script>
   </head>
   <body>

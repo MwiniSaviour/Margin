@@ -46,6 +46,7 @@ import {
   nextConversationGeneration,
   nextWebNotice,
   OFFLINE_EXAM_CONTEXT_TOKENS,
+  OFFLINE_EXAM_OUTPUT_TOKENS,
   offlineContextTokensForAsk,
   askContextTokens,
   outputBudgetForAsk,
@@ -914,6 +915,7 @@ describe("background document indexing", () => {
 
   it("asks local exam requests for a context window that leaves room for a full paper", () => {
     expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(8192);
+    expect(OFFLINE_EXAM_OUTPUT_TOKENS).toBeGreaterThanOrEqual(8192);
   });
 });
 
@@ -1046,10 +1048,10 @@ describe("Ask AI panel renderer", () => {
     vi.mocked(saveAiHistory).mockClear();
   });
 
-  const mount = async (options: { context?: { text: string; page: number } | null; persist?: boolean; image?: string } = {}) => {
+  const mount = async (options: { context?: { text: string; page: number } | null; persist?: boolean; image?: string; pdf?: typeof pdf } = {}) => {
     await act(async () => {
       root.render(createElement(AiPanel, {
-        pdf, docId: "panel-doc", docName: "Notes", persist: options.persist ?? false,
+        pdf: options.pdf ?? pdf, docId: "panel-doc", docName: "Notes", persist: options.persist ?? false,
         context: options.context ?? null, onClearContext: () => {},
         ...(options.image ? { imageAttachment: { dataUrl: "data:image/png;base64,AAA", page: 1, nonce: options.image }, onClearImageAttachment: () => {} } : {}),
         onGoToPage: () => {}, onSettings: () => {}, onClose: () => {},
@@ -1157,6 +1159,105 @@ describe("Ask AI panel renderer", () => {
     expect(dialog.textContent).toContain("Current document question");
     expect(dialog.textContent).not.toContain("Other document question");
     expect(dialog.querySelectorAll(".history-row button")).toHaveLength(0);
+  });
+
+  it("cancels test generation during repair without sending a fallback request", async () => {
+    const cancel = vi.fn(async () => {});
+    (window as unknown as { marginDesktop: { ai: { cancel: typeof cancel } } }).marginDesktop.ai.cancel = cancel;
+    await mount();
+    const findButton = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent?.trim() === label);
+    await act(async () => { findButton("Generate quiz from course")!.click(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(asks).toHaveLength(1);
+    await emit("delta", { text: "not a paper" });
+    await emit("done");
+    expect(asks).toHaveLength(2);
+    const repair = asks[1];
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find(button => button.textContent?.trim().startsWith("Cancel"))!.click();
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith(repair.id);
+    expect(asks).toHaveLength(2);
+    expect(container.textContent).toContain("Generation cancelled.");
+    expect(container.textContent).not.toContain("Couldn't generate a paper:");
+  });
+
+  it("never builds an offline fallback paper after an explicit cancel", async () => {
+    localStorage.setItem("margin:ai-mode", "offline");
+    localStorage.setItem("margin:offline-runtime", "bundled");
+    const cancel = vi.fn(async () => {});
+    const offline = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "test-model", name: "Test", sizeBytes: 1_000_000_000, contextTokens: 8192, license: "Apache-2.0" },
+      installed: true, modelState: "ready",
+      runtime: { state: "ready", baseUrl: "http://127.0.0.1:8080", token: "", modelPath: "", contextTokens: 8192, error: "" },
+    };
+    const desktop = (window as unknown as { marginDesktop: { ai: Record<string, unknown> } }).marginDesktop;
+    Object.assign(desktop.ai, {
+      offlineStatus: async () => offline,
+      localStatus: async () => [],
+      offlineEnsure: async () => ({ ok: true }),
+      cancel,
+    });
+    await mount();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const findButton = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent?.trim() === label);
+    await act(async () => { findButton("Generate quiz from course")!.click(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(asks).toHaveLength(1);
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find(button => button.textContent?.trim().startsWith("Cancel"))!.click();
+    });
+    expect(cancel).toHaveBeenCalledWith(asks[0].id);
+    expect(asks).toHaveLength(1);
+    expect(container.textContent).toContain("Generation cancelled.");
+    expect(container.textContent).not.toContain("Start quiz");
+  });
+
+  it("falls back to document questions when offline validation fails", async () => {
+    localStorage.setItem("margin:ai-mode", "offline");
+    localStorage.setItem("margin:offline-runtime", "bundled");
+    const offline = {
+      totalRamBytes: 16_000_000_000,
+      model: { id: "test-model", name: "Test", sizeBytes: 1_000_000_000, contextTokens: 8192, license: "Apache-2.0" },
+      installed: true, modelState: "ready",
+      runtime: { state: "ready", baseUrl: "http://127.0.0.1:8080", token: "", modelPath: "", contextTokens: 8192, error: "" },
+    };
+    const desktop = (window as unknown as { marginDesktop: { ai: Record<string, unknown> } }).marginDesktop;
+    Object.assign(desktop.ai, {
+      offlineStatus: async () => offline,
+      localStatus: async () => [],
+      offlineEnsure: async () => ({ ok: true }),
+      cancel: async () => {},
+    });
+    const source = [
+      "A NAND gate is a universal gate because every other logic gate can be built from NAND gates.",
+      "A half adder adds two binary bits and produces a sum bit and a carry bit.",
+      "A multiplexer selects one of several input signals and forwards it to a single output line.",
+      "Boolean algebra uses binary variables and logical operations to describe digital circuits.",
+      "A flip-flop stores one bit of state and changes it on a clock edge.",
+    ];
+    await mount({ pdf: makePdf(source.map(str => [{ str, hasEOL: true }])) });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const findButton = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent?.trim() === label);
+    await act(async () => { findButton("Generate quiz from course")!.click(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(asks).toHaveLength(1);
+    await emit("delta", { text: "not a paper" });
+    await emit("done");
+    expect(asks).toHaveLength(2);
+    await emit("delta", { text: "still not a paper" });
+    await emit("done");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(asks).toHaveLength(2);
+    expect(container.textContent).toContain("Start quiz");
+    expect(container.textContent).not.toContain("Couldn't generate a paper:");
   });
 
   it("is ready with a configured Gemini key and no saved model", async () => {

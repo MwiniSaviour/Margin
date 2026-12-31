@@ -16,10 +16,51 @@ const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in
 const VISION_INSTRUCTIONS = "Describe this page's charts, figures, tables and layout in at most 200 characters. Say 'Mostly text' when there is little to describe. Never invent content.";
 
 function friendlyLocalError(status, detail) {
-  if (/exceed_context_size_error|exceeds the available context size/i.test(detail)) {
+  if (/exceed_context_size_error|exceeds? .*context|input length exceeds/i.test(detail)) {
     return new Error("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.");
   }
   return new Error(`The local runtime returned HTTP ${status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
+}
+
+async function readOllamaAnswer(name, response, emit) {
+  if (!response.body) throw new Error(`${name} returned an empty answer.`);
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = "", finished = false, received = false;
+  const consume = line => {
+    if (!line.trim()) return;
+    let packet;
+    try { packet = JSON.parse(line); } catch { throw new Error(`${name} sent an unreadable answer. Please try again.`); }
+    if (packet?.error) {
+      const detail = typeof packet.error === "string" ? packet.error : packet.error.message;
+      if (/exceed_context_size_error|exceeds? .*context|input length exceeds/i.test(String(detail))) {
+        throw new Error("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.");
+      }
+      throw new Error(`${name} couldn't complete the request${detail ? `: ${String(detail).slice(0, 180).trim()}` : "."}`);
+    }
+    if (packet?.done_reason === "length") throw new Error("The model reached its output limit. Ask for a shorter answer.");
+    if (typeof packet?.message?.content === "string" && packet.message.content) {
+      received = true;
+      emit(packet.message.content);
+    }
+    if (packet?.done === true) finished = true;
+  };
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      let split;
+      while ((split = /\r?\n/.exec(buffer))) {
+        const line = buffer.slice(0, split.index);
+        buffer = buffer.slice(split.index + split[0].length);
+        if (line.length > 2_000_000) throw new Error(`${name} sent an oversized response.`);
+        consume(line);
+      }
+      if (buffer.length > 2_000_000) throw new Error(`${name} sent an oversized response.`);
+      if (done) break;
+    }
+    if (buffer.trim()) consume(buffer);
+    if (!finished || !received) throw new Error(`The ${name} connection ended without a complete answer. Please try again.`);
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
 function isLoopback(baseUrl) {
@@ -269,13 +310,15 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         throw new Error(`The local request needs about ${planned.promptTokens + MIN_OUTPUT_TOKENS} context tokens, but this model only has ${planned.contextTokens}. Free memory, use a larger-context model, or narrow the question.`);
       }
       const endpoint = allowed.find(entry => entry.baseUrl === new URL(baseUrl).origin);
+      const ollama = endpoint?.kind !== "llama-server";
       const qwen3 = /qwen3/i.test(String(model));
-      const body = JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
-        ...(qwen3 ? (endpoint?.kind === "llama-server"
-          ? { chat_template_kwargs: { enable_thinking: false } }
-          : { think: false }) : {}),
-        ...(endpoint?.kind !== "llama-server" ? { options: { num_ctx: contextTokens } } : {}) });
-      const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
+      const body = ollama
+        ? JSON.stringify({ model, stream: true, messages: planned.messages,
+            ...(qwen3 ? { think: false } : {}),
+            options: { num_ctx: planned.contextTokens, num_predict: planned.max_tokens } })
+        : JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
+            ...(qwen3 ? { chat_template_kwargs: { enable_thinking: false } } : {}) });
+      const url = baseUrl.replace(/\/+$/, "") + (ollama ? "/api/chat" : "/v1/chat/completions");
       const response = await fetchImpl(url, {
         method: "POST",
         body,
@@ -285,7 +328,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         signal,
         headers: {
           "Content-Type": "application/json",
-          Accept: "text/event-stream",
+          Accept: ollama ? "application/x-ndjson" : "text/event-stream",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
@@ -293,7 +336,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         const detail = await response.text().catch(() => "");
         throw friendlyLocalError(response.status, detail);
       }
-      try { await readAnswer("Local model", response, emit); }
+      try { await (ollama ? readOllamaAnswer("Local model", response, emit) : readAnswer("Local model", response, emit)); }
       catch (error) { throw outputLimitError("Local model", error); }
       logFinish("Local model", "stop");
     },

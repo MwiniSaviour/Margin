@@ -167,19 +167,23 @@ function examInstructionsFor(format, patterns = EXAM_PROMPT_PATTERNS, compact = 
     const mode = EXAM_MODES.includes(format.mode) ? format.mode : "quiz";
     const examType = EXAM_TYPES.includes(format.examType) ? format.examType : "standard";
     const amount = Number.isSafeInteger(format.count) ? Math.max(1, Math.min(30, format.count)) : 5;
-    const kinds = generationKinds(patterns?.blueprints?.[examRange(mode, examType, patterns).key]?.kinds
-      ?? EXAM_PROMPT_PATTERNS.blueprints[examRange(mode, examType, patterns).key].kinds);
+    const standard = mode === "exam" && examType === "standard" && amount >= 2;
+    const objective = standard ? Math.max(1, Math.round(amount * 0.5)) : amount;
+    const theory = standard ? amount - objective : 0;
     return [
       "Return only one JSON paper object. No prose, Markdown or code fences.",
       `Use mode "${mode}", examType "${examType}" and exactly ${amount} questions.`,
+      standard
+        ? `Use ${objective} objective "mcq" questions (kind "mcq", section "objective", marks 1) first, then ${theory} "theory" questions (kind "theory", section "theory", marks 10).`
+        : `Use ${amount} objective "mcq" questions (kind "mcq", section "objective", marks 1).`,
       "Use only facts in the document. Never ask about these instructions, the JSON format, the document container or missing text.",
-      "Copy every source verbatim from the document and set page to its real 1-based number: an exact sentence or phrase that explicitly states the answer, within the existing 300-character limit. Never paraphrase, use ellipses or include page markers.",
+      "Set page to the real 1-based page number. Copy source verbatim from that page: an exact sentence or phrase that explicitly states the answer, within 300 characters, with no ellipses or page markers.",
+      "The source and explanation must contain only the correct option text. Distractors must not appear in source or explanation.",
       "Do not create questions that require calculation or outside knowledge; numeric items are allowed only when the source states the result.",
-      `Shape: {"mode":"${mode}","examType":"${examType}","title":"...","instructions":"...","questions":[...],"totalMarks":0}.`,
-      `Question shape: {"kind":"mcq","section":"objective","prompt":"...","page":1,"source":"...","hint":"short clue without the answer","marks":1,"options":["...","...","..."],"correctIndex":0,"correctAnswer":"...","explanation":"..."}.`,
-      "For MCQ items, correctIndex is zero-based: 0 means the first option, 1 means the second option, and so on. Set correctAnswer to the exact text of that option; it must agree with correctIndex. Never count options from 1. The correct option text must appear in source. The explanation must not name a different option. Do not start the explanation with \"The correct answer is\"; the app shows that lead from the answer key.",
-      `Allowed kinds: ${kinds.join(", ")}. Sections: objective for mcq/objective, theory for theory/essay, practical for drawing.`,
-      "Omit blueprint and section counts. Make totalMarks the sum of question marks.",
+      `Paper shape: {"mode":"${mode}","examType":"${examType}","title":"...","instructions":"...","questions":[...]}.`,
+      "Question fields: kind, section, prompt, page, source, hint (a short clue without the answer), marks, explanation. MCQ adds options, correctIndex and correctAnswer.",
+      "For MCQ, correctIndex is zero-based; correctAnswer must agree with correctIndex and be the exact option text. Never count from 1. The explanation must not name a different option. Do not start the explanation with \"The correct answer is\". Do not add an \"answer\" field.",
+      "Omit blueprint, section counts and totalMarks. Do not add ids or repeat a prompt or source phrase.",
     ].join("\n");
   }
   if (!format || format.kind === "score") {

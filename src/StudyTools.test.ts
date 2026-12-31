@@ -421,6 +421,7 @@ describe("image answers", () => {
 let root: Root;
 let container: HTMLElement;
 let onGenerateTest: ReturnType<typeof vi.fn<(request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>>>;
+let onCancelGeneration: ReturnType<typeof vi.fn<() => void>>;
 interface StubAiEvent { id: string; type: string; text?: string; message?: string }
 interface StubAiRequest {
   id: string; provider: string; model: string;
@@ -452,6 +453,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   onGenerateTest = vi.fn(async () => paperFor([mcq]));
+  onCancelGeneration = vi.fn();
 });
 
 afterEach(() => {
@@ -477,6 +479,7 @@ const mounting = async (
 ) => {
   onGenerateTest.mockClear();
   onGenerateTest.mockImplementation(options.generate ?? (async () => options.paper ?? paperFor([mcq])));
+  onCancelGeneration.mockClear();
   await act(async () => {
     root.render(createElement(StudyTools, {
       pdf: { numPages: 3 } as never,
@@ -488,6 +491,7 @@ const mounting = async (
       generationRequest,
       generationProgress: options.generationProgress ?? null,
       onGenerateTest,
+      onCancelGeneration,
       onScoreItem: async () => null,
       imageScoringSupported: false,
       persist: options.persist ?? false,
@@ -671,6 +675,54 @@ describe("Test surface", () => {
     expect(container.textContent).toContain("Generation stopped after 3 questions. You can still take this paper.");
     expect(container.textContent).not.toContain("Couldn't generate a paper:");
     expect(button("Start quiz")?.disabled).toBe(false);
+  });
+
+  it("shows a Cancel button with the current percentage and keeps a partial paper after cancel", async () => {
+    let emit: (paper: ExamPaper | null) => void = () => {};
+    let finish: (paper: ExamPaper | null) => void = () => {};
+    await mounting({ tab: "quiz", id: 1 }, {
+      generationProgress: 42,
+      generate: async (_request, onPartial) => {
+        emit = onPartial ?? (() => {});
+        return new Promise<ExamPaper | null>(resolve => { finish = resolve; });
+      },
+    });
+    await act(async () => { emit(paperFor([mcq, essay, objective])); });
+    expect(button("Writing paper.")).toBeFalsy();
+    const cancel = button("Cancel 42%");
+    expect(cancel?.hasAttribute("disabled")).toBe(false);
+    onCancelGeneration.mockImplementation(() => finish(null));
+    await click(cancel);
+    expect(onCancelGeneration).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(container.textContent).toContain("Generation cancelled after 3 questions. You can still take this paper.");
+    expect(container.textContent).not.toContain("Couldn't generate a paper:");
+    expect(button("Start quiz")?.disabled).toBe(false);
+    await mounting(null);
+    expect(button("Cancel 42%")).toBeFalsy();
+  });
+
+  it("cancels before any questions arrive and ignores a late paper", async () => {
+    let emit: (paper: ExamPaper | null) => void = () => {};
+    let finish: (paper: ExamPaper | null) => void = () => {};
+    await mounting({ tab: "quiz", id: 1 }, {
+      generate: async (_request, onPartial) => {
+        emit = onPartial ?? (() => {});
+        return new Promise<ExamPaper | null>(resolve => { finish = resolve; });
+      },
+    });
+    const cancel = button("Cancel");
+    expect(cancel?.hasAttribute("disabled")).toBe(false);
+    await click(cancel);
+    expect(onCancelGeneration).toHaveBeenCalledTimes(1);
+    await act(async () => { emit(paperFor([mcq, essay, objective])); });
+    await act(async () => { finish(paperFor([mcq, essay, objective])); });
+    await settle();
+    expect(container.textContent).toContain("Generation cancelled.");
+    expect(container.textContent).not.toContain("Couldn't generate a paper:");
+    expect(button("Start quiz")).toBeFalsy();
+    expect(button("Make a new quiz")).toBeTruthy();
+    expect(button("Cancel")).toBeFalsy();
   });
 
   it("shows the real generation reason and restarts on Retry", async () => {

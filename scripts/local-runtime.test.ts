@@ -141,17 +141,72 @@ describe("local answering", () => {
     }));
   }
 
-  it("streams a local answer through the OpenAI-style endpoint", async () => {
-    const fetch = vi.fn(async () => sse([
-      'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}\n\n',
-      'data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]}\n\n',
+  function ndjson(chunks: string[]) {
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "application/x-ndjson" } });
+  }
+
+  it("streams a local answer through Ollama's native chat endpoint", async () => {
+    const fetch = vi.fn(async () => ndjson([
+      '{"message":{"role":"assistant","content":"Hello"},"done":false}\n',
+      '{"message":{"role":"assistant","content":" world"},"done":false}\n',
+      '{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}\n',
     ]));
     const runtime = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
       endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
     const emitted: string[] = [];
     await runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", document: { name: "notes.pdf", text: "[Page 1]\nHello world.\n\n", truncated: false, recognized: false }, messages: [{ role: "user", content: "Say hello" }] }, (text: string) => emitted.push(text), new AbortController().signal);
     expect(emitted.join("")).toBe("Hello world");
-    expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:11434/v1/chat/completions", expect.objectContaining({ method: "POST" }));
+    expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:11434/api/chat", expect.objectContaining({ method: "POST" }));
+    const options = fetch.mock.calls[0][1];
+    expect(options.headers.Accept).toBe("application/x-ndjson");
+    const body = JSON.parse(options.body);
+    expect(body.stream).toBe(true);
+    expect(body.options).toEqual({ num_ctx: 4096, num_predict: body.options.num_predict });
+    expect(body.options.num_predict).toBeGreaterThan(0);
+    expect(body.max_tokens).toBeUndefined();
+  });
+
+  it("decodes split, unicode and unterminated Ollama NDJSON lines", async () => {
+    const fetch = vi.fn(async () => ndjson([
+      '{"message":{"content":"caf',
+      'é ✓"},"done":false}\n{"message":{"content":"!"},"done":true,"done_reason":"stop"}',
+    ]));
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const emitted: string[] = [];
+    await runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "m",
+      document: { name: "n.pdf", text: "[Page 1]\ntext", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "hi" }] }, (text: string) => emitted.push(text), new AbortController().signal);
+    expect(emitted.join("")).toBe("café ✓!");
+  });
+
+  it("reports an Ollama length stop as an output limit", async () => {
+    const fetch = vi.fn(async () => ndjson([
+      '{"message":{"content":"{\\"questions\\":["},"done":false}\n',
+      '{"message":{"content":""},"done":true,"done_reason":"length"}\n',
+    ]));
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await expect(runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "m",
+      document: { name: "n.pdf", text: "[Page 1]\ntext", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "hi" }] }, () => {}, new AbortController().signal))
+      .rejects.toThrow(/output limit/i);
+  });
+
+  it("rejects empty, unreadable and incomplete Ollama streams", async () => {
+    const runtimeFor = (chunks: string[]) => {
+      const fetch = vi.fn(async () => ndjson(chunks));
+      return local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    };
+    const ask = (runtime: ReturnType<typeof local.createLocalRuntime>) => runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "m",
+      document: { name: "n.pdf", text: "[Page 1]\ntext", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "hi" }] }, () => {}, new AbortController().signal);
+    await expect(ask(runtimeFor([]))).rejects.toThrow(/without a complete answer/i);
+    await expect(ask(runtimeFor(['not json\n']))).rejects.toThrow(/unreadable answer/i);
+    await expect(ask(runtimeFor(['{"message":{"content":"hi"},"done":false}\n']))).rejects.toThrow(/without a complete answer/i);
   });
 
   it("disables Qwen3 thinking on bundled llama-server requests", async () => {
@@ -170,8 +225,8 @@ describe("local answering", () => {
   });
 
   it("disables Qwen3 thinking for Ollama but leaves other models unchanged", async () => {
-    const fetch = vi.fn(async () => sse([
-      'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+    const fetch = vi.fn(async () => ndjson([
+      '{"message":{"content":"ok"},"done":true,"done_reason":"stop"}\n',
     ]));
     const runtime = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
       endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
@@ -199,10 +254,7 @@ describe("local answering", () => {
   it("unloads the previous model before switching", async () => {
     const fetch = vi.fn(async (url: string) => {
       if (String(url).endsWith("/api/generate")) return Response.json({});
-      return new Response(new ReadableStream({ start(controller) {
-        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
-        controller.close();
-      } }));
+      return ndjson(['{"message":{"content":"ok"},"done":true,"done_reason":"stop"}\n']);
     });
     const client = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
       endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });

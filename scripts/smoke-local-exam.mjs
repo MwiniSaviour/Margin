@@ -25,7 +25,7 @@ try {
     const original = net.fetch;
     net.fetch = async (url, options) => {
       const response = await original.call(net, url, options);
-      if (String(url).includes("11434") && String(url).includes("chat/completions")) { state.requests.push(String(options?.body ?? "")); response.clone().text().then(text => state.responses.push(text)).catch(() => {}); }
+      if (String(url).includes("11434") && /\/(api\/chat|v1\/chat\/completions)$/.test(String(url))) { state.requests.push(String(options?.body ?? "")); response.clone().text().then(text => state.responses.push(text)).catch(() => {}); }
       return response;
     };
     const target = webContents.getAllWebContents().find(item => item.getURL().startsWith("app://margin/"));
@@ -61,7 +61,9 @@ try {
     }, mode === "exam" ? "Make a new examination" : "Make a new quiz", { timeout: 180_000 }).catch(() => {});
     const text = await panel.innerText();
     const state = await app.evaluate(() => globalThis.localExamTest);
-    const contextual = state.requests.find((request) => /\[Page \d+\]/.test(request) && request.length > 1000) ?? "{}";
+    const contextual = state.requests.map((request) => {
+      try { return JSON.stringify(JSON.parse(request).messages ?? []); } catch { return request; }
+    }).find((request) => /\[Page \d+\]/.test(request) && request.length > 1000) ?? "{}";
     if (!made || state.errors.length || contextual === "{}") writeFileSync("C:/Users/pc/AppData/Local/Temp/opencode/local-exam-failure.json", JSON.stringify({ mode, requests: state.requests, response: state.responses.at(-1) }, null, 2));
     assert.ok(made, `${mode} did not generate ${count} questions: ${text.slice(-1200)}`);
     assert.deepEqual(state.errors, [], `${mode} reported provider errors`);

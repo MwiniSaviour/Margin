@@ -12,6 +12,19 @@ const local = require("../electron/local-runtime.cjs");
 const runtimeManager = require("../electron/runtime-manager.cjs");
 const promptBuilder = require("../electron/ai-prompt.cjs");
 
+const ndjsonReply = (text = "ok") => new Response(new ReadableStream({
+  start(controller) {
+    controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ message: { role: "assistant", content: text }, done: false })}\n${JSON.stringify({ message: { role: "assistant", content: "" }, done: true, done_reason: "stop" })}\n`));
+    controller.close();
+  },
+}), { headers: { "Content-Type": "application/x-ndjson" } });
+const sseReply = (text = "ok") => new Response(new ReadableStream({
+  start(controller) {
+    controller.enqueue(new TextEncoder().encode(`data: {"choices":[{"delta":{"content":${JSON.stringify(text)}},"finish_reason":"stop"}]}\n\n`));
+    controller.close();
+  },
+}));
+
 const request = (overrides: Record<string, unknown> = {}) => ({
   id: "answer-1",
   provider: "local",
@@ -78,12 +91,7 @@ describe("ask notices", () => {
 });
 
 describe("local output budget", () => {
-  const reply = () => new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
-      controller.close();
-    },
-  }));
+  const reply = ndjsonReply;
 
   it("sends the default and requested max_tokens in the local request body", async () => {
     const fetch = vi.fn(async () => reply());
@@ -93,13 +101,14 @@ describe("local output budget", () => {
       messages: [{ role: "user", content: "question" }] };
     const signal = new AbortController().signal;
     await runtime.ask(base, () => {}, signal);
-    expect(JSON.parse(fetch.mock.calls[0][1].body).max_tokens).toBeGreaterThan(0);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).options.num_predict).toBeGreaterThan(0);
+    expect(fetch.mock.calls[0][0]).toBe("http://127.0.0.1:11434/api/chat");
     await runtime.ask({ ...base, maxOutputTokens: 2500 }, () => {}, signal);
-    expect(JSON.parse(fetch.mock.calls[1][1].body).max_tokens).toBeLessThanOrEqual(2500);
+    expect(JSON.parse(fetch.mock.calls[1][1].body).options.num_predict).toBeLessThanOrEqual(2500);
   });
 
   it("keeps the active model resident after a vision answer", async () => {
-    const fetch = vi.fn(async () => reply());
+    const fetch = vi.fn(async () => sseReply());
     const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
     await runtime.describe({ baseUrl: "http://127.0.0.1:11434", model: "vlm", image: "data:image/jpeg;base64,QUJD" },
       () => {}, new AbortController().signal);
@@ -120,12 +129,7 @@ describe("bundled model contexts", () => {
 });
 
 describe("local context budgets", () => {
-  const reply = () => new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
-      controller.close();
-    },
-  }));
+  const reply = ndjsonReply;
   const sentence = "Photosynthesis converts sunlight into chemical energy inside chloroplasts. ";
   const document = {
     name: "two-pages.pdf", truncated: false, recognized: false,
@@ -145,9 +149,10 @@ describe("local context budgets", () => {
       document: { ...document, responseFormat: { kind: "exam", mode: "exam", examType: "standard", count: 6 } },
     });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(body.max_tokens).toBeGreaterThan(Math.floor(8192 / 3));
-    expect(body.max_tokens).toBeLessThanOrEqual(4096);
-    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(8192 - 100);
+    expect(body.options.num_ctx).toBe(8192);
+    expect(body.options.num_predict).toBeGreaterThan(Math.floor(8192 / 3));
+    expect(body.options.num_predict).toBeLessThanOrEqual(4096);
+    expect(local.estimateTokens(body.messages) + body.options.num_predict).toBeLessThanOrEqual(8192 - 100);
     const text = JSON.parse(body.messages[1].content).document.text;
     expect(text).toContain("[Page 1]");
     expect(text).toContain("[Page 2]");
@@ -163,8 +168,8 @@ describe("local context budgets", () => {
     const body = JSON.parse(fetch.mock.calls[0][1].body);
     const text = JSON.parse(body.messages[1].content).document.text;
     expect(text.length).toBeLessThan(50_000);
-    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
-    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+    expect(body.options.num_predict).toBeGreaterThanOrEqual(1024);
+    expect(local.estimateTokens(body.messages) + body.options.num_predict).toBeLessThanOrEqual(4096);
   });
 
   it("uses compact exam instructions so papers fit a small runtime context", () => {
@@ -193,12 +198,7 @@ describe("local context budgets", () => {
 });
 
 describe("local passage and page text", () => {
-  const reply = () => new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
-      controller.close();
-    },
-  }));
+  const reply = ndjsonReply;
   const document = {
     name: "pages.pdf", truncated: false, recognized: false,
     text: "[Page 1]\nAlpha matter.\n\n[Page 2]\nBeta matter.\n\n",
@@ -261,12 +261,7 @@ describe("local passage and page text", () => {
 });
 
 describe("local context planning", () => {
-  const reply = () => new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
-      controller.close();
-    },
-  }));
+  const reply = ndjsonReply;
   const document = {
     name: "notes.pdf", truncated: false, recognized: false,
     text: "[Page 1]\nPhotosynthesis converts sunlight into chemical energy.\n\n",
@@ -282,7 +277,7 @@ describe("local context planning", () => {
     const fetch = vi.fn(async () => reply());
     await ask(fetch, { contextTokens: 8192, maxOutputTokens: 4096 });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(body.max_tokens).toBe(4096);
+    expect(body.options.num_predict).toBe(4096);
     expect(body.options.num_ctx).toBe(8192);
   });
 
@@ -295,7 +290,7 @@ describe("local context planning", () => {
       messages: [...history, { role: "user", content: "Now answer" }] });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
     expect(body.messages.length).toBeLessThan(history.length + 2);
-    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(body.options.num_predict).toBeGreaterThanOrEqual(1024);
   });
 
   it("bounds prompt plus output inside the context instead of truncating the answer first", async () => {
@@ -303,8 +298,8 @@ describe("local context planning", () => {
     const long = { ...document, text: "[Page 1]\n" + "Photosynthesis converts sunlight. ".repeat(10_000) };
     await ask(fetch, { contextTokens: 4096, maxOutputTokens: 4096, document: long });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
-    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+    expect(body.options.num_predict).toBeGreaterThanOrEqual(1024);
+    expect(local.estimateTokens(body.messages) + body.options.num_predict).toBeLessThanOrEqual(4096);
     expect(JSON.parse(body.messages[1].content).document.text.length).toBeLessThan(long.text.length);
   });
 
@@ -315,7 +310,7 @@ describe("local context planning", () => {
       document: { ...document, text: pack, contextPack: true } });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
     expect(body.messages[0].content).toContain("offline reading assistant");
-    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+    expect(local.estimateTokens(body.messages) + body.options.num_predict).toBeLessThanOrEqual(4096);
     expect(JSON.parse(body.messages[1].content).document.text.length).toBeLessThan(pack.length);
   });
 
@@ -341,7 +336,7 @@ describe("local context planning", () => {
   });
 
   it("does not send a context option to a non-Ollama runtime", async () => {
-    const fetch = vi.fn(async () => reply());
+    const fetch = vi.fn(async () => sseReply());
     const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080" }] });
     await runtime.ask({ baseUrl: "http://127.0.0.1:8080", model: "qwen3-1.7b-q4", document,
       messages: [{ role: "user", content: "Explain photosynthesis" }], contextTokens: 8192 },

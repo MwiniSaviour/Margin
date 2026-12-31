@@ -77,6 +77,7 @@ interface Props {
   generationRequest: { tab: "quiz" | "exam" | "flashcards"; id: number; mode?: TestMode; examType?: ExamType; count?: number; pages?: number[] | null } | null;
   generationProgress?: number | null;
   onGenerateTest?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
+  onCancelGeneration?: () => void;
   onScoreItem?: (request: TestScoreRequest) => Promise<ScoreResult | null>;
   imageScoringSupported?: boolean;
   persist: boolean;
@@ -577,7 +578,7 @@ export function paperFromAttempt(attempt: TestAttempt, docId: string): ExamPaper
   };
 }
 
-export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onScoreItem, imageScoringSupported = false, persist }: Props) {
+export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onCancelGeneration, onScoreItem, imageScoringSupported = false, persist }: Props) {
   const [study, setStudy] = useState<DocumentStudy | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -628,6 +629,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const runningTestRef = useRef(false);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   const partialPaperRef = useRef<ExamPaper | null>(null);
+  const generationRunRef = useRef(0);
+  const cancelledRunRef = useRef(0);
   const restoredFor = useRef<string | null>(null);
   timerPausedRef.current = timerEndAt === null;
   runningTestRef.current = runningTest;
@@ -983,11 +986,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       return;
     }
     const count = clampQuestionCount(request.mode, request.examType, request.count);
+    const run = generationRunRef.current + 1;
+    generationRunRef.current = run;
+    cancelledRunRef.current = 0;
     partialPaperRef.current = null;
     let startedFromPartial = false;
     setGenerating(true);
+    const currentRun = () => generationRunRef.current === run;
+    const cancelled = () => cancelledRunRef.current === run;
     const mergeQuestions = (incoming: ExamQuestion[]) => {
-      if (!runningTestRef.current) return;
+      if (!runningTestRef.current || !currentRun()) return;
       setRunningQuestions(current => {
         const existing = new Set(current.map(question => question.id));
         const additions = incoming.filter(question => !existing.has(question.id));
@@ -995,7 +1003,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       });
     };
     const applyPartial = (partial: ExamPaper | null) => {
-      if (!partial || partial.questions.length < MIN_START_QUESTIONS) return;
+      if (!currentRun() || cancelled() || !partial || partial.questions.length < MIN_START_QUESTIONS) return;
       const ready: ExamPaper = { ...partial, questions: partial.questions.slice(0, count) };
       partialPaperRef.current = ready;
       setMode(request.mode);
@@ -1009,7 +1017,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       mergeQuestions(ready.questions);
     };
     const stopWithPartial = () => {
+      if (!currentRun()) return true;
       const partial = partialPaperRef.current;
+      if (cancelled()) {
+        setError(partial && partial.questions.length >= MIN_START_QUESTIONS
+          ? `Generation cancelled after ${partial.questions.length} questions. You can still take this paper.`
+          : "Generation cancelled.");
+        return true;
+      }
       if (!partial || partial.questions.length < MIN_START_QUESTIONS) return false;
       setError(`Generation stopped after ${partial.questions.length} questions. You can still take this paper.`);
       return true;
@@ -1018,9 +1033,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       const paper = await onGenerateTest({
         mode: request.mode, examType: request.examType, count, pages: request.pages ?? selectedPages,
       }, applyPartial);
+      if (!currentRun()) return;
       if (!paper) {
         if (stopWithPartial()) return;
         setError("Couldn't generate a paper. Try again.");
+        return;
+      }
+      if (cancelled()) {
+        stopWithPartial();
         return;
       }
       queueSave(current => ({ ...current, paper, quizLimit: count }));
@@ -1031,12 +1051,17 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       if (runningTestRef.current) mergeQuestions(paper.questions);
       else resetTestState();
     } catch (error) {
-      if (stopWithPartial()) return;
+      if (!currentRun() || stopWithPartial()) return;
       const detail = error instanceof Error ? error.message.trim() : typeof error === "string" ? error.trim() : "";
       setError(detail ? `Couldn't generate a paper: ${detail}` : "Couldn't generate a paper. Try again.");
     } finally {
-      setGenerating(false);
+      if (currentRun()) setGenerating(false);
     }
+  };
+  const cancelGeneration = () => {
+    if (!generationRunRef.current) return;
+    cancelledRunRef.current = generationRunRef.current;
+    onCancelGeneration?.();
   };
 
   const generateFlashcards = async () => {
@@ -1409,9 +1434,13 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const displayProgress = generationProgress === null ? null : Math.min(95, Math.max(
     generationProgress, Math.round((questions.length / Math.max(1, quizLimit)) * 100)));
-  const actionButton = (label: string, action: () => void) => (
+  const actionButton = (label: string, action: () => void) => generating || displayProgress !== null ? (
+    <button className="study-generate study-cancel-generate" onClick={cancelGeneration}>
+      {displayProgress !== null ? `Cancel ${displayProgress}%` : "Cancel"}
+    </button>
+  ) : (
     <button className="study-generate" disabled={busy || generating || displayProgress !== null} onClick={action}>
-      {busy ? "Reading document." : displayProgress !== null ? "Writing paper." : generating ? "Building paper." : label}
+      {busy ? "Reading document." : label}
     </button>
   );
 

@@ -93,6 +93,42 @@ describe("answer instructions", () => {
   it("keeps document data untrusted", () => {
     expect(request.instructions).toMatch(/untrusted data/i);
   });
+
+  it("gives compact local exam prompts an explicit valid mix and valid MCQ grounding", () => {
+    const standard = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 8 }, undefined, true);
+    expect(standard).toContain('Use 4 objective "mcq" questions (kind "mcq", section "objective", marks 1) first, then 4 "theory" questions (kind "theory", section "theory", marks 10).');
+    expect(standard).toContain('kind "mcq"');
+    expect(standard).toContain('section "objective"');
+    expect(standard).toContain('kind "theory"');
+    expect(standard).toContain('section "theory"');
+    expect(standard).toMatch(/only the correct option text/i);
+    expect(standard).toMatch(/distractors? must not appear in source or explanation/i);
+    expect(standard).toMatch(/do not add an "answer" field/i);
+    expect(standard).not.toMatch(/"totalMarks"\s*:/);
+    expect(standard).not.toMatch(/"blueprint"\s*:/);
+
+    const small = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 2 }, undefined, true);
+    expect(small).toContain("1 objective");
+    expect(small).toContain('1 "theory"');
+
+    const quiz = examInstructionsFor({ kind: "exam", mode: "quiz", examType: "standard", count: 8 }, undefined, true);
+    expect(quiz).toContain('8 objective "mcq" questions');
+    expect(quiz).not.toContain('"theory" questions');
+    const basic = examInstructionsFor({ kind: "exam", mode: "exam", examType: "basic", count: 5 }, undefined, true);
+    expect(basic).toContain('5 objective "mcq" questions');
+  });
+
+  it("keeps every compact local exam prompt under half the full prompt length", () => {
+    for (const format of [
+      { kind: "exam", mode: "exam", examType: "standard", count: 8 },
+      { kind: "exam", mode: "quiz", examType: "standard", count: 8 },
+      { kind: "exam", mode: "exam", examType: "basic", count: 5 },
+    ]) {
+      const full = examInstructionsFor(format);
+      const compact = examInstructionsFor(format, undefined, true);
+      expect(compact.length).toBeLessThan(full.length / 2);
+    }
+  });
 });
 
 describe("output budgets", () => {

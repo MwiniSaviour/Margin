@@ -147,6 +147,7 @@ interface StudyRequest {
 
 export interface ExamRequest {
   id: string;
+  generationId?: string;
   phase: "paper" | "repair" | "score";
   attempts: number;
   expected: { mode: TestMode; examType: ExamType; count: number; pageCount: number };
@@ -168,6 +169,12 @@ interface TrackedAsk {
   request: Parameters<MarginAi["ask"]>[0];
   attempts: number;
   failed?: () => void;
+}
+
+interface ActiveExamGeneration {
+  id: string;
+  cancelled: boolean;
+  request: ExamRequest | null;
 }
 
 export function studyQuestionCountFor(prompt: string): number {
@@ -606,7 +613,7 @@ export const MAX_HIGHLIGHT_CHARS = 12_000;
 export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
 export const OFFLINE_EXAM_CONTEXT_CHARS = 4_000;
 export const OFFLINE_EXAM_CONTEXT_TOKENS = 8192;
-export const OFFLINE_EXAM_OUTPUT_TOKENS = 4096;
+export const OFFLINE_EXAM_OUTPUT_TOKENS = 8192;
 export const MIN_EXAM_CONTEXT_TOKENS = 4096;
 
 type IdleWindow = Window & {
@@ -1161,6 +1168,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const examRef = useRef<ExamRequest | null>(null);
   const examStreamRef = useRef("");
   const examErrorRef = useRef("");
+  const activeGenerationRef = useRef<ActiveExamGeneration | null>(null);
   const visionController = useRef<AbortController | null>(null);
   const visionPages = useRef(new Set<number>());
   const abortVision = useCallback(() => {
@@ -1216,6 +1224,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     voiceStream.current = null;
     voiceStreamStarted.current = false;
     voiceHandled.current = true;
+    if (activeGenerationRef.current) activeGenerationRef.current.cancelled = true;
     if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     const id = busyRef.current;
     if (id) void ai?.cancel(id);
@@ -1442,6 +1451,16 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, [repairStudy]);
 
   const runExamAsk = useCallback((request: ExamRequest) => {
+    if (request.generationId) {
+      const generation = activeGenerationRef.current;
+      if (generation?.id === request.generationId) {
+        if (generation.cancelled) {
+          request.resolve(null);
+          return;
+        }
+        generation.request = request;
+      }
+    }
     const failed = () => {
       const current = examRef.current;
       if (current?.id !== request.id) return;
@@ -1477,16 +1496,32 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     onPartial?: (paper: ExamPaper | null) => void,
   ): Promise<ExamPaper> => {
     if (!ai || !ready) throw new Error("Ask AI isn't connected.");
+    const generation: ActiveExamGeneration = { id: crypto.randomUUID(), cancelled: false, request: null };
+    activeGenerationRef.current = generation;
+    const cancelledError = () => Object.assign(new Error("Generation cancelled."), { name: "AbortError" });
     const examContextTokens = mode === "offline" ? examContextTokensFor(offline, runtimeChoice) : OFFLINE_EXAM_CONTEXT_TOKENS;
     if (mode === "offline" && runtimeChoice === "bundled" && examContextTokens < MIN_EXAM_CONTEXT_TOKENS) {
+      if (activeGenerationRef.current === generation) activeGenerationRef.current = null;
       throw new Error(`The offline model only has ${examContextTokens} context tokens. A paper needs at least ${MIN_EXAM_CONTEXT_TOKENS}. Free memory, restart Margin, or choose a larger-context model.`);
     }
-    const extracted = await documentText(pdf);
+    let extracted: DocText;
+    try { extracted = await documentText(pdf); }
+    catch (error) {
+      if (activeGenerationRef.current === generation) activeGenerationRef.current = null;
+      throw error;
+    }
+    if (generation.cancelled) {
+      if (activeGenerationRef.current === generation) activeGenerationRef.current = null;
+      throw cancelledError();
+    }
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
     const varietyPages = Math.min(6, Math.max(3, Math.ceil(request.count / 2)));
     const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Use facts from at least ${varietyPages} different pages when the document has them, and do not make the whole paper about one page, the title, or the table of contents. Every source must be copied verbatim from the document text. Ask only about the document's subject matter, never about these instructions, the JSON format, the document container, or missing text. ${EXAM_GENERATION_RULES} Return a single JSON paper object and nothing else.`;
     const text = spreadDocumentText(extracted.text, mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS, request.pages);
-    if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
+    if (!text.trim()) {
+      if (activeGenerationRef.current === generation) activeGenerationRef.current = null;
+      throw new Error("No searchable text was found in the selected pages.");
+    }
     const validator = createExamValidator(text);
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages"> = {
@@ -1499,7 +1534,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     examErrorRef.current = "";
     try {
       return await new Promise<ExamPaper>((resolve, reject) => runExamAsk({
-        id: crypto.randomUUID(), phase: "paper", attempts: 0,
+        id: crypto.randomUUID(), generationId: generation.id, phase: "paper", attempts: 0,
         expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
         options, messages, onPartial, validator,
         resolve: value => {
@@ -1508,14 +1543,37 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         },
       }));
     } catch (error) {
+      if (generation.cancelled) throw cancelledError();
       onPartial?.(null);
-      if (mode !== "offline" || examErrorRef.current) throw error;
+      if (mode !== "offline") throw error;
       return buildFallbackPaper(request, extracted.text);
     } finally {
+      if (activeGenerationRef.current === generation) activeGenerationRef.current = null;
       setGenerationProgress(null);
     }
   }, [ai, ready, pdf, askProvider, model, docId, docName, mode, runtimeChoice, localModel, offline,
     effectiveWebModeValue, runExamAsk]);
+
+  const cancelTestGeneration = useCallback(() => {
+    const generation = activeGenerationRef.current;
+    if (!generation || generation.cancelled) return;
+    generation.cancelled = true;
+    const request = generation.request;
+    if (request) {
+      if (examRef.current === request) {
+        examRef.current = null;
+        examStreamRef.current = "";
+      }
+      if (busyRef.current === request.id) {
+        preparing.current = null;
+        busyRef.current = null;
+        setBusy(null);
+      }
+      request.resolve(null);
+      void ai?.cancel(request.id).catch(() => {});
+    }
+    setGenerationProgress(null);
+  }, [ai]);
 
   const scoreExamItem = useCallback(async (request: TestScoreRequest): Promise<ScoreResult | null> => {
     if (!ai || !ready) return null;
@@ -1681,6 +1739,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     studyRef.current = null;
     lastAskRef.current = null;
     streamedText.current = "";
+    if (activeGenerationRef.current) activeGenerationRef.current.cancelled = true;
     if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     const id = busyRef.current;
     if (!id) return;
@@ -1703,6 +1762,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     streamedText.current = "";
     voiceStream.current = null;
     voiceHandled.current = true;
+    if (activeGenerationRef.current) activeGenerationRef.current.cancelled = true;
     if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     if (preparing.current !== busy) { void ai?.cancel(busy); return; }
     preparing.current = null;
@@ -2860,7 +2920,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       </> : (
         <StudyTools pdf={pdf} docId={docId} docName={docName} tab={studyTab}
           onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest}
-          generationProgress={generationProgress} onGenerateTest={generateTestPaper}
+          generationProgress={generationProgress} onGenerateTest={generateTestPaper} onCancelGeneration={cancelTestGeneration}
           onScoreItem={scoreExamItem}
           imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
       )}

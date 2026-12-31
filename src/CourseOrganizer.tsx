@@ -1,8 +1,8 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import type { CourseTreeNode, StudyCourse, StudyDocument } from "./study";
 import { addFolder, deleteFolder, fileDocumentIds, folderPaths, moveFile, renameFolder } from "./courseTree";
-import { useOutsideClose } from "./useOutsideClose";
 
 interface Props {
   course: StudyCourse;
@@ -29,11 +29,69 @@ export function CourseOrganizer({ course, currentDocumentId, onOpenDocument, onR
   const [addingTo, setAddingTo] = useState<string | null | undefined>(undefined);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<{ id: string; name: string; anchor: HTMLButtonElement } | null>(null);
   const [open, setOpen] = useState<Set<string>>(() => new Set(folderPaths(tree).map(folder => folder.id)));
   const documents = new Map(course.documents.map(document => [document.id, document]));
   const confirmRef = useRef<HTMLDivElement>(null);
-  useOutsideClose(confirmRef, confirmingId !== null, () => setConfirmingId(null));
+
+  useLayoutEffect(() => {
+    const popover = confirmRef.current;
+    if (!confirmTarget || !popover) return;
+    const anchor = confirmTarget.anchor.getBoundingClientRect();
+    const margin = 8;
+    const gap = 6;
+    const width = popover.offsetWidth;
+    const height = popover.offsetHeight;
+    const left = Math.min(
+      Math.max(margin, anchor.right - width),
+      Math.max(margin, window.innerWidth - width - margin),
+    );
+    const below = anchor.bottom + gap;
+    const top = below + height <= window.innerHeight - margin
+      ? below
+      : Math.max(margin, anchor.top - height - gap);
+    popover.style.left = `${left}px`;
+    popover.style.top = `${top}px`;
+  }, [confirmTarget]);
+
+  useEffect(() => {
+    if (!confirmTarget) return;
+    const anchor = confirmTarget.anchor;
+    const dismiss = (restoreFocus: boolean) => {
+      setConfirmTarget(current => current?.id === confirmTarget.id ? null : current);
+      if (restoreFocus && anchor.isConnected) anchor.focus({ preventScroll: true });
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (confirmRef.current?.contains(target) || anchor.contains(target)) return;
+      dismiss(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss(true);
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && confirmRef.current?.contains(target)) return;
+      dismiss(false);
+    };
+    const onResize = () => dismiss(false);
+    const onBlur = () => dismiss(false);
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [confirmTarget]);
 
   const updateTree = (next: CourseTreeNode[]) => onUpdate(current => ({ ...current, folder: { name: current.folder?.name ?? current.name, tree: next } }));
   const toggle = (id: string) => setOpen(current => {
@@ -85,7 +143,7 @@ export function CourseOrganizer({ course, currentDocumentId, onOpenDocument, onR
   const renderFile = (id: string, name: string, path: string, depth: number) => {
     if (!documents.has(id)) return null;
     const isCurrent = currentDocumentId === id;
-    const confirming = confirmingId === id;
+    const confirming = confirmTarget?.id === id;
     return <div className={`library-document-item library-tree-file${isCurrent ? " current" : ""}${confirming ? " confirming" : ""}`}
       key={`${id}-${path}`} draggable={!confirming}
       onDragStart={event => event.dataTransfer.setData("text/course-document", id)}
@@ -101,34 +159,46 @@ export function CourseOrganizer({ course, currentDocumentId, onOpenDocument, onR
       <button className="library-icon-button" title={`Remove ${name}`} aria-label={`Remove ${name}`}
         onPointerDown={event => event.stopPropagation()}
         onMouseDown={event => event.stopPropagation()}
-        onClick={event => { event.stopPropagation(); setConfirmingId(confirming ? null : id); }}>
+        onClick={event => { event.stopPropagation(); setConfirmTarget(confirming ? null : { id, name, anchor: event.currentTarget }); }}>
         <Icon name="close" size={13} />
       </button>
-      {confirming && <div className="library-confirm-popover" ref={confirmRef}
-        role="alertdialog" aria-label={`Remove ${name}?`}>
-        <span title={name}>Remove “{name}”?</span>
-        <div className="library-confirm-actions">
-          <button type="button" className="link small" onClick={() => setConfirmingId(null)}>Cancel</button>
-          <button type="button" className="btn primary" onClick={() => { setConfirmingId(null); onRemoveDocument(id); }}>Remove</button>
-        </div>
-      </div>}
-    </div>;
+    </div>
   };
 
-  return <div className="library-organizer"
-    onDragOver={event => event.preventDefault()}
-    onDrop={event => {
-      event.preventDefault();
-      const id = event.dataTransfer.getData("text/course-document");
-      if (id) updateTree(moveFile(tree, id, null));
-    }}>
-    <div className="library-organizer-head">
-      <button className="library-import-url" onClick={() => setAddingTo(null)}><Icon name="folder" size={14} /> New folder</button>
+  return <>
+    <div className="library-organizer"
+      onDragOver={event => event.preventDefault()}
+      onDrop={event => {
+        event.preventDefault();
+        const id = event.dataTransfer.getData("text/course-document");
+        if (id) updateTree(moveFile(tree, id, null));
+      }}>
+      <div className="library-organizer-head">
+        <button className="library-import-url" onClick={() => setAddingTo(null)}><Icon name="folder" size={14} /> New folder</button>
+      </div>
+      {addingTo === null && <NewFolder onAdd={name => { updateTree(addFolder(tree, null, name)); setAddingTo(undefined); }} />}
+      {tree.map(node => node.kind === "folder" ? renderFolder(node, 0) : renderFile(node.documentId, node.name, node.path, 0))}
+      {course.documents.filter(document => !grouped.has(document.id)).map(document => renderFile(document.id, document.name, document.name, 0))}
+      {!course.documents.length && !tree.length && <p className="library-course-empty">Import a file or folder to start studying.</p>}
     </div>
-    {addingTo === null && <NewFolder onAdd={name => { updateTree(addFolder(tree, null, name)); setAddingTo(undefined); }} />}
-    {tree.map(node => node.kind === "folder" ? renderFolder(node, 0) : renderFile(node.documentId, node.name, node.path, 0))}
-    {course.documents.filter(document => !grouped.has(document.id)).map(document => renderFile(document.id, document.name, document.name, 0))}
-    {!course.documents.length && !tree.length && <p className="library-course-empty">Import a file or folder to start studying.</p>}
-  </div>;
+    {confirmTarget && createPortal(
+      <div ref={confirmRef} className="library-confirm-popover" role="alertdialog" aria-label={`Remove ${confirmTarget.name}?`}>
+        <p className="library-confirm-message">Remove “<strong title={confirmTarget.name}>{confirmTarget.name}</strong>”?</p>
+        <div className="library-confirm-actions">
+          <button type="button" className="btn ghost" autoFocus onClick={() => {
+            const anchor = confirmTarget.anchor;
+            setConfirmTarget(null);
+            anchor.focus({ preventScroll: true });
+          }}>Cancel</button>
+          <button type="button" className="btn primary" onClick={() => {
+            const id = confirmTarget.id;
+            setConfirmTarget(null);
+            onRemoveDocument(id);
+          }}>Remove</button>
+        </div>
+      </div>,
+      document.body,
+    )}
+  </>;
 }
 

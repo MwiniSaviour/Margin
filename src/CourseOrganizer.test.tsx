@@ -75,15 +75,17 @@ describe("course organizer", () => {
     const remove = container.querySelector('[aria-label="Remove Notes.pdf"]') as HTMLButtonElement;
     await act(async () => { remove.click(); });
     expect(onRemoveDocument).not.toHaveBeenCalled();
-    const dialog = container.querySelector('[role="alertdialog"]');
+    const dialog = document.querySelector('[role="alertdialog"]');
     expect(dialog?.textContent).toContain("Notes.pdf");
+    expect(dialog?.closest(".library-organizer")).toBeNull();
+    expect([...dialog!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Cancel", "Remove"]);
     const cancel = [...dialog!.querySelectorAll("button")].find(button => button.textContent === "Cancel") as HTMLButtonElement;
     await act(async () => { cancel.click(); });
-    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(onRemoveDocument).not.toHaveBeenCalled();
 
     await act(async () => { remove.click(); });
-    const confirm = [...container.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === "Remove") as HTMLButtonElement;
+    const confirm = [...document.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === "Remove") as HTMLButtonElement;
     await act(async () => { confirm.click(); });
     expect(onRemoveDocument).toHaveBeenCalledWith("doc-1");
   });

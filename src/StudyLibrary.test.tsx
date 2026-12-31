@@ -92,7 +92,7 @@ const mountLibrary = async (currentDocument: StudyDocument) => {
 };
 
 describe("study library courses", () => {
-  it("gives the white focus to the course and exact file being read", async () => {
+  it("marks the course and exact file being read", async () => {
     await updateStudyWorkspace(() => ({ id: "workspace", courses: [biologyCourse(), hciCourse()] }));
     const onCourseChange = await mountLibrary({ id: "doc-1", name: "Notes.pdf" });
 
@@ -116,16 +116,16 @@ describe("study library courses", () => {
     expect(row).toBeTruthy();
 
     await act(async () => { row.click(); });
-    expect(container.querySelector('[role="alertdialog"]')).toBeTruthy();
+    expect(document.querySelector('[role="alertdialog"]')).toBeTruthy();
     expect((await getStudyWorkspace()).courses[0].documents).toHaveLength(1);
 
-    const cancel = [...container.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === "Cancel") as HTMLButtonElement;
+    const cancel = [...document.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === "Cancel") as HTMLButtonElement;
     await act(async () => { cancel.click(); });
-    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect((await getStudyWorkspace()).courses[0].documents).toHaveLength(1);
 
     await act(async () => { row.click(); });
-    const confirm = [...container.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === "Remove") as HTMLButtonElement;
+    const confirm = [...document.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === "Remove") as HTMLButtonElement;
     await act(async () => { confirm.click(); });
 
     await waitFor(() => expect(container.querySelector('[aria-label="Remove Notes.pdf"]')).toBeNull());

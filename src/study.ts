@@ -541,7 +541,11 @@ const SCORE_FAILURE_CODES: ReadonlySet<string> = new Set<ScoreFailureCode>([
   "missing-model", "unavailable", "input", "render",
 ]);
 
-function parseAttemptMarking(value: unknown): AttemptMarking | undefined {
+function parseAttemptMarking(
+  value: unknown,
+  questionIds: ReadonlySet<string>,
+  markedQuestionIds: ReadonlySet<string>,
+): AttemptMarking | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Saved test marking is invalid.");
@@ -559,6 +563,12 @@ function parseAttemptMarking(value: unknown): AttemptMarking | undefined {
     const questionId = mark.questionId;
     if (typeof questionId !== "string" || !questionId.trim() || seen.has(questionId)) {
       throw new Error("Saved test marking question is invalid.");
+    }
+    if (!questionIds.has(questionId)) {
+      throw new Error("Saved test marking question does not belong to the attempt.");
+    }
+    if (markedQuestionIds.has(questionId)) {
+      throw new Error("Saved test marking question is already marked.");
     }
     seen.add(questionId);
     if (!Number.isInteger(mark.automaticRequests) ||
@@ -589,7 +599,7 @@ function parseAttemptMarking(value: unknown): AttemptMarking | undefined {
     let rejectedRoutes: string[] | undefined;
     if (mark.rejectedRoutes !== undefined) {
       if (!Array.isArray(mark.rejectedRoutes) || mark.rejectedRoutes.some(route =>
-        typeof route !== "string" || !route.trim() || route.length > 300) ||
+        typeof route !== "string" || !route.trim() || route.length > 2048) ||
         new Set(mark.rejectedRoutes).size !== mark.rejectedRoutes.length) {
         throw new Error("Saved test marking rejected routes are invalid.");
       }
@@ -608,14 +618,20 @@ function parseAttemptMarking(value: unknown): AttemptMarking | undefined {
 
 export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): TestAttempt {
   const { marking: rawMarking, ...attempt } = value as TestAttempt & { marking?: unknown };
+  const questions = Array.isArray(attempt.questions) ? attempt.questions : [];
   const answers = Array.isArray(attempt.answers) ? attempt.answers.filter(isTestAnswerValue) : [];
-  const marking = parseAttemptMarking(rawMarking);
+  const scoreResults = Array.isArray(attempt.scoreResults) ? attempt.scoreResults.filter(isScoreResult) : [];
+  const questionIds = new Set(
+    questions.flatMap(question => question && typeof question === "object" && typeof question.id === "string" ?
+      [question.id] : []),
+  );
+  const marking = parseAttemptMarking(rawMarking, questionIds, new Set(scoreResults.map(result => result.questionId)));
   return {
     ...attempt,
     id: typeof attempt.id === "string" && attempt.id ? attempt.id : crypto.randomUUID(),
     mode: isTestMode(attempt.mode) ? attempt.mode : "quiz",
     examType: isExamType(attempt.examType) ? attempt.examType : "basic",
-    questions: Array.isArray(attempt.questions) ? attempt.questions : [],
+    questions,
     answers,
     correct: Number.isInteger(attempt.correct) ? attempt.correct : 0,
     total: Number.isInteger(attempt.total) ? attempt.total : 0,
@@ -624,7 +640,7 @@ export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): Te
     paperId: typeof attempt.paperId === "string" ? attempt.paperId : undefined,
     criterionScores: Array.isArray(attempt.criterionScores) ?
       attempt.criterionScores.filter(isCriterionScore) : [],
-    scoreResults: Array.isArray(attempt.scoreResults) ? attempt.scoreResults.filter(isScoreResult) : [],
+    scoreResults,
     modelAssisted: attempt.modelAssisted === true,
     imageScoringCount: Number.isFinite(attempt.imageScoringCount) ? Math.max(0, attempt.imageScoringCount) : 0,
     sectionScores: attempt.sectionScores && typeof attempt.sectionScores === "object" ?

@@ -6,7 +6,7 @@ import type { PDFDocumentProxy } from "./pdf";
 import { deleteAiHistory, getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
 import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMaxOutputTokens, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalModel, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
-import { effectiveWebMode, nextWebSearchMode, webSearchUnavailable } from "./webSearch";
+import { effectiveWebMode, nextWebSearchMode, webSearchUnavailable, type WebSearchMode } from "./webSearch";
 import { getVisualNotes, listAiConversations, onStoredDataCleared, saveVisualNotes } from "./recent";
 import { capNotes, mergeStoredVisualNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
 
@@ -19,9 +19,11 @@ import { readSetting, writeSetting } from "./preferences";
 import { usePayments } from "./payments/usePayments";
 import { loadPdf } from "./pdf";
 import { StudyTools, type TestGenerationRequest, type TestScoreOutcome, type TestScoreRequest } from "./StudyTools";
+import { normalizeScoreFailureCode, type ScoreRoute } from "./scoreRouting";
+import { scoreRoutesFromCatalogs, type ScoreCatalogModel } from "./scoreRouteCatalog";
 import {
   evaluateBlueprint, EXAM_GENERATION_RULES, parseExamPaper, parseExamRepairQuestions, parseExamScore, parsePartialExamPaper, resolveLabelsRequired, rubricFor,
-  type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
+  type ExamPaper, type ExamQuestion, type ExamType, type RubricId, type ScoreResult, type TestMode,
 } from "./examSchema";
 import { ungroundedExamQuestions } from "./examGrounding";
 import { buildFallbackPaper } from "./examFallback";
@@ -98,6 +100,7 @@ export interface BundledCatalogEntry {
   sizeBytes: number;
   contextTokens: number;
   description?: string;
+  vision?: boolean;
   installed: boolean;
   selected: boolean;
 }
@@ -163,7 +166,6 @@ export interface ExamRequest {
 
 interface ScoreRequest {
   id: string;
-  attempts: number;
   questionId: string;
   rubricId: RubricId;
   labelsRequired?: boolean;
@@ -218,6 +220,10 @@ export function imageScoringSupportedFor(mode: "online" | "offline", provider: s
   return ["gemini", "openrouter", "custom"].includes(provider);
 }
 
+function isAskProvider(value: string): value is Parameters<MarginAi["ask"]>[0]["provider"] {
+  return ["chatgpt", "claude", "agy", "gemini", "openrouter", "custom", "local", "bundled"].includes(value);
+}
+
 function typedAnswerText(answer: TestScoreRequest["answer"]): string {
   if (typeof answer === "string") return answer;
   if (answer && typeof answer === "object" && "text" in answer) return answer.text ?? "";
@@ -226,6 +232,53 @@ function typedAnswerText(answer: TestScoreRequest["answer"]): string {
 
 export function scoreImagesFor(learnerImage: string | undefined, sourcePage: string | undefined): string[] {
   return [learnerImage, sourcePage].filter((image): image is string => typeof image === "string" && image.length > 0);
+}
+
+export function scoreMessagesFor(request: TestScoreRequest, prompt: string): AiMessage[] {
+  const messages: AiMessage[] = [{ role: "user", content: prompt }];
+  if (!request.repair) return messages;
+  const detail = request.repair.detail?.trim().slice(0, 600) || "The previous mark was not valid JSON or did not match the rubric.";
+  return [...messages, {
+    role: "user",
+    content: `That score was not usable: ${detail}\nReturn one corrected JSON score object and nothing else.`,
+  }];
+}
+
+export function scoreAskOptions({
+  route, docName, extracted, excerpt, responseFormat, images, localRoute, webMode, offline,
+}: {
+  route: ScoreRoute;
+  docName: string;
+  extracted: Pick<DocText, "truncated" | "recognized">;
+  excerpt: string;
+  responseFormat: ReturnType<typeof scoreResponseFormat>;
+  images: readonly string[];
+  localRoute: boolean;
+  webMode: WebSearchMode;
+  offline: OfflineRuntimeStatus | null;
+}): Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages"> {
+  if (!isAskProvider(route.provider)) throw new Error("The selected provider cannot mark answers.");
+  const contextTokens = route.provider === "bundled"
+    ? route.contextTokens ?? offlineContextTokensForAsk(offline, examContextTokensFor(offline, "bundled"), "bundled")
+    : route.provider === "local"
+      ? route.contextTokens ?? examContextTokensFor(offline, "ollama")
+      : undefined;
+  return {
+    provider: route.provider,
+    model: route.model,
+    ...(route.provider === "local" || route.provider === "bundled" ? {
+      ...(route.provider === "local" ? { baseUrl: route.baseUrl } : {}),
+      ...(route.bytes !== undefined ? { bytes: route.bytes } : {}),
+    } : {}),
+    contextTokens,
+    maxOutputTokens: localRoute ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+    ...(images.length ? { images: [...images] } : {}),
+    document: {
+      name: docName, text: excerpt, truncated: extracted.truncated, recognized: extracted.recognized,
+      responseFormat, contextPack: true, localCompact: localRoute,
+    },
+    webSearch: { mode: localRoute ? "off" : webMode, query: "" },
+  };
 }
 
 export function scorePromptFor(request: TestScoreRequest, rubricId: RubricId, sourceExcerpt = ""): string {
@@ -255,17 +308,32 @@ export function scorePromptFor(request: TestScoreRequest, rubricId: RubricId, so
   return lines.join("\n");
 }
 
-export function scoreFailureFromError(error: unknown): TestScoreOutcome {
-  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return { ok: false, error: (message.trim() || "The model couldn't mark this answer. Try again.").slice(0, 400) };
+export type LocalScoreFailureKind = "cancelled" | "config" | "render" | "input";
+
+export function localScoreFailure(kind: LocalScoreFailureKind): TestScoreOutcome {
+  switch (kind) {
+    case "cancelled": return { ok: false, error: "Marking was cancelled.", code: "cancelled" };
+    case "config": return { ok: false, error: "Ask AI isn't connected.", code: "config" };
+    case "render": return { ok: false, error: "Couldn't render the source page to mark this drawing. Try again.", code: "render" };
+    case "input": return { ok: false, error: "Couldn't read the document to mark this answer. Try again.", code: "input" };
+  }
 }
 
-/** Returns true when a repair ask was started; invalid responses never become a synthetic score. */
+export function scoreFailureFromError(error: unknown, rawCode?: string): TestScoreOutcome {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const embedded = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+  return {
+    ok: false,
+    error: (message.trim() || "The model couldn't mark this answer. Try again.").slice(0, 400),
+    code: normalizeScoreFailureCode(rawCode) ?? normalizeScoreFailureCode(embedded) ?? "transient",
+  };
+}
+
+/** Invalid responses become an unreadable failure; StudyTools decides whether to repair or try another route. */
 export function finishScoreResponse(
   scoreRef: { current: ScoreRequest | null },
   scoreStreamRef: { current: string },
   id: string,
-  ask: (request: ScoreRequest) => void,
 ): boolean {
   const request = scoreRef.current;
   if (!request || request.id !== id) { scoreStreamRef.current = ""; return false; }
@@ -276,27 +344,15 @@ export function finishScoreResponse(
     rubricId: request.rubricId,
     labelsRequired: request.labelsRequired,
   });
+  scoreRef.current = null;
   if (parsed.ok) {
-    scoreRef.current = null;
     request.resolve({ ok: true, score: parsed.score });
     return false;
   }
-  if (request.attempts === 0) {
-    const repair: ScoreRequest = {
-      ...request,
-      id: crypto.randomUUID(),
-      attempts: 1,
-      messages: [...request.messages, {
-        role: "user",
-        content: `That score was not usable: ${parsed.error.slice(0, 600)}\nReturn one corrected JSON score object and nothing else.`,
-      }],
-    };
-    scoreRef.current = repair;
-    ask(repair);
-    return true;
-  }
-  scoreRef.current = null;
-  request.resolve({ ok: false, error: "The model's mark could not be read. Try again." });
+  request.resolve({
+    ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+    repairDetail: parsed.error.slice(0, 600),
+  });
   return false;
 }
 
@@ -1219,13 +1275,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     ? "Native Web uses Google Search grounding, which has a separate daily quota for your Google project."
     : "";
   const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("margin:ai-key-revision"));
-  const [models, setModels] = useState<{ id: string; name: string }[]>([]);
-  const [cloudFallbackModels, setCloudFallbackModels] = useState<{ id: string; name: string }[]>([]);
+  const [cloudModels, setCloudModels] = useState<Partial<Record<string, ScoreCatalogModel[]>>>({});
+  const models = cloudModels.chatgpt ?? [];
   const agyModels = useMemo(() => [{ id: "", name: "Default model" }, ...(status?.agy?.models ?? [])], [status?.agy?.models]);
   const modelKey = `margin:ai-model:${askProvider}`;
   const savedModel = useSyncExternalStore(subscribeAiPreferences, () => readSetting(modelKey) ?? "");
-  const cloudModel = cloudModelFor(askProvider, savedModel,
-    askProvider === "chatgpt" ? models : cloudFallbackModels, agyModels);
+  const cloudModel = cloudModelFor(askProvider, savedModel, cloudModels[askProvider] ?? [], agyModels);
 
   const availableLocal = localStatuses.filter(entry => entry.ok).flatMap(entry => entry.models.map(entryModel => ({ ...entryModel, baseUrl: entry.baseUrl })));
   const localModel = localChoice && availableLocal.some(entry => entry.id === localChoice.id && entry.baseUrl === localChoice.baseUrl)
@@ -1447,7 +1502,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
   // ChatGPT's model list depends on the signed-in account.
   const chatgptConnected = !!status?.chatgpt.connected;
-  const connected = {
+  const connected: Record<string, boolean> = {
     chatgpt: cloudProviderConnected(status, "chatgpt", "chatgpt", geminiMode),
     claude: cloudProviderConnected(status, "claude", "claude", geminiMode),
     agy: cloudProviderConnected(status, "gemini", "agy", "agy"),
@@ -1460,33 +1515,50 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const ready = loaded && (mode === "offline" ? offlineReady : cloudProviderConnected(status, provider, askProvider, geminiMode));
   useEffect(() => {
     setSetupError(null);
-    if (!ai || mode !== "online" || provider !== "chatgpt" || !chatgptConnected) return;
+    if (!ai) { setCloudModels({}); return; }
     let current = true;
-    void ai.chatgptModels().then((result) => {
+    type ModelResult = { ok?: boolean; models?: { id: string; name?: string; contextLength?: number | null; inputModalities?: string[] }[]; error?: string; code?: string };
+    const load = async (key: string, request: () => Promise<ModelResult>) => {
+      try { return { key, result: await request() }; }
+      catch (error) { return { key, result: { ok: false, error: error instanceof Error ? error.message : "Couldn't load models." } }; }
+    };
+    const tasks: Promise<{ key: string; result: ModelResult }>[] = [];
+    if (connected.chatgpt) tasks.push(load("chatgpt", () => ai.chatgptModels()));
+    if (connected.claude) tasks.push(load("claude", async () => ({ ok: true, models: CLAUDE_MODELS.map(({ id, name }) => ({ id, name })) })));
+    if (connected.agy) tasks.push(load("agy", async () => ({ ok: true, models: agyModels.map(({ id, name }) => ({ id, name })) })));
+    if (connected.gemini) tasks.push(load("gemini", () => ai.geminiModels()));
+    if (connected.openrouter) tasks.push(load("openrouter", () => ai.openRouterModels()));
+    if (connected.custom) tasks.push(load("custom", () => ai.customModels()));
+    void Promise.all(tasks).then((results) => {
       if (!current) return;
-      if (!result.ok) {
-        if (result.code === "signed_out") void ai.status().then(setStatus);
-        setSetupError(result.error ?? null);
-        return;
+      const loaded = new Map<string, ScoreCatalogModel[]>();
+      for (const { key, result } of results) {
+        if (!result.ok) {
+          if (key === "chatgpt") {
+            if (result.code === "signed_out") void ai.status().then(value => { if (current) setStatus(value); });
+            if (mode === "online" && provider === "chatgpt") setSetupError(result.error ?? null);
+          }
+          continue;
+        }
+        loaded.set(key, (result.models ?? []).map(model => ({
+          id: model.id,
+          name: model.name ?? model.id,
+          ...(typeof model.contextLength === "number" ? { contextLength: model.contextLength } : {}),
+          ...(model.inputModalities ? { inputModalities: model.inputModalities } : {}),
+        })));
       }
-      setModels(result.models ?? []);
+      setCloudModels(previous => {
+        const next: Partial<Record<string, ScoreCatalogModel[]>> = {};
+        for (const key of ["chatgpt", "claude", "agy", "gemini", "openrouter", "custom"]) {
+          if (!connected[key]) continue;
+          const models = loaded.get(key) ?? previous[key];
+          if (models) next[key] = models;
+        }
+        return next;
+      });
     });
     return () => { current = false; };
-  }, [ai, mode, provider, chatgptConnected]);
-
-  // A configured provider is usable without a saved model: fall back to the first model it offers.
-  useEffect(() => {
-    if (!ai || mode !== "online") { setCloudFallbackModels([]); return; }
-    const load = provider === "gemini" && geminiMode === "api" && status?.gemini?.configured ? () => ai.geminiModels()
-      : provider === "openrouter" && status?.openrouter?.configured ? () => ai.openRouterModels()
-      : provider === "custom" && status?.custom?.configured ? () => ai.customModels() : null;
-    if (!load) { setCloudFallbackModels([]); return; }
-    let current = true;
-    void load().then(result => {
-      if (current) setCloudFallbackModels((result.models ?? []).map(({ id, name }) => ({ id, name })));
-    }).catch(() => { if (current) setCloudFallbackModels([]); });
-    return () => { current = false; };
-  }, [ai, mode, provider, geminiMode, keyRevision, status?.gemini?.configured, status?.openrouter?.configured, status?.custom?.configured]);
+  }, [ai, mode, provider, geminiMode, keyRevision, chatgptConnected, connected.claude, connected.agy, connected.gemini, connected.openrouter, connected.custom, agyModels]);
 
   const dispatchAsk = useCallback((request: Parameters<MarginAi["ask"]>[0], failed?: () => void) => {
     const attempts = lastAskRef.current?.id === request.id ? lastAskRef.current.attempts : 0;
@@ -1679,10 +1751,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, [ai]);
 
   const scoreExamItem = useCallback(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
-    const cancelled: TestScoreOutcome = { ok: false, error: "Marking was cancelled." };
+    const cancelled = localScoreFailure("cancelled");
     if (request.signal?.aborted) return cancelled;
-    if (!ai || !ready) return { ok: false, error: "Ask AI isn't connected." };
+    const route = request.route;
+    if (!ai || !route || !isAskProvider(route.provider)) return localScoreFailure("config");
     const client = ai;
+    const localRoute = route.mode === "local";
     const { question } = request;
     const drawing = question.kind === "drawing";
     const rubricId = question.rubricId ?? (drawing ? "drawing-general" : question.kind === "essay" ? "coem" : "theory-short");
@@ -1693,7 +1767,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         sourcePageImage = await renderPageImage(pdf, question.page, 1536, request.signal);
       } catch {
         if (request.signal?.aborted) return cancelled;
-        return { ok: false, error: "Couldn't render the source page to mark this drawing. Try again." };
+        return localScoreFailure("render");
       }
       if (request.signal?.aborted) return cancelled;
     }
@@ -1701,28 +1775,24 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     try { extracted = await documentText(pdf); }
     catch {
       if (request.signal?.aborted) return cancelled;
-      return { ok: false, error: "Couldn't read the document to mark this answer. Try again." };
+      return localScoreFailure("input");
     }
     if (request.signal?.aborted) return cancelled;
     const responseFormat = scoreResponseFormat(request, rubricId);
     const basePrompt = scorePromptFor(request, rubricId);
     const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
     const excerpt = examEvidenceContext(wikiInput, basePrompt, {
-      maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
+      maxChars: localRoute ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
       pages: [question.page],
       strictPages: true,
     }, () => extracted.text);
     const prompt = scorePromptFor(request, rubricId, excerpt);
-    const messages: AiMessage[] = [{ role: "user", content: prompt }];
+    const messages = scoreMessagesFor(request, prompt);
     const images = scoreImagesFor(request.image, sourcePageImage);
-    const options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages"> = {
-      provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? askContextTokens(offline, examContextTokensFor(offline, runtimeChoice), runtimeChoice, localModel) : undefined,
-      maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
-      ...(images.length ? { images } : {}),
-      document: { name: docName, text: excerpt, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
-      webSearch: { mode: effectiveWebModeValue, query: "" },
-    };
+    const options = scoreAskOptions({
+      route, docName, extracted, excerpt, responseFormat, images, localRoute,
+      webMode: effectiveWebModeValue, offline,
+    });
     return await new Promise<TestScoreOutcome>(resolve => {
       let settled = false;
       const settle = (outcome: TestScoreOutcome) => {
@@ -1743,13 +1813,24 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (request.signal?.aborted) { settle(cancelled); return; }
       request.signal?.addEventListener("abort", onAbort, { once: true });
       askScore({
-        id: crypto.randomUUID(), attempts: 0,
+        id: crypto.randomUUID(),
         questionId: question.id, rubricId, labelsRequired,
         options, messages, resolve: finish,
       });
     });
-  }, [ai, ready, pdf, askProvider, model, docId, docName, effectiveWebModeValue, mode,
-    runtimeChoice, localModel, offline, askScore]);
+  }, [ai, pdf, docId, docName, effectiveWebModeValue, offline, askScore]);
+
+  const resolveScoreRoutes = (_question: ExamQuestion): ScoreRoute[] => scoreRoutesFromCatalogs({
+    mode,
+    askProvider,
+    selectedModel: model,
+    localModel,
+    localStatuses,
+    bundledModels,
+    offline,
+    connected,
+    cloudModels,
+  });
 
   useEffect(() => { if (studyTab === "chat") inputRef.current?.focus(); }, [studyTab]);
 
@@ -1805,11 +1886,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const score = scoreRef.current;
       if (score && score.id === event.id) {
         if (event.type === "delta") { scoreStreamRef.current += event.text ?? ""; return; }
-        if (event.type === "done") { finishScoreResponse(scoreRef, scoreStreamRef, event.id, askScore); return; }
+        if (event.type === "done") { finishScoreResponse(scoreRef, scoreStreamRef, event.id); return; }
         if (event.type === "error") {
           scoreRef.current = null;
           scoreStreamRef.current = "";
-          score.resolve(scoreFailureFromError(event.message));
+          score.resolve(scoreFailureFromError(event.message, event.code));
           if (event.code === "signed_out") void ai.status().then(setStatus);
           return;
         }
@@ -1898,7 +1979,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       scoreRef.current = null;
       scoreStreamRef.current = "";
       void ai?.cancel(score.id).catch(() => {});
-      score.resolve({ ok: false, error: "Marking was cancelled." });
+      score.resolve(localScoreFailure("cancelled"));
     }
     const id = busyRef.current;
     if (!id) return;
@@ -1921,7 +2002,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       scoreRef.current = null;
       scoreStreamRef.current = "";
       void ai?.cancel(score.id).catch(() => {});
-      score.resolve({ ok: false, error: "Marking was cancelled." });
+      score.resolve(localScoreFailure("cancelled"));
     }
   }, [docId, ai]);
   const stop = () => {
@@ -3091,8 +3172,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         <StudyTools pdf={pdf} docId={docId} docName={docName} tab={studyTab}
           onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest}
           generationProgress={generationProgress} onGenerateTest={generateTestPaper} onCancelGeneration={cancelTestGeneration}
-          onScoreItem={scoreExamItem}
-          imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
+        onScoreItem={scoreExamItem} resolveScoreRoutes={resolveScoreRoutes}
+        imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {
         setConfirmNew(false);

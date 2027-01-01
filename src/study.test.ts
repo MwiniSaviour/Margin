@@ -13,6 +13,7 @@ import {
   normalizeTestAttempt,
   studyInsights,
   updateDocumentStudy,
+  type TestAttempt,
 } from "./study";
 
 const source = [
@@ -123,11 +124,14 @@ describe("study material generation", () => {
   });
 
   it("keeps a pending attempt out of completed counters and retains it past the completed cap", async () => {
-    const pending = {
+    const pending: TestAttempt = {
       id: "pending-1",
-      mode: "exam" as const,
-      examType: "standard" as const,
-      questions: [{ id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 5, section: "theory", rubricId: "theory-essay" }],
+      mode: "exam",
+      examType: "standard",
+      questions: [{
+        id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory", rubricId: "theory-short",
+        source: "Source text", explanation: "Explanation",
+      }],
       answers: ["An answer"],
       correct: 0,
       total: 5,
@@ -158,9 +162,15 @@ describe("study material generation", () => {
   });
 
   it("counts a pending attempt as one completed attempt when its last mark is saved", () => {
-    const pending = {
-      id: "pending-2", questions: [], answers: [], correct: 0, total: 10, completedAt: 10, durationMs: 1000,
-      marking: { pending: [{ questionId: "q1", automaticRequests: 1, next: "auto" as const }] },
+    const pending: TestAttempt = {
+      id: "pending-2", mode: "exam", examType: "standard",
+      questions: [{
+        id: "q1", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory",
+        rubricId: "theory-short", source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"], correct: 0, total: 10, completedAt: 10, durationMs: 1000,
+      criterionScores: [], scoreResults: [], modelAssisted: false, imageScoringCount: 0, sectionScores: {},
+      marking: { pending: [{ questionId: "q1", automaticRequests: 1, next: "auto" }] },
     };
     let study = appendQuizAttempt(emptyDocumentStudy("doc-pending-2"), pending);
     study = appendQuizAttempt(study, { ...pending, correct: 7, marking: undefined });
@@ -168,6 +178,41 @@ describe("study material generation", () => {
     expect(study.lastAttempt).toMatchObject({ correct: 7, total: 10 });
     expect(study.quizHistory).toHaveLength(1);
     expect(study.quizHistory[0].marking).toBeUndefined();
+  });
+
+  it("refuses pending marking that does not match an unanswered question", () => {
+    const pending: TestAttempt = {
+      id: "pending-shape", mode: "exam", examType: "standard",
+      questions: [{
+        id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory",
+        rubricId: "theory-short", source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"], correct: 0, total: 5, completedAt: 1, durationMs: 1,
+      scoreResults: [], criterionScores: [], sectionScores: {}, modelAssisted: false, imageScoringCount: 0,
+    };
+    expect(() => normalizeTestAttempt({
+      ...pending, marking: { pending: [{ questionId: "q-missing", automaticRequests: 0, next: "auto" as const }] },
+    })).toThrow(/marking/i);
+    expect(() => normalizeTestAttempt({
+      ...pending,
+      scoreResults: [{ questionId: "q-written", rubricId: "theory-short" as const, criterionScores: [], total: 5, max: 5, confidence: "high" as const, needsReview: false, note: "" }],
+      marking: { pending: [{ questionId: "q-written", automaticRequests: 0, next: "auto" as const }] },
+    })).toThrow(/marking/i);
+  });
+
+  it("keeps route identities longer than a fixed short limit", () => {
+    const routeId = `local:${"http://127.0.0.1/".padEnd(512, "a")}:model`;
+    const attempt = normalizeTestAttempt({
+      id: "pending-route", mode: "exam", examType: "standard",
+      questions: [{
+        id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory",
+        rubricId: "theory-short", source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"], correct: 0, total: 5, completedAt: 1, durationMs: 1,
+      scoreResults: [], criterionScores: [], sectionScores: {}, modelAssisted: false, imageScoringCount: 0,
+      marking: { pending: [{ questionId: "q-written", automaticRequests: 1, next: "auto", rejectedRoutes: [routeId] }] },
+    });
+    expect(attempt.marking?.pending[0].rejectedRoutes).toEqual([routeId]);
   });
 
   it("refuses to overwrite malformed pending marking data", async () => {

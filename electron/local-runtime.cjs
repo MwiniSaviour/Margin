@@ -1,6 +1,6 @@
 
 const { chatRequest, outputTokensFor, outputLimitError, logFinish, MIN_OUTPUT_TOKENS, imageList } = require("./ai-prompt.cjs");
-const { readAnswer, imageUnsupported } = require("./chat-completions.cjs");
+const { codedError, readAnswer, imageUnsupported } = require("./chat-completions.cjs");
 
 const TOKEN_CHARS = 3;
 const IMAGE_TOKENS = 1024;
@@ -18,30 +18,36 @@ const VISION_INSTRUCTIONS = "Describe this page's charts, figures, tables and la
 
 function friendlyLocalError(status, detail, hasImages = false) {
   if (/exceed_context_size_error|exceeds? .*context|input length exceeds/i.test(detail)) {
-    return new Error("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.");
+    return codedError("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.", "PROVIDER_INPUT_TOO_LARGE");
   }
   if (hasImages && (status === 400 || status === 415 || status === 422 || /image|vision|multimodal|mmproj/i.test(String(detail)))) {
     return imageUnsupported();
   }
-  return new Error(`The local runtime returned HTTP ${status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
+  const message = `The local runtime returned HTTP ${status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`;
+  if (status === 401 || status === 403) return codedError(message, "PROVIDER_AUTH");
+  if (status === 404) return codedError(message, /model|not found|pull/i.test(String(detail)) ? "MODEL_NOT_FOUND" : "PROVIDER_CONFIG");
+  if (status === 429) return codedError(message, "PROVIDER_TRANSIENT");
+  if (status === 502 || status === 503) return codedError(message, "PROVIDER_UNAVAILABLE");
+  if (status === 400 || status === 422) return codedError(message, "PROVIDER_CONFIG");
+  return codedError(message, "PROVIDER_TRANSIENT");
 }
 
 async function readOllamaAnswer(name, response, emit) {
-  if (!response.body) throw new Error(`${name} returned an empty answer.`);
+  if (!response.body) throw codedError(`${name} returned an empty answer.`, "MODEL_UNREADABLE");
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "", finished = false, received = false;
   const consume = line => {
     if (!line.trim()) return;
     let packet;
-    try { packet = JSON.parse(line); } catch { throw new Error(`${name} sent an unreadable answer. Please try again.`); }
+    try { packet = JSON.parse(line); } catch { throw codedError(`${name} sent an unreadable answer. Please try again.`, "MODEL_UNREADABLE"); }
     if (packet?.error) {
       const detail = typeof packet.error === "string" ? packet.error : packet.error.message;
       if (/exceed_context_size_error|exceeds? .*context|input length exceeds/i.test(String(detail))) {
-        throw new Error("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.");
+        throw codedError("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.", "PROVIDER_INPUT_TOO_LARGE");
       }
-      throw new Error(`${name} couldn't complete the request${detail ? `: ${String(detail).slice(0, 180).trim()}` : "."}`);
+      throw codedError(`${name} couldn't complete the request${detail ? `: ${String(detail).slice(0, 180).trim()}` : "."}`, "PROVIDER_TRANSIENT");
     }
-    if (packet?.done_reason === "length") throw new Error("The model reached its output limit. Ask for a shorter answer.");
+    if (packet?.done_reason === "length") throw codedError("The model reached its output limit. Ask for a shorter answer.", "MODEL_UNREADABLE");
     if (typeof packet?.message?.content === "string" && packet.message.content) {
       received = true;
       emit(packet.message.content);
@@ -56,14 +62,14 @@ async function readOllamaAnswer(name, response, emit) {
       while ((split = /\r?\n/.exec(buffer))) {
         const line = buffer.slice(0, split.index);
         buffer = buffer.slice(split.index + split[0].length);
-        if (line.length > 2_000_000) throw new Error(`${name} sent an oversized response.`);
+        if (line.length > 2_000_000) throw codedError(`${name} sent an oversized response.`, "MODEL_UNREADABLE");
         consume(line);
       }
-      if (buffer.length > 2_000_000) throw new Error(`${name} sent an oversized response.`);
+      if (buffer.length > 2_000_000) throw codedError(`${name} sent an oversized response.`, "MODEL_UNREADABLE");
       if (done) break;
     }
     if (buffer.trim()) consume(buffer);
-    if (!finished || !received) throw new Error(`The ${name} connection ended without a complete answer. Please try again.`);
+    if (!finished || !received) throw codedError(`The ${name} connection ended without a complete answer. Please try again.`, "PROVIDER_TRANSIENT");
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
@@ -109,6 +115,11 @@ function parseOllamaTags(json) {
   return rows.filter(row => row && typeof row.name === "string" && row.name.length > 0 && row.name.length <= 256
     && Number.isFinite(row.size) && row.size >= 0)
     .map(row => ({ id: row.name, name: row.name, bytes: row.size, source: "ollama" }));
+}
+
+function parseOllamaCapabilities(json) {
+  if (!Array.isArray(json?.capabilities)) return undefined;
+  return json.capabilities.includes("vision");
 }
 
 function parseOllamaContextLength(json) {
@@ -261,7 +272,7 @@ function ollamaMessages(messages) {
       .filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
     const images = message.content.filter(part => part?.type === "image_url").map(part => {
       const match = /^data:image\/[a-z0-9.+-]+;base64,([a-z0-9+/=\s]+)$/i.exec(String(part?.image_url?.url ?? ""));
-      if (!match || !match[1].trim()) throw new Error("The attached image couldn't be read. Choose the image again.");
+      if (!match || !match[1].trim()) throw codedError("The attached image couldn't be read. Choose the image again.", "INPUT_FAILED");
       return match[1].replace(/\s+/g, "");
     });
     const rest = { ...message };
@@ -317,8 +328,10 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
                   method: "POST", body: JSON.stringify({ name: model.id }), signal: AbortSignal.timeout(3000),
                 });
                 if (!shown.ok) return model;
-                const contextTokens = parseOllamaContextLength(await shown.json());
-                return contextTokens ? { ...model, contextTokens } : model;
+                const details = await shown.json();
+                const contextTokens = parseOllamaContextLength(details);
+                const vision = parseOllamaCapabilities(details);
+                return { ...model, ...(contextTokens ? { contextTokens } : {}), ...(vision === undefined ? {} : { vision }) };
               } catch { return model; }
             }));
           }
@@ -330,13 +343,13 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       return results;
     },
     async ask({ baseUrl, model, bytes = 0, token, document, messages, images, image, contextTokens = 4096, maxOutputTokens }, emit, signal) {
-      if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
-      if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
+      if (!isLoopback(baseUrl)) throw codedError("Local answers can only go to a loopback address.", "PROVIDER_CONFIG");
+      if (typeof model !== "string" || !model.trim()) throw codedError("Choose a local model first.", "PROVIDER_CONFIG");
       const pictures = [...imageList(image), ...imageList(images)];
       await makeRoom(baseUrl, model);
       const planned = planLocalRequest(model, document, messages, contextTokens, maxOutputTokens, pictures);
       if (!planned.fits) {
-        throw new Error(`The local request needs about ${planned.promptTokens + MIN_OUTPUT_TOKENS} context tokens, but this model only has ${planned.contextTokens}. Free memory, use a larger-context model, or narrow the question.`);
+        throw codedError(`The local request needs about ${planned.promptTokens + MIN_OUTPUT_TOKENS} context tokens, but this model only has ${planned.contextTokens}. Free memory, use a larger-context model, or narrow the question.`, "PROVIDER_INPUT_TOO_LARGE");
       }
       const endpoint = allowed.find(entry => entry.baseUrl === new URL(baseUrl).origin);
       const ollama = endpoint?.kind !== "llama-server";
@@ -348,19 +361,26 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         : JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
             ...(qwen3 ? { chat_template_kwargs: { enable_thinking: false } } : {}) });
       const url = baseUrl.replace(/\/+$/, "") + (ollama ? "/api/chat" : "/v1/chat/completions");
-      const response = await fetchImpl(url, {
-        method: "POST",
-        body,
-        credentials: "omit",
-        redirect: "error",
-        referrerPolicy: "no-referrer",
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          Accept: ollama ? "application/x-ndjson" : "text/event-stream",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method: "POST",
+          body,
+          credentials: "omit",
+          redirect: "error",
+          referrerPolicy: "no-referrer",
+          signal,
+          headers: {
+            "Content-Type": "application/json",
+            Accept: ollama ? "application/x-ndjson" : "text/event-stream",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (error?.name === "AbortError" || error?.name === "TimeoutError") throw codedError("The local runtime didn't respond in time. Check that it is running, then try again.", "LOCAL_TRANSIENT");
+        throw codedError("Couldn't reach the local runtime. Start it, check the selected runtime, and try again.", "LOCAL_TRANSIENT");
+      }
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
         throw friendlyLocalError(response.status, detail, pictures.length > 0);
@@ -369,7 +389,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         await (ollama ? readOllamaAnswer("Local model", response, emit)
           : readAnswer("Local model", response, emit, { image: pictures.length > 0 }));
       } catch (error) {
-        if (error?.code === "IMAGE_UNSUPPORTED") throw error;
+        if (error?.code) throw error;
         if (pictures.length && /image|vision|multimodal|mmproj/i.test(String(error?.message))) throw imageUnsupported();
         throw outputLimitError("Local model", error);
       }
@@ -417,5 +437,5 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
   };
 }
 
-module.exports = { isLoopback, parseOllamaTags, parseLlamaModels, parseLocalEndpoints, friendlyProbeError, localBudget,
+module.exports = {   isLoopback, parseOllamaTags, parseOllamaCapabilities, parseLlamaModels, parseLocalEndpoints, friendlyProbeError, localBudget,
   pageBlocks, selectPassages, estimateTokens, localDocument, buildRequest, planLocalRequest, createLocalRuntime };

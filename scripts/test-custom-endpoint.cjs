@@ -169,7 +169,7 @@ test("model lists are optional, sorted, and skip unusable IDs", async t => {
   await assert.rejects(endpoint.models(), /Couldn't reach llm\.example\.test/);
 });
 
-test("answers stream from the configured address, and selection questions omit other pages", async t => {
+test("answers stream from the configured address, and selection questions carry the selected passage", async t => {
   const { endpoint, net } = fixture(t);
   await assert.rejects(endpoint.ask(question, () => {}, new AbortController().signal), /Connect a custom endpoint/);
   await endpoint.save({ baseUrl: base, key });
@@ -197,9 +197,11 @@ test("answers stream from the configured address, and selection questions omit o
   assert.equal(JSON.parse(sent[1].messages[1].content).document.text, "[Page 2]\nKelp forests grow along the coast.");
   assert.match(sent[1].messages[0].content, /recognition errors/);
   await endpoint.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
-  assert.equal(JSON.parse(sent[2].messages[1].content).document.text, "[Page 2]\nExcerpt");
+  const highlighted = JSON.parse(sent[2].messages[1].content).document.text;
+  assert.ok(highlighted.startsWith("[Page 2]\nExcerpt"), "the selection is prepended");
+  assert.match(highlighted, /Apples grow in orchards/, "the rest of the document is kept");
   assert.match(sent[2].messages[0].content, /recognition errors/);
-  assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
+  assert.equal(JSON.parse(sent[2].messages[2].content).selectedPassage.text, "Excerpt");
   await assert.rejects(endpoint.ask({ ...question, model: "has space" }, () => {}, signal), /Choose a model/);
 });
 
@@ -207,16 +209,18 @@ test("errors name the server, and Stop cancels the request", async t => {
   const { endpoint, net } = fixture(t);
   await endpoint.save({ baseUrl: base, key });
   const signal = new AbortController().signal;
-  for (const [status, detail, expected] of [[429, "", /llm\.example\.test is rate limiting/], [404, "", /model ID/],
-    [400, "maximum context length exceeded", /context exceed/], [503, "", /unavailable/]]) {
+  for (const [status, detail, expected, code] of [[429, "", /llm\.example\.test is rate limiting/, "PROVIDER_TRANSIENT"], [404, "", /model ID/, "PROVIDER_CONFIG"],
+    [400, "maximum context length exceeded", /context exceed/, "PROVIDER_INPUT_TOO_LARGE"], [503, "", /unavailable/, "PROVIDER_UNAVAILABLE"]]) {
     net.fetch = async () => Response.json({ error: { message: detail } }, { status });
-    await assert.rejects(endpoint.ask(question, () => {}, signal), expected);
+    await assert.rejects(endpoint.ask(question, () => {}, signal), error => error.message.match(expected) && error.code === code);
   }
   // A 404 that isn't an API error points at the base URL (such as a missing /v1), not the model.
   net.fetch = async () => new Response("404 page not found", { status: 404 });
-  await assert.rejects(endpoint.ask(question, () => {}, signal), /no Chat Completions API at this address\. Check the base URL/);
+  await assert.rejects(endpoint.ask(question, () => {}, signal), error => /no Chat Completions API at this address\. Check the base URL/.test(error.message) && error.code === "PROVIDER_CONFIG");
+  net.fetch = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(endpoint.ask(question, () => {}, signal), error => /Couldn't reach/.test(error.message) && error.code === "PROVIDER_TRANSIENT");
   net.fetch = async () => stream("data: " + JSON.stringify({ choices: [{ delta: { content: "partial" } }] }) + "\n\n");
-  await assert.rejects(endpoint.ask(question, () => {}, signal), /without a complete answer/);
+  await assert.rejects(endpoint.ask(question, () => {}, signal), error => /without a complete answer/.test(error.message) && error.code === "PROVIDER_TRANSIENT");
   const controller = new AbortController();
   net.fetch = async (_url, options) => {
     controller.abort();

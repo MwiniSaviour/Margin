@@ -7,6 +7,7 @@ export interface PhoneRuntimeModel {
   bytes: number;
   source?: string;
   verified?: boolean;
+  kind?: string;
 }
 
 export interface MobilePluginStatus {
@@ -102,6 +103,7 @@ function runtimeStatuses(value: unknown): LocalRuntimeStatus[] {
         name: model.name || model.path || model.id || "Phone model",
         bytes: Number(model.bytes) || 0,
         source: "phone" as const,
+        vision: model.kind === "vision",
       })),
     });
   }
@@ -134,7 +136,7 @@ async function mobileOfflineStatus(plugin: MobilePlugin): Promise<OfflineRuntime
       : unverified ? "The detected model could not be verified. Download it again."
         : budgetOk ? "" : "This phone is low on memory; close other apps and try again.",
     model: chosen ? { id, name: chosen.name || id, sizeBytes: Number(chosen.bytes) || 0,
-      contextTokens: Number(status?.maxNumTokens) || PHONE_CONTEXT_TOKENS, license: "" } : null,
+      contextTokens: Number(status?.maxNumTokens) || PHONE_CONTEXT_TOKENS, license: "", vision: chosen.kind === "vision" } : null,
     prepared: status?.prepared === true,
     verified: chosen?.verified === true,
     backend: status?.backend || "cpu",

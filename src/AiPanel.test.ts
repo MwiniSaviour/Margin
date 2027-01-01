@@ -53,11 +53,14 @@ import {
   retryStaleModelOnce,
   rmsEnvelope,
   scheduleBackground,
+  scoreAskOptions,
   scoreFailureFromError,
   scoreImagesFor,
+  scoreMessagesFor,
   scorePromptFor,
   scoreResponseFormat,
   finishScoreResponse,
+  localScoreFailure,
   speakingLevelAt,
   SPEECH_HOLD_MS,
   stopSpeechPlayback,
@@ -363,7 +366,7 @@ function testScoreRequest(overrides: Partial<TestScoreRequest> = {}): TestScoreR
 
 function pendingScore(overrides: Record<string, unknown> = {}) {
   return {
-    id: "score-1", attempts: 0, questionId: "question-1", rubricId: "theory-short" as RubricId,
+    id: "score-1", questionId: "question-1", rubricId: "theory-short" as RubricId,
     options: {} as never, messages: [{ role: "user" as const, content: "Mark this answer." }],
     resolve: vi.fn(), ...overrides,
   };
@@ -658,9 +661,7 @@ describe("score response handling", () => {
     const request = pendingScore();
     const ref = { current: request };
     const stream = { current: theoryScoreJson };
-    const ask = vi.fn();
-    expect(finishScoreResponse(ref, stream, "score-1", ask)).toBe(false);
-    expect(ask).not.toHaveBeenCalled();
+    expect(finishScoreResponse(ref, stream, "score-1")).toBe(false);
     expect(request.resolve).toHaveBeenCalledWith({
       ok: true,
       score: expect.objectContaining({
@@ -671,28 +672,14 @@ describe("score response handling", () => {
     expect(stream.current).toBe("");
   });
 
-  it("repairs one invalid score by asking for corrected JSON", () => {
-    const ask = vi.fn();
-    const ref = { current: pendingScore() };
-    const stream = { current: "not a score" };
-    expect(finishScoreResponse(ref, stream, "score-1", ask)).toBe(true);
-    expect(ask).toHaveBeenCalledTimes(1);
-    const repair = ask.mock.calls[0][0];
-    expect(repair.id).not.toBe("score-1");
-    expect(repair.attempts).toBe(1);
-    expect(repair.messages.at(-1)?.content).toMatch(/not usable[\s\S]*corrected JSON score object/);
-    expect(ref.current).toBe(repair);
-  });
-
-  it("reports an explicit failure after a second invalid score", () => {
-    const ask = vi.fn();
-    const request = pendingScore({ attempts: 1 });
+  it("returns an unreadable failure with the parse detail instead of repairing itself", () => {
+    const request = pendingScore();
     const ref = { current: request };
-    const stream = { current: "still not a score" };
-    expect(finishScoreResponse(ref, stream, "score-1", ask)).toBe(false);
-    expect(ask).not.toHaveBeenCalled();
+    const stream = { current: "not a score" };
+    expect(finishScoreResponse(ref, stream, "score-1")).toBe(false);
     expect(request.resolve).toHaveBeenCalledWith({
-      ok: false, error: "The model's mark could not be read. Try again.",
+      ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+      repairDetail: expect.stringMatching(/JSON/),
     });
     expect(ref.current).toBeNull();
   });
@@ -701,21 +688,97 @@ describe("score response handling", () => {
     const request = pendingScore({ id: "current" });
     const ref = { current: request };
     const stream = { current: theoryScoreJson };
-    expect(finishScoreResponse(ref, stream, "old-score", vi.fn())).toBe(false);
+    expect(finishScoreResponse(ref, stream, "old-score")).toBe(false);
     expect(request.resolve).not.toHaveBeenCalled();
     expect(ref.current).toBe(request);
     expect(stream.current).toBe("");
   });
 
-  it("maps scoring errors to explicit failure outcomes", () => {
-    expect(scoreFailureFromError(new Error("The selected model cannot inspect images.")))
-      .toEqual({ ok: false, error: "The selected model cannot inspect images." });
+  it("maps scoring errors to explicit coded failure outcomes", () => {
+    expect(scoreFailureFromError(Object.assign(new Error("The selected model cannot inspect images."), { code: "IMAGE_UNSUPPORTED" })))
+      .toEqual({ ok: false, error: "The selected model cannot inspect images.", code: "unsupported" });
+    expect(scoreFailureFromError(Object.assign(new Error("Rate limited."), { code: "PROVIDER_TRANSIENT" })))
+      .toEqual({ ok: false, error: "Rate limited.", code: "transient" });
     expect(scoreFailureFromError("  ")).toEqual({
-      ok: false, error: "The model couldn't mark this answer. Try again.",
+      ok: false, error: "The model couldn't mark this answer. Try again.", code: "transient",
     });
     expect(scoreFailureFromError(new Error("x".repeat(500))).ok).toBe(false);
     const long = scoreFailureFromError(new Error("x".repeat(500)));
     if (!long.ok) expect(long.error).toHaveLength(400);
+  });
+
+  it("returns structured failures for local rendering, document and cancellation errors", () => {
+    expect(localScoreFailure("cancelled")).toEqual({ ok: false, error: "Marking was cancelled.", code: "cancelled" });
+    expect(localScoreFailure("config")).toEqual({ ok: false, error: "Ask AI isn't connected.", code: "config" });
+    expect(localScoreFailure("render")).toEqual({
+      ok: false, error: "Couldn't render the source page to mark this drawing. Try again.", code: "render",
+    });
+    expect(localScoreFailure("input")).toEqual({
+      ok: false, error: "Couldn't read the document to mark this answer. Try again.", code: "input",
+    });
+  });
+
+  it("sends the score to its explicit route without leaking local settings to cloud routes", () => {
+    const extracted = { truncated: false, recognized: true };
+    const responseFormat = { kind: "score" as const, questionId: "question-1", rubricId: "coem" as const };
+    const local = scoreAskOptions({
+      route: {
+        id: "local:http://127.0.0.1:11434:vision", mode: "local", provider: "local",
+        model: "vision", baseUrl: "http://127.0.0.1:11434", bytes: 123, contextTokens: 4096, imageSupport: "yes",
+      },
+      docName: "Notes", extracted, excerpt: "Source excerpt", responseFormat, images: ["learner"],
+      localRoute: true, webMode: "native", offline: null,
+    });
+    expect(local).toMatchObject({
+      provider: "local", model: "vision", baseUrl: "http://127.0.0.1:11434", bytes: 123,
+      contextTokens: 4096, maxOutputTokens: OFFLINE_EXAM_OUTPUT_TOKENS, images: ["learner"],
+      document: { name: "Notes", text: "Source excerpt", truncated: false, recognized: true, responseFormat, localCompact: true },
+      webSearch: { mode: "off", query: "" },
+    });
+    const cloud = scoreAskOptions({
+      route: {
+        id: "openrouter:router/vl", mode: "online", provider: "openrouter",
+        model: "router/vl", contextTokens: 99_000, imageSupport: "yes",
+      },
+      docName: "Notes", extracted, excerpt: "Source excerpt", responseFormat, images: [],
+      localRoute: false, webMode: "endpoint", offline: null,
+    });
+    expect(cloud).toMatchObject({
+      provider: "openrouter", model: "router/vl", maxOutputTokens: examOutputTokens(),
+      document: { localCompact: false, responseFormat },
+      webSearch: { mode: "endpoint", query: "" },
+    });
+    expect(cloud.contextTokens).toBeUndefined();
+    expect(cloud).not.toHaveProperty("baseUrl");
+    expect(cloud).not.toHaveProperty("bytes");
+    expect(cloud).not.toHaveProperty("images");
+  });
+});
+
+describe("score request messages", () => {
+  it("starts with the marking prompt and no repair turn", () => {
+    expect(scoreMessagesFor(testScoreRequest(), "Mark this.")).toEqual([
+      { role: "user", content: "Mark this." },
+    ]);
+  });
+
+  it("adds the single repair turn with the parse detail", () => {
+    const messages = scoreMessagesFor(testScoreRequest({ repair: { detail: "Missing criteria." } }), "Mark this.");
+    expect(messages).toEqual([
+      { role: "user", content: "Mark this." },
+      {
+        role: "user",
+        content: "That score was not usable: Missing criteria.\nReturn one corrected JSON score object and nothing else.",
+      },
+    ]);
+  });
+
+  it("uses a generic repair reason when the parse detail is unavailable", () => {
+    const messages = scoreMessagesFor(testScoreRequest({ repair: {} }), "Mark this.");
+    expect(messages[1]).toEqual({
+      role: "user",
+      content: "That score was not usable: The previous mark was not valid JSON or did not match the rubric.\nReturn one corrected JSON score object and nothing else.",
+    });
   });
 });
 

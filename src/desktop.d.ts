@@ -70,7 +70,7 @@ interface AiStatus {
 }
 
 interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
-interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" | "phone"; contextTokens?: number }
+interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" | "phone"; contextTokens?: number; vision?: boolean }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
 interface SpeechModelStatus {
   kind: "asr" | "tts";
@@ -89,6 +89,7 @@ interface OfflineCatalogModel {
   sizeBytes: number;
   contextTokens: number;
   description?: string;
+  vision?: boolean;
   installed: boolean;
   selected: boolean;
 }
@@ -100,7 +101,7 @@ interface OfflineRuntimeStatus {
   prepared?: boolean;
   verified?: boolean;
   backend?: string;
-  model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
+  model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string; vision?: boolean } | null;
   installed: boolean;
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";
   partialBytes?: number;
@@ -206,7 +207,7 @@ interface MarginAi {
   onEvent(callback: (event: AiEvent) => void): () => void;
 }
 
-interface OpenRouterModel { id: string; name: string; contextLength: number | null }
+interface OpenRouterModel { id: string; name: string; contextLength: number | null; inputModalities?: string[] }
 
 interface CustomEndpointStatus { configured: boolean; baseUrl: string; hasKey: boolean }
 

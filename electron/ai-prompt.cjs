@@ -353,7 +353,7 @@ function outputLimitError(name, error, options) {
   if (!error || !/output limit/i.test(String(error.message))) return error;
   logFinish(name, "length");
   const settingCanTakeEffect = typeof options === "boolean" ? options : options?.settingCanTakeEffect === true;
-  return new Error(settingCanTakeEffect ? OUTPUT_LIMIT_SETTING_MESSAGE : OUTPUT_LIMIT_MESSAGE);
+  return Object.assign(new Error(settingCanTakeEffect ? OUTPUT_LIMIT_SETTING_MESSAGE : OUTPUT_LIMIT_MESSAGE), { code: "MODEL_UNREADABLE" });
 }
 
 function chatRequest(model, document, messages, images, maxOutputTokens) {

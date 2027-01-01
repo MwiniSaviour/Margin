@@ -89,9 +89,35 @@ interface Props {
 }
 
 export function TestAchievementCard({ attempt, onReview, className }: Props) {
+  const gradientId = `ach-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const pending = attempt.marking?.pending ?? [];
+  if (pending.length > 0) {
+    return (
+      <section
+        className={`test-achievement test-achievement-pending${className ? ` ${className}` : ""}`}
+        aria-label="Test submitted, marking in progress"
+      >
+        <div className="test-achievement-surface ach-pending-surface">
+          <div className="ach-pending-main">
+            <span className="ach-pending-kicker">Test submitted</span>
+            <h3>Marking in progress</h3>
+            <p className="ach-pending-summary">
+              {formatNumber(attempt.correct)} of {formatNumber(attempt.total)} marks assessed
+              <span aria-hidden="true"> · </span>
+              {pending.length} still marking
+            </p>
+          </div>
+          {onReview && (
+            <button type="button" className="ach-review" onClick={onReview}>
+              Review answers <Icon name="chevronRight" size={13} />
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
   const achievement = achievementFor(attempt);
   const { band, metrics } = achievement;
-  const gradientId = `ach-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const marks = `${formatNumber(achievement.correct)}/${formatNumber(achievement.total)}`;
   return (
     <section

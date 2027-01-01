@@ -628,7 +628,7 @@ function publicOfflineStatus({ totalRamBytes, model, status, runtime, phase = ""
     selectedModel,
     modelUnavailableReason: model ? "" : modelUnavailableReason,
     model: model ? { id: model.id, name: model.name, sizeBytes: model.sizeBytes,
-      contextTokens: model.contextTokens, license: model.license } : null,
+      contextTokens: model.contextTokens, license: model.license, vision: model.vision === true } : null,
     installed: status?.state === "ready",
     modelState: phase || status?.state || "missing",
     partialBytes: status?.partialBytes ?? 0,

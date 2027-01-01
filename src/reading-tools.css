@@ -2620,16 +2620,25 @@
 .drawing-pad-board { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 14px; background: #fff; box-shadow: var(--shadow-sm); }
 .drawing-pad-canvas { display: block; width: 100%; height: auto; aspect-ratio: 9 / 5; background: #fff; touch-action: none; cursor: crosshair; }
 .drawing-pad-canvas[data-tool="eraser"] { cursor: cell; }
+.drawing-pad-canvas[data-tool="text"] { cursor: text; }
+.drawing-pad-text-input { position: absolute; z-index: 3; box-sizing: border-box; min-width: 64px; max-width: calc(100% - 12px); padding: 1px 4px; border: 0; border-radius: 5px; outline: 2px solid var(--drawing-dock-focus); outline-offset: 1px; background: rgba(255, 255, 255, 0.94); font-family: var(--font); font-weight: 600; line-height: 1.15; }
+.drawing-pad-text-input::placeholder { color: var(--text-3); }
 .drawing-pad-dock { position: absolute; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; max-width: calc(100% - 20px); padding: 10px 9px; border: 1px solid var(--drawing-dock-line); border-radius: 15px; background: var(--drawing-dock); color: var(--drawing-dock-text); box-shadow: var(--shadow-md); }
 .drawing-dock-group { display: flex; align-items: center; gap: 2px; flex: none; }
-.drawing-color-group { gap: 4px; padding: 0 3px; }
 .drawing-dock-divider { width: 1px; height: 20px; margin: 0 4px; flex: none; background: var(--drawing-dock-line); }
 .drawing-dock-btn { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 7px; color: var(--drawing-dock-muted); transition: background-color 0.15s var(--ease), color 0.15s var(--ease), opacity 0.15s var(--ease); }
 .drawing-dock-btn:hover:not(:disabled) { background: var(--drawing-dock-hover); color: #fff; }
 .drawing-dock-btn[aria-pressed="true"] { background: var(--drawing-dock-active); color: #fff; }
 .drawing-dock-btn:disabled { opacity: 0.35; }
 .drawing-dock-btn:focus-visible, .drawing-color-btn:focus-visible { outline: 2px solid var(--drawing-dock-focus); outline-offset: 1px; border-radius: 7px; }
-.drawing-color-btn { width: 18px; height: 18px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), opacity 0.15s var(--ease); }
+.drawing-picker { position: relative; display: inline-flex; }
+.drawing-picker-trigger { width: auto; min-width: 30px; grid-auto-flow: column; gap: 1px; padding: 0 4px; }
+.drawing-picker-trigger[aria-expanded="true"] { background: var(--drawing-dock-hover); color: #fff; }
+.drawing-color-swatch { width: 14px; height: 14px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3); }
+.drawing-popover { position: absolute; z-index: 3; left: 50%; bottom: calc(100% + 9px); transform: translateX(-50%); padding: 7px; border: 1px solid var(--drawing-dock-line); border-radius: 11px; background: var(--drawing-dock); box-shadow: var(--shadow-md); }
+.drawing-shape-popover { display: grid; grid-template-columns: repeat(3, 28px); gap: 2px; }
+.drawing-color-popover { display: grid; grid-template-columns: repeat(4, 28px); gap: 2px; justify-items: center; align-items: center; }
+.drawing-color-btn { width: 24px; height: 24px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), opacity 0.15s var(--ease); }
 .drawing-color-btn:hover:not(:disabled) { transform: scale(1.1); }
 .drawing-color-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--drawing-dock), 0 0 0 3.5px #fff; }
 .drawing-color-btn:disabled { opacity: 0.35; }
@@ -2643,7 +2652,6 @@
 @media (max-width: 560px) {
   .drawing-pad-dock { flex-wrap: wrap; justify-content: center; bottom: 8px; width: calc(100% - 16px); max-width: none; row-gap: 3px; padding: 5px 6px; }
   .drawing-dock-divider { display: none; }
-  .drawing-color-group { padding: 0 2px; }
 }
 .study-explain { display: grid; gap: 6px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); font-size: 11.5px; line-height: 1.5; }
 .study-explain strong { color: var(--accent-text); }

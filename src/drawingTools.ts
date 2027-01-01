@@ -1,4 +1,5 @@
-export type DrawingTool = "pencil" | "line" | "arrow" | "rectangle" | "eraser";
+export type DrawingShapeTool = "line" | "arrow" | "rectangle" | "circle" | "ellipse";
+export type DrawingTool = "pencil" | "eraser" | "text" | DrawingShapeTool;
 export type DrawingPoint = [number, number];
 
 export const DRAWING_COLORS = [
@@ -24,12 +25,20 @@ interface StrokeBase {
 
 export type DrawingOperation =
   | (StrokeBase & { tool: "pencil" | "eraser"; points: DrawingPoint[] })
-  | (StrokeBase & { tool: "line" | "arrow" | "rectangle"; from: DrawingPoint; to: DrawingPoint });
+  | (StrokeBase & { tool: DrawingShapeTool; from: DrawingPoint; to: DrawingPoint })
+  | { tool: "text"; color: string; at: DrawingPoint; text: string; fontSize: number };
 
 export const ERASER_COLOR = "#ffffff";
+export const DRAWING_TEXT_FONT = '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 export function strokeWidth(tool: DrawingTool, size: number) {
   return tool === "eraser" ? size * 3 : size;
+}
+
+export function textFontSize(size: DrawingSize) {
+  if (size <= 2.5) return 18;
+  if (size <= 4) return 24;
+  return 36;
 }
 
 export function strokeColor(tool: DrawingTool, color: string) {
@@ -40,8 +49,22 @@ export function isFreehand(tool: DrawingTool): tool is "pencil" | "eraser" {
   return tool === "pencil" || tool === "eraser";
 }
 
+export function isShapeTool(tool: DrawingTool): tool is DrawingShapeTool {
+  return tool === "line" || tool === "arrow" || tool === "rectangle" || tool === "circle" || tool === "ellipse";
+}
+
 export function drawOperation(ctx: CanvasRenderingContext2D, op: DrawingOperation) {
   ctx.save();
+  if (op.tool === "text") {
+    ctx.fillStyle = op.color;
+    ctx.font = `600 ${op.fontSize}px ${DRAWING_TEXT_FONT}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(op.text, op.at[0], op.at[1]);
+    ctx.restore();
+    return;
+  }
+
   ctx.strokeStyle = op.color;
   ctx.fillStyle = op.color;
   ctx.lineWidth = op.width;
@@ -71,6 +94,19 @@ export function drawOperation(ctx: CanvasRenderingContext2D, op: DrawingOperatio
   const [x2, y2] = op.to;
   if (op.tool === "rectangle") {
     ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+    ctx.restore();
+    return;
+  }
+
+  if (op.tool === "circle" || op.tool === "ellipse") {
+    const cx = (x1 + x2) / 2;
+    const cy = (y1 + y2) / 2;
+    const rx = Math.abs(x2 - x1) / 2;
+    const ry = Math.abs(y2 - y1) / 2;
+    ctx.beginPath();
+    if (op.tool === "circle") ctx.arc(cx, cy, Math.min(rx, ry), 0, Math.PI * 2);
+    else ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
     return;
   }

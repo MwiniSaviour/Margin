@@ -31,6 +31,8 @@ const paths = {
   line: <><path d="M6.5 17.5 17.5 6.5" /><circle cx="4.5" cy="19.5" r="1.2" fill="currentColor" stroke="none" /><circle cx="19.5" cy="4.5" r="1.2" fill="currentColor" stroke="none" /></>,
   arrow: <><path d="M5 19 19 5" /><path d="M11 5h8v8" /></>,
   rectangle: <rect x="4" y="5" width="16" height="14" rx="1.5" />,
+  circle: <circle cx="12" cy="12" r="8" />,
+  ellipse: <ellipse cx="12" cy="12" rx="9" ry="6" />,
   eraser: <><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L11 21" /><path d="M22 21H7" /><path d="m5 11 9 9" /></>,
   text: <path d="M5 6V4.5h14V6M12 4.5v15M9 19.5h6" />,
   bold: <><path d="M7 4.5h6a3.75 3.75 0 0 1 0 7.5H7z" /><path d="M7 12h6.5a3.75 3.75 0 0 1 0 7.5H7z" /></>,

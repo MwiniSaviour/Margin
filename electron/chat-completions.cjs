@@ -1,12 +1,23 @@
 // Shared by the providers that speak the OpenAI-style Chat Completions API (OpenRouter and custom endpoints).
 
-function providerError(name, status, detail = {}) {
+const IMAGE_UNSUPPORTED_CODE = "IMAGE_UNSUPPORTED";
+const IMAGE_UNSUPPORTED = "The selected model cannot inspect images. Choose a vision-capable model.";
+
+function imageUnsupported() {
+  return Object.assign(new Error(IMAGE_UNSUPPORTED), { code: IMAGE_UNSUPPORTED_CODE });
+}
+
+function providerError(name, status, detail = {}, options = {}) {
   if (status === 401) return new Error(`${name} rejected this key. Check your API key in Settings.`);
   if (status === 403) return new Error(`${name} declined this request. Check your key permissions or choose another model.`);
   if (status === 402) return new Error(`There are insufficient ${name} credits for this request. Check your balance or choose a less expensive model.`);
   if (status === 429) return new Error(`${name} is rate limiting requests. Try again shortly.`);
-  if (status === 413 || /context.length|context.window|maximum context|too many tokens/i.test(String(detail.code) + " " + String(detail.message))) {
+  const text = `${String(detail.code ?? "")} ${String(detail.message ?? "")}`;
+  if (status === 413 || /context.length|context.window|maximum context|too many tokens/i.test(text)) {
     return new Error("This question and its context exceed the model’s limit. Select a shorter passage or choose a larger-context model.");
+  }
+  if (options.image && (status === 400 || status === 415 || status === 422 || (status === 404 && /image|vision|multimodal/i.test(text)))) {
+    return imageUnsupported();
   }
   if (status === 404 || status === 400 || status === 422) return new Error(`${name} couldn't use this model for the request. Check the model ID or choose another text model.`);
   if (status === 502 || status === 503) return new Error(`The model is unavailable. Try another ${name} model or try again later.`);
@@ -14,7 +25,7 @@ function providerError(name, status, detail = {}) {
 }
 
 /** Streams the text of a Chat Completions answer to `emit`; throws if it ends early or reports an error. */
-async function readAnswer(name, response, emit) {
+async function readAnswer(name, response, emit, options = {}) {
   if (!response.body) throw new Error(`${name} returned an empty answer.`);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "", finished = false, received = false;
@@ -25,7 +36,7 @@ async function readAnswer(name, response, emit) {
     let packet;
     try { packet = JSON.parse(data); } catch { throw new Error(`${name} sent an unreadable answer. Please try again.`); }
     const choice = packet?.choices?.[0];
-    if (packet?.error || choice?.finish_reason === "error") throw providerError(name, Number(packet?.error?.code), packet?.error);
+    if (packet?.error || choice?.finish_reason === "error") throw providerError(name, Number(packet?.error?.code), packet?.error, options);
     if (choice?.finish_reason === "length") throw new Error("The model reached its output limit. Ask for a shorter answer.");
     if (choice?.finish_reason === "content_filter") throw new Error("The model declined to return this answer.");
     if (typeof choice?.delta?.content === "string" && choice.delta.content) { received = true; emit(choice.delta.content); }
@@ -64,4 +75,4 @@ function serial() {
   };
 }
 
-module.exports = { providerError, readAnswer, secureStorageAvailable, serial };
+module.exports = { providerError, readAnswer, secureStorageAvailable, serial, imageUnsupported, IMAGE_UNSUPPORTED, IMAGE_UNSUPPORTED_CODE };

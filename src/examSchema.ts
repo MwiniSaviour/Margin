@@ -1,4 +1,6 @@
 import {
+  applicableCriteria,
+  applicableTotal,
   blueprints,
   blueprintKeyFor,
   criterionLabels,
@@ -44,6 +46,7 @@ export interface ExamQuestion {
   criteria?: string[];
   rubricId?: RubricId;
   imageAnswer?: boolean;
+  labelsRequired?: boolean;
   bloom?: BloomLevel;
 }
 
@@ -89,11 +92,13 @@ const KINDS: QuestionKind[] = ["mcq", "truefalse", "objective", "theory", "essay
 const BLOOMS: BloomLevel[] = ["remember", "understand", "apply", "analyse", "evaluate", "create"];
 const SECTIONS: Section[] = ["objective", "theory", "practical"];
 const TRANSCRIPT_SUFFIX = "\n[truncated]";
-export const EXAM_GENERATION_RULES = "If a prompt asks the learner to draw, sketch, construct, label a diagram, or produce a figure, the question must use kind \"drawing\" with imageAnswer true and a drawing rubric, never \"mcq\".";
+const DRAWING_GENERATION_RULE = "For a drawing question, set labelsRequired to true only when the learner must label the drawing, and state plainly whether labels are required; never list the required parts or components.";
+export const EXAM_GENERATION_RULES = `If a prompt asks the learner to draw, sketch, construct, label a diagram, or produce a figure, the question must use kind "drawing" with imageAnswer true and a drawing rubric, never "mcq". ${DRAWING_GENERATION_RULE}`;
 
 const DRAWING_TASK_START = /^\s*(?:draw|sketch|construct|illustrate|diagram|produce|make|create|plot|graph|design|label)\b/i;
 const DRAWING_TASK_INLINE = /\b(?:draw|sketch|construct|illustrate)\s+(?:a|an|the|this|that)\b/i;
 const LABELLED_DIAGRAM = /\b(?:labelled|labeled)\s+(?:diagram|drawing|sketch|figure)\b/i;
+const LABEL_REQUEST = /\b(?:label|labels|labeled|labelled|labeling|labelling)\b/i;
 
 export function isDrawingPrompt(prompt: string): boolean {
   const value = String(prompt ?? "").trim();
@@ -109,20 +114,23 @@ function reconcileDrawingPrompt(
   if (!allowedKindsFor(mode, examType).includes("drawing")) {
     return { question, error: `${blueprints[blueprintKeyFor(mode, examType)].label} cannot include drawing questions.` };
   }
-  const { options, correctIndex, correctBoolean, answer, criteria, ...rest } = question;
+  const { options, correctIndex, correctBoolean, answer, criteria, labelsRequired, ...rest } = question;
   void options;
   void correctIndex;
   void correctBoolean;
   void answer;
   void criteria;
+  void labelsRequired;
+  const labels = resolveLabelsRequired({ prompt: question.prompt, labelsRequired: undefined });
   return {
     question: {
       ...rest,
       kind: "drawing",
       section: "practical",
-      marks: Math.max(20, question.marks),
+      marks: applicableTotal("drawing-general", labels),
       rubricId: "drawing-general",
       imageAnswer: true,
+      labelsRequired: labels,
     },
     note: `Converted a drawing task from ${question.kind} to a drawing item.`,
   };
@@ -159,6 +167,49 @@ function isRubricId(value: unknown): value is RubricId {
   return typeof value === "string" && (rubricIds() as string[]).includes(value);
 }
 
+function isDrawingRubricId(value: unknown): value is RubricId {
+  return isRubricId(value) && value.startsWith("drawing-");
+}
+
+export function resolveLabelsRequired(question: Pick<ExamQuestion, "prompt" | "labelsRequired">): boolean {
+  if (typeof question.labelsRequired === "boolean") return question.labelsRequired;
+  return LABEL_REQUEST.test(question.prompt ?? "");
+}
+
+export function canonicalQuestionMarks(question: Pick<ExamQuestion, "kind" | "prompt" | "rubricId" | "labelsRequired">): number {
+  if (question.kind === "theory") return 10;
+  if (question.kind === "essay") return 50;
+  if (question.kind === "drawing") {
+    const rubricId = isDrawingRubricId(question.rubricId) ? question.rubricId : "drawing-general";
+    return applicableTotal(rubricId, resolveLabelsRequired(question));
+  }
+  return 1;
+}
+
+export function canonicalizeExamQuestion(question: ExamQuestion): ExamQuestion {
+  if (question.kind === "drawing") {
+    const labelsRequired = resolveLabelsRequired(question);
+    const rubricId = isDrawingRubricId(question.rubricId) ? question.rubricId : "drawing-general";
+    return { ...question, rubricId, labelsRequired, marks: applicableTotal(rubricId, labelsRequired) };
+  }
+  if (question.kind === "theory" || question.kind === "essay") {
+    const rubricId = question.kind === "essay" ? "coem" : "theory-short";
+    return { ...question, rubricId, marks: question.kind === "essay" ? 50 : 10 };
+  }
+  return { ...question, marks: 1 };
+}
+
+export function canonicalizeExamPaper(paper: ExamPaper): ExamPaper {
+  const questions = paper.questions.map(canonicalizeExamQuestion);
+  const totalMarks = questions.reduce((sum, question) => sum + question.marks, 0);
+  const unchanged = totalMarks === paper.totalMarks && questions.every((question, index) => (
+    question.marks === paper.questions[index].marks
+    && question.rubricId === paper.questions[index].rubricId
+    && question.labelsRequired === paper.questions[index].labelsRequired
+  ));
+  return unchanged ? paper : { ...paper, questions, totalMarks };
+}
+
 function isBloomLevel(value: unknown): value is BloomLevel {
   return typeof value === "string" && (BLOOMS as string[]).includes(value);
 }
@@ -186,11 +237,6 @@ function asPage(value: unknown, pageCount?: number): number | null {
   if (typeof page !== "number" || !Number.isSafeInteger(page)) return null;
   const count = Number.isSafeInteger(pageCount) && (pageCount as number) >= 1 ? (pageCount as number) : 1;
   return Math.min(count, Math.max(1, page));
-}
-
-function asMarks(value: unknown, fallback = 1): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 50) return fallback;
-  return value;
 }
 
 function normalize(value: string): string {
@@ -328,10 +374,18 @@ export function evaluateBlueprint(paper: {
   return { ok: true };
 }
 
-export function rubricFor(id: RubricId): { id: RubricId; label: string; total: number; criteria: ReturnType<typeof rubricCriteria>; weights: Record<string, number>; guidance: string[] } {
+export function rubricFor(id: RubricId, labelsRequired = true): { id: RubricId; label: string; total: number; criteria: ReturnType<typeof rubricCriteria>; weights: Record<string, number>; guidance: string[] } {
   if (!isRubricId(id)) throw new Error(`Unknown rubric: ${String(id)}`);
   const rubric = rubrics[id];
-  return { id, label: rubric.label, total: rubric.total, criteria: rubricCriteria(id), weights: Object.fromEntries(rubric.criteria.map(criterion => [criterion.id, criterion.max])), guidance: [...rubric.guidance] };
+  const criteria = applicableCriteria(id, labelsRequired);
+  return {
+    id,
+    label: rubric.label,
+    total: criteria.reduce((sum, criterion) => sum + criterion.max, 0),
+    criteria,
+    weights: Object.fromEntries(criteria.map(criterion => [criterion.id, criterion.max])),
+    guidance: [...rubric.guidance],
+  };
 }
 
 interface QuestionParse {
@@ -360,9 +414,8 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     ?? asText(raw.definition, LIMITS.explanation)
     ?? asText(raw.source, LIMITS.explanation)
     ?? prompt;
-  const marks = asMarks(raw.marks, 1);
   const hint = asText(raw.hint ?? raw.clue, LIMITS.source);
-  const question: Omit<ExamQuestion, "id"> = { kind, section, prompt, page, source, marks, explanation, ...(hint ? { hint } : {}) };
+  const question: Omit<ExamQuestion, "id"> = { kind, section, prompt, page, source, marks: 1, explanation, ...(hint ? { hint } : {}) };
 
   if (raw.bloom !== undefined) {
     const bloom = typeof raw.bloom === "string" ? raw.bloom.trim().toLowerCase() : "";
@@ -452,8 +505,11 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
       criteria.push(criterion);
     }
     question.criteria = criteria;
-    const rubricId = raw.rubricId === undefined ? (kind === "essay" ? "coem" : "theory-short") : raw.rubricId;
-    if (!isRubricId(rubricId)) return fail(`${label} has an unknown rubric.`);
+    const rubricId = kind === "essay" ? "coem" : "theory-short";
+    if (raw.rubricId !== undefined) {
+      if (!isRubricId(raw.rubricId)) return fail(`${label} has an unknown rubric.`);
+      if (raw.rubricId !== rubricId) warn(`used the ${rubricId} rubric for a ${kind} question.`);
+    }
     question.rubricId = rubricId;
     if (raw.imageAnswer !== undefined) {
       if (typeof raw.imageAnswer !== "boolean") return fail(`${label} has an invalid imageAnswer flag.`);
@@ -461,11 +517,16 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     }
   } else {
     const rubricId = raw.rubricId;
-    if (!isRubricId(rubricId) || !String(rubricId).startsWith("drawing-")) return fail(`${label} needs a drawing rubric.`);
+    if (!isDrawingRubricId(rubricId)) return fail(`${label} needs a drawing rubric.`);
     if (raw.imageAnswer !== true) return fail(`${label} must accept an image answer.`);
+    if (raw.labelsRequired !== undefined && typeof raw.labelsRequired !== "boolean") {
+      return fail(`${label} has an invalid labelsRequired flag.`);
+    }
     question.rubricId = rubricId;
     question.imageAnswer = true;
+    question.labelsRequired = resolveLabelsRequired({ prompt, labelsRequired: raw.labelsRequired as boolean | undefined });
   }
+  question.marks = canonicalQuestionMarks(question);
   return { ok: true, question, warnings };
 }
 
@@ -683,7 +744,7 @@ function textField(source: Record<string, unknown>, names: string[], limit: numb
 
 export function parseExamScore(
   raw: unknown,
-  expected: { questionId: string; rubricId: RubricId },
+  expected: { questionId: string; rubricId: RubricId; labelsRequired?: boolean },
 ): ScoreParseResult {
   if (!expected || typeof expected.questionId !== "string" || !expected.questionId.trim() || !isRubricId(expected.rubricId)) {
     return fail("Unknown scoring request.");
@@ -694,14 +755,18 @@ export function parseExamScore(
   if (object.rubricId !== undefined && object.rubricId !== expected.rubricId) return fail("The score uses a different rubric.");
   const values = object.criteria ?? object.criterionScores;
   if (!Array.isArray(values) || values.length === 0) return fail("No criterion scores in the response.");
-  const rubric = rubricFor(expected.rubricId);
+  const rubric = rubricFor(expected.rubricId, expected.labelsRequired ?? true);
   const criterionScores: CriterionScore[] = [];
   const seen = new Set<string>();
   for (const value of values) {
     if (!isRecord(value)) return fail("A criterion score is not an object.");
     const suppliedId = textField(value, ["id", "criterion", "label"], LIMITS.questionId);
     const reference = rubric.criteria.find(criterion => criterion.id === suppliedId || normalize(criterion.label) === normalize(suppliedId ?? ""));
-    if (!reference) return fail(`Criterion ${suppliedId ?? "?"} is not part of the ${expected.rubricId} rubric.`);
+    if (!reference) {
+      const excluded = rubricCriteria(expected.rubricId).find(criterion => criterion.id === suppliedId || normalize(criterion.label) === normalize(suppliedId ?? ""));
+      if (excluded?.labelOnly) return fail(`Criterion ${excluded.id} does not apply when labels are not required.`);
+      return fail(`Criterion ${suppliedId ?? "?"} is not part of the ${expected.rubricId} rubric.`);
+    }
     const id = reference.id;
     if (seen.has(normalize(id))) return fail("A criterion is scored twice.");
     seen.add(normalize(id));

@@ -17,6 +17,7 @@ export interface RubricCriterion {
   label: string;
   max: number;
   description: string;
+  labelOnly?: boolean;
   subchecks?: RubricSubcheck[];
 }
 
@@ -163,7 +164,7 @@ export const rubrics: Record<RubricId, Rubric> = {
     criteria: [
       { id: "bio-resemblance", label: "Resemblance and proportion", max: 5, description: "Accurate shape, relative sizes and proportions of the observed structure." },
       { id: "bio-lines", label: "Line quality", max: 4, description: "Smooth, continuous single lines of even thickness; no shading, sketching or overlapping strokes." },
-      { id: "bio-labels", label: "Labels and label lines", max: 5, description: "Straight, non-crossing label lines touching the structure, with horizontal labels outside the drawing." },
+      { id: "bio-labels", label: "Labels and label lines", max: 5, labelOnly: true, description: "Straight, non-crossing label lines touching the structure, with horizontal labels outside the drawing." },
       { id: "bio-title-scale", label: "Title and magnification", max: 3, description: "Clear title and stated magnification or scale." },
       { id: "bio-presentation", label: "Annotation quality", max: 3, description: "Neat, uncluttered layout and correct, relevant annotations." },
     ],
@@ -189,7 +190,7 @@ export const rubrics: Record<RubricId, Rubric> = {
     criteria: [
       { id: "general-resemblance", label: "Resemblance to source", max: 5, description: "Faithful representation of the structure or diagram in the document." },
       { id: "general-clarity", label: "Clarity of lines", max: 5, description: "Confident, unshaded, easily distinguishable lines." },
-      { id: "general-labels", label: "Labels", max: 4, description: "Legible, correctly placed labels with unambiguous leader lines." },
+      { id: "general-labels", label: "Labels", max: 4, labelOnly: true, description: "Legible, correctly placed labels with unambiguous leader lines." },
       { id: "general-title-scale", label: "Title and scale", max: 2, description: "Title and scale or magnification where relevant." },
       { id: "general-overall", label: "Overall presentation", max: 4, description: "Orderly layout, completeness and correct annotation." },
     ],
@@ -235,6 +236,14 @@ export function rubricIds(): RubricId[] {
 
 export function rubricCriteria(id: RubricId): RubricCriterion[] {
   return rubrics[id].criteria.map(criterion => ({ ...criterion, subchecks: criterion.subchecks?.map(subcheck => ({ ...subcheck })) }));
+}
+
+export function applicableCriteria(id: RubricId, labelsRequired = true): RubricCriterion[] {
+  return rubricCriteria(id).filter(criterion => labelsRequired || !criterion.labelOnly);
+}
+
+export function applicableTotal(id: RubricId, labelsRequired = true): number {
+  return applicableCriteria(id, labelsRequired).reduce((sum, criterion) => sum + criterion.max, 0);
 }
 
 export function rubricWeights(id: RubricId): Record<string, number> {

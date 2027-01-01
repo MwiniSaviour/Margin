@@ -185,8 +185,10 @@ interface MarginAi {
   hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[]; error?: string }>;
   hfPull(id: string): Promise<{ ok: boolean; error?: string }>;
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; maxOutputTokens?: number;
-    /** Data URL of the selected image region (data:image/...;base64). Only Gemini, OpenRouter and custom endpoints can inspect it. */
-    image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean;
+    /** Data URL of one attached image (data:image/...;base64). Only image-capable models and transports can inspect it. */
+    image?: string;
+    /** Data URLs of attached images, such as the learner's drawing and the source page. */
+    images?: string[]; document: { name: string; text: string; truncated: boolean; recognized: boolean;
       /** A bounded, already-ranked evidence pack: providers must not discard or reselect its passages. */
       contextPack?: boolean;
       /** Use the short local-model instruction set to fit small context windows. */
@@ -196,7 +198,7 @@ interface MarginAi {
         | { kind: "test" | "fill" | "definitions" | "mindmap" | "puzzle"; count: number }
         | { kind: "exam"; mode: "quiz" | "exam"; examType: "basic" | "standard"; count: number }
         | { kind: "exam-repair"; mode: "quiz" | "exam"; examType: "basic" | "standard"; count: number }
-        | { kind: "score"; questionId: string; rubricId: "coem" | "theory-short" | "drawing-biology" | "drawing-technical" | "drawing-general" } };
+        | { kind: "score"; questionId: string; rubricId: "coem" | "theory-short" | "drawing-biology" | "drawing-technical" | "drawing-general"; labelsRequired?: boolean } };
     messages: AiMessage[];
     /** Web search is ignored for local models. Native mode works only with the Gemini API key provider. */
     webSearch?: { mode: WebSearchMode; query?: string } }): Promise<boolean>;

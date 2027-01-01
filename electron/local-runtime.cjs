@@ -1,8 +1,9 @@
 
-const { chatRequest, outputTokensFor, outputLimitError, logFinish, MIN_OUTPUT_TOKENS } = require("./ai-prompt.cjs");
-const { readAnswer } = require("./chat-completions.cjs");
+const { chatRequest, outputTokensFor, outputLimitError, logFinish, MIN_OUTPUT_TOKENS, imageList } = require("./ai-prompt.cjs");
+const { readAnswer, imageUnsupported } = require("./chat-completions.cjs");
 
 const TOKEN_CHARS = 3;
+const IMAGE_TOKENS = 1024;
 const OUTPUT_SAFETY_TOKENS = 128;
 const MIN_DOC_CHARS = 256;
 const KINDS = new Set(["ollama", "llama-server"]);
@@ -15,9 +16,12 @@ const HEAD_DIM = 128;
 const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in", "to", "is", "are", "what", "does", "do", "how", "why", "with", "about", "this", "that", "it", "as", "by"]);
 const VISION_INSTRUCTIONS = "Describe this page's charts, figures, tables and layout in at most 200 characters. Say 'Mostly text' when there is little to describe. Never invent content.";
 
-function friendlyLocalError(status, detail) {
+function friendlyLocalError(status, detail, hasImages = false) {
   if (/exceed_context_size_error|exceeds? .*context|input length exceeds/i.test(detail)) {
     return new Error("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.");
+  }
+  if (hasImages && (status === 400 || status === 415 || status === 422 || /image|vision|multimodal|mmproj/i.test(String(detail)))) {
+    return imageUnsupported();
   }
   return new Error(`The local runtime returned HTTP ${status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
 }
@@ -176,7 +180,15 @@ function selectPassages(text, question, maxChars) {
 }
 
 function estimateTokens(messages) {
-  return Math.ceil(JSON.stringify(messages).length / TOKEN_CHARS);
+  let images = 0;
+  const cleaned = JSON.parse(JSON.stringify(messages ?? [], (_key, value) => {
+    if (value && typeof value === "object" && value.type === "image_url") {
+      images += 1;
+      return { type: "image_url", image_url: { url: "[image]" } };
+    }
+    return value;
+  }));
+  return Math.ceil(JSON.stringify(cleaned).length / TOKEN_CHARS) + images * IMAGE_TOKENS;
 }
 
 function localDocument(document, messages, maxChars) {
@@ -203,25 +215,25 @@ function localDocument(document, messages, maxChars) {
     localCompact: true, ...(passageIncluded ? { passageIncluded: true } : {}) };
 }
 
-function chatMessages(model, source, messages, maxOutputTokens) {
-  const { instructions, input } = chatRequest(model, source, messages, undefined, maxOutputTokens);
+function chatMessages(model, source, messages, maxOutputTokens, images) {
+  const { instructions, input } = chatRequest(model, source, messages, images, maxOutputTokens);
   return [{ role: "system", content: instructions }, ...input];
 }
 
-function buildRequest(model, document, messages, maxChars, maxOutputTokens) {
+function buildRequest(model, document, messages, maxChars, maxOutputTokens, images) {
   const source = localDocument(document, messages, maxChars);
-  const { instructions, input, max_tokens } = chatRequest(model, source, messages, undefined, maxOutputTokens);
+  const { instructions, input, max_tokens } = chatRequest(model, source, messages, images, maxOutputTokens);
   return { model, stream: true, max_tokens, messages: [{ role: "system", content: instructions }, ...input] };
 }
 
-function planLocalRequest(model, document, messages, contextTokens, maxOutputTokens) {
+function planLocalRequest(model, document, messages, contextTokens, maxOutputTokens, images) {
   const window = Number.isSafeInteger(contextTokens) && contextTokens >= 1024 ? contextTokens : 4096;
   const limit = outputTokensFor(document, maxOutputTokens);
   let docChars = Math.max(MIN_DOC_CHARS, window * TOKEN_CHARS);
   let kept = Array.isArray(messages) ? messages.slice() : [];
   const build = () => {
     const source = localDocument(document, kept, docChars);
-    return chatMessages(model, source, kept, maxOutputTokens);
+    return chatMessages(model, source, kept, maxOutputTokens, images);
   };
   let planned = build();
   let promptTokens = estimateTokens(planned);
@@ -240,6 +252,22 @@ function planLocalRequest(model, document, messages, contextTokens, maxOutputTok
     promptTokens,
     contextTokens: window,
   };
+}
+
+function ollamaMessages(messages) {
+  return messages.map(message => {
+    if (!Array.isArray(message?.content)) return message;
+    const text = message.content
+      .filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+    const images = message.content.filter(part => part?.type === "image_url").map(part => {
+      const match = /^data:image\/[a-z0-9.+-]+;base64,([a-z0-9+/=\s]+)$/i.exec(String(part?.image_url?.url ?? ""));
+      if (!match || !match[1].trim()) throw new Error("The attached image couldn't be read. Choose the image again.");
+      return match[1].replace(/\s+/g, "");
+    });
+    const rest = { ...message };
+    delete rest.content;
+    return { ...rest, content: text, ...(images.length ? { images } : {}) };
+  });
 }
 
 function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
@@ -301,11 +329,12 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       }
       return results;
     },
-    async ask({ baseUrl, model, bytes = 0, token, document, messages, contextTokens = 4096, maxOutputTokens }, emit, signal) {
+    async ask({ baseUrl, model, bytes = 0, token, document, messages, images, image, contextTokens = 4096, maxOutputTokens }, emit, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
+      const pictures = [...imageList(image), ...imageList(images)];
       await makeRoom(baseUrl, model);
-      const planned = planLocalRequest(model, document, messages, contextTokens, maxOutputTokens);
+      const planned = planLocalRequest(model, document, messages, contextTokens, maxOutputTokens, pictures);
       if (!planned.fits) {
         throw new Error(`The local request needs about ${planned.promptTokens + MIN_OUTPUT_TOKENS} context tokens, but this model only has ${planned.contextTokens}. Free memory, use a larger-context model, or narrow the question.`);
       }
@@ -313,7 +342,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       const ollama = endpoint?.kind !== "llama-server";
       const qwen3 = /qwen3/i.test(String(model));
       const body = ollama
-        ? JSON.stringify({ model, stream: true, messages: planned.messages,
+        ? JSON.stringify({ model, stream: true, messages: ollamaMessages(planned.messages),
             ...(qwen3 ? { think: false } : {}),
             options: { num_ctx: planned.contextTokens, num_predict: planned.max_tokens } })
         : JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
@@ -334,10 +363,16 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
-        throw friendlyLocalError(response.status, detail);
+        throw friendlyLocalError(response.status, detail, pictures.length > 0);
       }
-      try { await (ollama ? readOllamaAnswer("Local model", response, emit) : readAnswer("Local model", response, emit)); }
-      catch (error) { throw outputLimitError("Local model", error); }
+      try {
+        await (ollama ? readOllamaAnswer("Local model", response, emit)
+          : readAnswer("Local model", response, emit, { image: pictures.length > 0 }));
+      } catch (error) {
+        if (error?.code === "IMAGE_UNSUPPORTED") throw error;
+        if (pictures.length && /image|vision|multimodal|mmproj/i.test(String(error?.message))) throw imageUnsupported();
+        throw outputLimitError("Local model", error);
+      }
       logFinish("Local model", "stop");
     },
     async describe({ baseUrl, model, bytes = 0, token, image, question = "Describe this page" }, emit, signal) {

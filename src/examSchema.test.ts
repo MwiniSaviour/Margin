@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   EXAM_GENERATION_RULES,
+  canonicalQuestionMarks,
+  canonicalizeExamPaper,
   evaluateBlueprint,
   examPaperTranscript,
   isDrawingPrompt,
@@ -12,6 +14,7 @@ import {
   parsePartialExamPaper,
   questionCountForExam,
   resolvedMcqCorrectIndex,
+  resolveLabelsRequired,
   rubricFor,
 } from "./examSchema";
 import type { ExamPaper, QuestionKind } from "./examSchema";
@@ -144,6 +147,7 @@ describe("parseExamPaper", () => {
       [paper([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), expectedStandard, /criteria list/],
       [paper([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), expectedStandard, /drawing rubric/],
       [paper([{ ...question("drawing", 1, 20), imageAnswer: false }], { mode: "exam", examType: "standard" }), expectedStandard, /image answer/],
+      [paper([{ ...question("drawing", 1, 20), labelsRequired: "yes" }], { mode: "exam", examType: "standard" }), expectedStandard, /labelsRequired/],
     ] as const;
     for (const [raw, expected, pattern] of invalid) {
       expect(parseExamPaper(raw, expected)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
@@ -153,6 +157,8 @@ describe("parseExamPaper", () => {
   it("tells the model that drawing tasks cannot be multiple choice", () => {
     expect(EXAM_GENERATION_RULES).toMatch(/draw|sketch|construct/i);
     expect(EXAM_GENERATION_RULES).toMatch(/not .*mcq|never .*mcq/i);
+    expect(EXAM_GENERATION_RULES).toMatch(/labelsRequired/);
+    expect(EXAM_GENERATION_RULES).toMatch(/parts|components/i);
   });
 
   it("recognises drawing tasks without treating diagram-identification questions as drawings", () => {
@@ -392,6 +398,87 @@ describe("parseExamPaper", () => {
     expect(parsed.questions[0].prompt.length).toBeLessThanOrEqual(900);
     expect(parsed.questions[0].explanation.length).toBeLessThanOrEqual(1200);
   });
+
+  it("uses canonical marks for every question kind regardless of model marks", () => {
+    const parsed = parseValid(paper([
+      question("mcq", 1, 7), question("truefalse", 2, 9), question("objective", 3, 5),
+      question("theory", 4, 3), question("essay", 5, 12),
+      question("drawing", 6, 4, { labelsRequired: true }),
+    ], {
+      mode: "exam", examType: "standard",
+      blueprint: { objective: 3, theory: 2, practical: 1 },
+      totalMarks: undefined,
+    }), expectedStandard);
+    expect(parsed.questions.map(item => item.marks)).toEqual([1, 1, 1, 10, 50, 20]);
+    expect(parsed.questions.map(item => item.rubricId)).toEqual([
+      undefined, undefined, undefined, "theory-short", "coem", "drawing-biology",
+    ]);
+    expect(parsed.totalMarks).toBe(83);
+    expect(parsed.blueprint).toEqual({ objective: 3, theory: 2, practical: 1 });
+  });
+
+  it("derives drawing labelsRequired from the visible prompt when the field is missing", () => {
+    const parsed = parseValid(paper([
+      question("mcq", 1, 1), question("theory", 2, 10),
+      question("drawing", 3, 4, { rubricId: "drawing-biology", labelsRequired: undefined, prompt: "Draw and label a nephron." }),
+      question("drawing", 4, 4, { rubricId: "drawing-biology", labelsRequired: undefined, prompt: "Draw a nephron.", explanation: "A drawing of the nephron." }),
+      question("drawing", 5, 4, { rubricId: "drawing-general", labelsRequired: undefined, prompt: "Sketch the apparatus." }),
+      question("drawing", 6, 4, { rubricId: "drawing-technical", labelsRequired: undefined, prompt: "Construct the orthographic view." }),
+      question("drawing", 7, 4, { rubricId: "drawing-biology", labelsRequired: false, prompt: "Draw and label a nephron." }),
+      question("drawing", 8, 4, { rubricId: "drawing-general", labelsRequired: undefined, prompt: "Draw a labelled diagram of the cell." }),
+    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 6 }, totalMarks: undefined }), expectedStandard);
+    expect(parsed.questions[2]).toMatchObject({ labelsRequired: true, marks: 20 });
+    expect(parsed.questions[3]).toMatchObject({ labelsRequired: false, marks: 15 });
+    expect(parsed.questions[4]).toMatchObject({ labelsRequired: false, marks: 16 });
+    expect(parsed.questions[5]).toMatchObject({ labelsRequired: false, marks: 20 });
+    expect(parsed.questions[6]).toMatchObject({ labelsRequired: false, marks: 15 });
+    expect(parsed.questions[7]).toMatchObject({ labelsRequired: true, marks: 20 });
+    expect(parsed.totalMarks).toBe(1 + 10 + 20 + 15 + 16 + 20 + 15 + 20);
+  });
+
+  it("canonicalizes the rubric of theory and essay questions", () => {
+    const parsed = parseValid(paper([
+      question("objective", 1, 1), question("theory", 2, 50, { rubricId: "coem" }), question("essay", 3, 10, { rubricId: "theory-short" }),
+    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 2, practical: 0 }, totalMarks: undefined }), expectedStandard);
+    expect(parsed.questions[1]).toMatchObject({ rubricId: "theory-short", marks: 10 });
+    expect(parsed.questions[2]).toMatchObject({ rubricId: "coem", marks: 50 });
+  });
+
+  it("exposes the label requirement and canonical marks helpers", () => {
+    expect(resolveLabelsRequired({ prompt: "Draw and label the heart.", labelsRequired: undefined })).toBe(true);
+    expect(resolveLabelsRequired({ prompt: "Draw the heart.", labelsRequired: undefined })).toBe(false);
+    expect(resolveLabelsRequired({ prompt: "Draw the heart.", labelsRequired: true })).toBe(true);
+    expect(resolveLabelsRequired({ prompt: "Draw and label the heart.", labelsRequired: false })).toBe(false);
+    expect(canonicalQuestionMarks({ kind: "objective", prompt: "Q?" })).toBe(1);
+    expect(canonicalQuestionMarks({ kind: "theory", prompt: "Q?" })).toBe(10);
+    expect(canonicalQuestionMarks({ kind: "essay", prompt: "Q?" })).toBe(50);
+    expect(canonicalQuestionMarks({ kind: "drawing", prompt: "Draw the heart.", rubricId: "drawing-biology" })).toBe(15);
+    expect(canonicalQuestionMarks({ kind: "drawing", prompt: "Draw and label the heart.", rubricId: "drawing-biology" })).toBe(20);
+  });
+
+  it("normalizes legacy saved papers in memory without touching the stored paper", () => {
+    const legacy: ExamPaper = {
+      id: "legacy-paper", mode: "exam", examType: "standard", title: "Legacy", instructions: "",
+      questions: [
+        { ...(question("objective", 1, 1) as ExamPaper["questions"][number]), id: "q1" },
+        { ...(question("theory", 2, 4) as ExamPaper["questions"][number]), id: "q2", rubricId: undefined },
+        { ...(question("essay", 3, 12) as ExamPaper["questions"][number]), id: "q3", rubricId: "coem" },
+        { ...(question("drawing", 4, 20, { rubricId: "drawing-biology", labelsRequired: undefined, prompt: "Draw a nephron." }) as ExamPaper["questions"][number]), id: "q4", labelsRequired: undefined },
+      ],
+      totalMarks: 37, blueprint: { objective: 1, theory: 2, practical: 1 },
+      generatedAt: 1, model: "old-model", reviewNotes: [],
+    };
+    const normalized = canonicalizeExamPaper(legacy);
+    expect(normalized).not.toBe(legacy);
+    expect(normalized.questions.map(item => item.marks)).toEqual([1, 10, 50, 15]);
+    expect(normalized.questions[1].rubricId).toBe("theory-short");
+    expect(normalized.questions[3]).toMatchObject({ labelsRequired: false, marks: 15 });
+    expect(normalized.totalMarks).toBe(76);
+    expect(normalized.blueprint).toEqual({ objective: 1, theory: 2, practical: 1 });
+    expect(legacy.totalMarks).toBe(37);
+    expect(legacy.questions[1].marks).toBe(4);
+    expect(legacy.questions[3].labelsRequired).toBeUndefined();
+  });
 });
 
 describe("rubrics and marking", () => {
@@ -404,6 +491,16 @@ describe("rubrics and marking", () => {
     expect(coem.criteria[1].subchecks?.[0].label).toBe("Adherence to instructions");
     expect(rubricFor("theory-short").total).toBe(10);
     for (const id of ["drawing-biology", "drawing-technical", "drawing-general"] as const) expect(rubricFor(id).total).toBe(20);
+    expect(rubricFor("drawing-biology", false).criteria.map(criterion => criterion.id))
+      .toEqual(["bio-resemblance", "bio-lines", "bio-title-scale", "bio-presentation"]);
+    expect(rubricFor("drawing-biology", false).total).toBe(15);
+    expect(Object.keys(rubricFor("drawing-biology", false).weights)).not.toContain("bio-labels");
+    expect(rubricFor("drawing-general", false).criteria.map(criterion => criterion.id))
+      .toEqual(["general-resemblance", "general-clarity", "general-title-scale", "general-overall"]);
+    expect(rubricFor("drawing-general", false).total).toBe(16);
+    expect(rubricFor("drawing-technical", false).criteria.map(criterion => criterion.id))
+      .toEqual(["tech-accuracy", "tech-linework", "tech-dimensions", "tech-conventions", "tech-presentation"]);
+    expect(rubricFor("drawing-technical", false).total).toBe(20);
     expect(() => rubricFor("unknown" as never)).toThrow(/Unknown rubric/);
   });
 
@@ -471,6 +568,56 @@ describe("rubrics and marking", () => {
     ] as const;
     for (const [raw, target, pattern] of bad) expect(parseExamScore(raw, target)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
   });
+
+  it("validates drawing scores against only the applicable criteria and returns their maximum", () => {
+    const expected = { questionId: "q", rubricId: "drawing-biology" as const, labelsRequired: false };
+    const applicable = [
+      { id: "bio-resemblance", marks: 5, max: 5, evidence: "Shape is accurate" },
+      { id: "bio-lines", marks: 4, max: 4, evidence: "Clean lines" },
+      { id: "bio-title-scale", marks: 3, max: 3, evidence: "Title and scale present" },
+      { id: "bio-presentation", marks: 3, max: 3, evidence: "Tidy and annotated" },
+    ];
+    const valid = parseExamScore({ criteria: applicable, total: 15 }, expected);
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.score.criterionScores.map(criterion => criterion.id))
+        .toEqual(["bio-resemblance", "bio-lines", "bio-title-scale", "bio-presentation"]);
+      expect(valid.score.total).toBe(15);
+      expect(valid.score.max).toBe(15);
+    }
+    expect(parseExamScore({
+      criteria: [...applicable, { id: "bio-labels", marks: 5, max: 5, evidence: "Labels present" }],
+    }, expected)).toMatchObject({ ok: false, error: expect.stringMatching(/does not apply|not applicable/i) });
+    expect(parseExamScore({ criteria: applicable.slice(0, 3) }, expected))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/Missing criterion scores: bio-presentation/) });
+    expect(parseExamScore({
+      criteria: [...applicable.slice(0, 2), { ...applicable[2], max: 5 }],
+    }, expected)).toMatchObject({ ok: false, error: expect.stringMatching(/incorrect maximum/) });
+
+    const withLabels = { ...expected, labelsRequired: true };
+    expect(parseExamScore({ criteria: applicable }, withLabels))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/Missing criterion scores: bio-labels/) });
+    const labeled = parseExamScore({
+      criteria: [...applicable, { id: "bio-labels", marks: 4, max: 5, evidence: "Labels touch the structure" }],
+      total: 19,
+    }, withLabels);
+    expect(labeled.ok).toBe(true);
+    if (labeled.ok) {
+      expect(labeled.score.max).toBe(20);
+      expect(labeled.score.total).toBe(19);
+    }
+
+    const general = parseExamScore({
+      criteria: [
+        { id: "general-resemblance", marks: 4, max: 5, evidence: "Matches" },
+        { id: "general-clarity", marks: 4, max: 5, evidence: "Clear" },
+        { id: "general-title-scale", marks: 2, max: 2, evidence: "Titled" },
+        { id: "general-overall", marks: 3, max: 4, evidence: "Complete" },
+      ],
+    }, { questionId: "g", rubricId: "drawing-general", labelsRequired: false });
+    expect(general.ok).toBe(true);
+    if (general.ok) expect(general.score.max).toBe(16);
+  });
 });
 
 describe("exam hints", () => {
@@ -517,6 +664,20 @@ describe("parsePartialExamPaper", () => {
     const partial = parsePartialExamPaper(raw, { mode: "quiz", examType: "standard", count: 5, pageCount: 3 });
     expect(partial?.questions.map(item => item.id)).toEqual(["question-2"]);
     expect(partial?.totalMarks).toBe(1);
+  });
+
+  it("uses canonical marks for streamed drawing and written questions", () => {
+    const raw = `{"kind":"exam","mode":"exam","examType":"standard","title":"Streamed paper","questions":[`
+      + `${JSON.stringify(question("objective", 1, 5))},`
+      + `${JSON.stringify(question("theory", 2, 2))},`
+      + `${JSON.stringify(question("drawing", 3, 5, { rubricId: "drawing-general", labelsRequired: false }))},`
+      + `${JSON.stringify(question("drawing", 4, 5, { rubricId: "drawing-biology", labelsRequired: undefined, prompt: "Draw and label a nephron." }))}`
+      + `]}`;
+    const partial = parsePartialExamPaper(raw, { mode: "exam", examType: "standard", count: 5, pageCount: 3 });
+    expect(partial?.questions.map(item => item.marks)).toEqual([1, 10, 16, 20]);
+    expect(partial?.questions[2]).toMatchObject({ labelsRequired: false });
+    expect(partial?.questions[3]).toMatchObject({ labelsRequired: true });
+    expect(partial?.totalMarks).toBe(47);
   });
 });
 

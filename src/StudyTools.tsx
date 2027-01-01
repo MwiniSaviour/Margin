@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { accrueActiveTime, createActiveTimer, markActiveTime } from "./activeTime";
 import { documentText } from "./documentText";
 import type { PDFDocumentProxy } from "./pdf";
@@ -16,9 +16,12 @@ import {
 } from "./examPatterns";
 import type { RubricId } from "./examPatterns";
 import {
+  canonicalizeExamPaper,
+  canonicalizeExamQuestion,
   examPaperTranscript,
   questionCountForExam,
   resolvedMcqCorrectIndex,
+  resolveLabelsRequired,
   rubricFor,
   type CriterionScore,
   type ExamPaper,
@@ -42,7 +45,6 @@ import {
   updateDocumentStudy,
   type ActiveTestSession,
   type DocumentStudy,
-  type ImageAnswer,
   type StudyInsights,
   type StudyQuestion,
   type SummarySection,
@@ -61,10 +63,53 @@ export interface TestGenerationRequest {
   pages?: number[] | null;
 }
 
+export type TestScoreOutcome = { ok: true; score: ScoreResult } | { ok: false; error: string };
+
 export interface TestScoreRequest {
   question: ExamQuestion;
   answer: TestAnswerValue;
   image?: string;
+  signal?: AbortSignal;
+}
+
+type ScoreJobState = "queued" | "marking" | "marked" | "failed";
+
+interface ScoreJob {
+  index: number;
+  question: ExamQuestion;
+  answer: TestAnswerValue;
+  image?: string;
+  state: ScoreJobState;
+  result?: ScoreResult;
+  error?: string;
+  controller?: AbortController;
+}
+
+interface FinishSession {
+  status: "scoring" | "failed" | "finalizing";
+  answers: TestAnswerValue[];
+  requiredIndexes: number[];
+  failed: { index: number; error: string }[];
+  completedAt: number;
+  durationMs: number;
+  timer: ActiveTestSession["timer"];
+}
+
+function cloneTestAnswer(answer: TestAnswerValue): TestAnswerValue {
+  return answer && typeof answer === "object" && "dataUrl" in answer ? { ...answer } : answer;
+}
+
+function sameTestAnswer(left: TestAnswerValue, right: TestAnswerValue): boolean {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (!("dataUrl" in left) || !("dataUrl" in right)) return false;
+  return left.dataUrl === right.dataUrl && (left.text ?? "") === (right.text ?? "");
+}
+
+function scoringError(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  if (typeof error === "string" && error.trim()) return error.trim();
+  return "The answer could not be marked. Try again.";
 }
 
 interface Props {
@@ -78,7 +123,7 @@ interface Props {
   generationProgress?: number | null;
   onGenerateTest?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
   onCancelGeneration?: () => void;
-  onScoreItem?: (request: TestScoreRequest) => Promise<ScoreResult | null>;
+  onScoreItem?: (request: TestScoreRequest) => Promise<TestScoreOutcome>;
   imageScoringSupported?: boolean;
   persist: boolean;
 }
@@ -488,7 +533,7 @@ export function buildTestHelpRequest(context: TestHelpContext): InlineTestHelpRe
   if (examQuestion?.criteria?.length) rubricLines.push(examQuestion.criteria.join("; "));
   const rubricId = result?.rubricId ?? examQuestion?.rubricId;
   if (rubricId) {
-    const rubric = rubricFor(rubricId);
+    const rubric = rubricFor(rubricId, examQuestion?.kind === "drawing" ? resolveLabelsRequired(examQuestion) : true);
     rubricLines.push(`${rubric.label} (${rubric.total} marks): ${rubric.criteria.map(criterion => `${criterion.label} (${criterion.max})`).join("; ")}`);
   }
   const criterionLines = result?.criterionScores.map(criterion =>
@@ -551,24 +596,21 @@ export function criteriaForMode(mode: TestMode, examType: ExamType, paper: ExamP
     };
   }
   const ids = new Set<RubricId>(["theory-short", "coem", "drawing-biology", "drawing-technical", "drawing-general"]);
-  for (const question of paper?.questions ?? []) if (question.rubricId) ids.add(question.rubricId);
+  const drawingLabels = new Map<RubricId, boolean>();
+  for (const question of paper?.questions ?? []) {
+    if (!question.rubricId) continue;
+    ids.add(question.rubricId);
+    if (question.kind === "drawing") {
+      const labelsRequired = resolveLabelsRequired(question);
+      drawingLabels.set(question.rubricId, (drawingLabels.get(question.rubricId) ?? false) || labelsRequired);
+    }
+  }
   return {
-    rubrics: [...ids].map(id => rubricFor(id)),
-    note: "Theory and drawing items are marked with the criteria below. Image answers are scored only by Gemini, OpenRouter, or a custom endpoint; a typed answer always works.",
-  };
-}
-
-function fallbackScore(question: ExamQuestion, rubricId: RubricId, note: string): ScoreResult {
-  const rubric = rubricFor(rubricId);
-  return {
-    questionId: question.id,
-    rubricId,
-    criterionScores: rubric.criteria.map(criterion => ({ id: criterion.id, label: criterion.label, marks: 0, max: criterion.max, evidence: "" })),
-    total: 0,
-    max: rubric.total,
-    confidence: "low",
-    needsReview: true,
-    note,
+    rubrics: [...ids].map(id => rubricFor(
+      id,
+      id.startsWith("drawing-") ? drawingLabels.get(id) ?? true : true,
+    )),
+    note: "Theory and drawing items are marked with the criteria below. Image answers are marked by a vision-capable model, local or online; a typed answer always works.",
   };
 }
 
@@ -597,7 +639,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [scoring, setScoring] = useState(false);
+  const [, setScoreVersion] = useState(0);
+  const [finishSession, setFinishSession] = useState<FinishSession | null>(null);
   const [mode, setMode] = useState<TestMode>("quiz");
   const [examType, setExamType] = useState<ExamType>("basic");
   const [runningTest, setRunningTest] = useState(false);
@@ -631,7 +674,11 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const labels = testLabels(mode);
   const selectedPages = parseTestPageRange(pageFrom, pageTo, pdf.numPages);
-  const activePaper = study?.paper && study.paper.mode === mode && (mode === "quiz" || study.paper.examType === examType) ? study.paper : null;
+  const activePaper = useMemo(() => {
+    const paper = study?.paper;
+    if (!paper || paper.mode !== mode || (mode === "exam" && paper.examType !== examType)) return null;
+    return canonicalizeExamPaper(paper);
+  }, [study?.paper, mode, examType]);
   const questions: (StudyQuestion | ExamQuestion)[] = activePaper?.questions ?? (mode === "quiz" ? study?.quiz ?? [] : []);
   const reviewQuestions = reviewAttempt?.questions ?? [];
   const reviewAnswers = reviewAttempt?.answers ?? [];
@@ -642,15 +689,61 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const timerPausedRef = useRef(false);
   const runningTestRef = useRef(false);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
+  const activeTestWriteRef = useRef(0);
   const partialPaperRef = useRef<ExamPaper | null>(null);
   const generationRunRef = useRef(0);
   const cancelledRunRef = useRef(0);
   const restoredFor = useRef<string | null>(null);
+  const finishSessionRef = useRef<FinishSession | null>(null);
+  const scoreJobsRef = useRef<Map<number, ScoreJob>>(new Map());
+  const scorePumpRef = useRef(false);
+  const scoreTokenRef = useRef(0);
+  const finalizedSessionsRef = useRef<WeakSet<FinishSession>>(new WeakSet());
+  const onScoreItemRef = useRef(onScoreItem);
+  const mountedRef = useRef(true);
+  const runningQuestionsRef = useRef(runningQuestions);
+  const runningPaperIdRef = useRef(runningPaperId);
+  const modeRef = useRef(mode);
+  const examTypeRef = useRef(examType);
   timerPausedRef.current = timerEndAt === null;
   runningTestRef.current = runningTest;
+  onScoreItemRef.current = onScoreItem;
+  runningQuestionsRef.current = runningQuestions;
+  runningPaperIdRef.current = runningPaperId;
+  modeRef.current = mode;
+  examTypeRef.current = examType;
   const legacyRebuilt = useRef(false);
 
+  const bumpScore = () => {
+    if (mountedRef.current) setScoreVersion(version => version + 1);
+  };
+
+  const cancelScoring = () => {
+    scoreTokenRef.current += 1;
+    for (const job of scoreJobsRef.current.values()) job.controller?.abort();
+    scoreJobsRef.current.clear();
+    scorePumpRef.current = false;
+    finishSessionRef.current = null;
+    if (mountedRef.current) {
+      setFinishSession(null);
+      setScoreVersion(version => version + 1);
+    }
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelScoring();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "quiz") cancelScoring();
+  }, [tab]);
+
   const clearLocalTest = () => {
+    cancelScoring();
     runningTestRef.current = false;
     testTimer.current = createActiveTimer(Date.now());
     setRunningTest(false);
@@ -819,17 +912,24 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   }, [docId, reviewAttempt, study?.quizHistory.length]);
 
   const restoreActiveTest = (session: ActiveTestSession) => {
+    cancelScoring();
     const now = Date.now();
     const remaining = session.timer.endAt === null
       ? session.timer.remainingMs
       : Math.max(0, session.timer.endAt - now);
     const currentAnswer = session.answers[session.questionIndex] ?? null;
+    const restoredQuestions = session.questions.map(question => isExamQuestion(question)
+      ? canonicalizeExamQuestion(question) : question);
     testTimer.current = createActiveTimer(now);
     testTimer.current.totalMs = session.timer.elapsedMs;
     runningTestRef.current = true;
+    runningQuestionsRef.current = restoredQuestions;
+    runningPaperIdRef.current = session.paperId;
+    modeRef.current = session.mode;
+    examTypeRef.current = session.examType;
     setMode(session.mode);
     setExamType(session.examType);
-    setRunningQuestions(session.questions);
+    setRunningQuestions(restoredQuestions);
     setRunningPaperId(session.paperId);
     setAnswers(session.answers);
     setQuestionIndex(session.questionIndex);
@@ -838,7 +938,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       ? currentAnswer.dataUrl : null);
     setReviewing(false);
     setReviewAttempt(null);
-    setScoring(false);
     setExplainIndex(null);
     setHintOpen(false);
     setConfirmCancel(false);
@@ -965,16 +1064,200 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const save = (update: (current: DocumentStudy) => DocumentStudy) => enqueueSave(() => saveNow(update));
   const queueSave = save;
 
-  const persistActiveTest = (session: ActiveTestSession | null) => enqueueSave(async () => {
-    if (!persist) return true;
-    try {
-      await updateDocumentStudy(docId, current => ({ ...current, activeTest: session }));
-      return true;
-    } catch {
-      setError("Couldn't save your test progress. Check available storage and try again.");
-      return false;
+  const persistActiveTest = (session: ActiveTestSession | null, immediate = false) => {
+    const write = ++activeTestWriteRef.current;
+    const task = async () => {
+      if (write !== activeTestWriteRef.current) return true;
+      if (!persist) return true;
+      try {
+        await updateDocumentStudy(docId, current => ({ ...current, activeTest: session }));
+        return true;
+      } catch {
+        setError("Couldn't save your test progress. Check available storage and try again.");
+        return false;
+      }
+    };
+    if (!immediate) return enqueueSave(task);
+    const run = task();
+    saveChain.current = Promise.all([saveChain.current, run]).then(() => undefined, () => undefined);
+    return run;
+  };
+
+  const scoreJobFor = (index: number, value: TestAnswerValue, source = runningQuestionsRef.current): ScoreJob | null => {
+    const question = source[index];
+    if (!question || !isExamQuestion(question) || isObjectiveQuestion(question) || !hasTestResponse(value)) return null;
+    const answer = cloneTestAnswer(value);
+    const image = acceptsImageAnswer(question, modeRef.current, examTypeRef.current)
+      && answer && typeof answer === "object" && "dataUrl" in answer ? answer.dataUrl : undefined;
+    return { index, question, answer, ...(image ? { image } : {}), state: "queued" };
+  };
+
+  const jobMatches = (job: ScoreJob, candidate: ScoreJob) => (
+    job.question.id === candidate.question.id
+    && job.question.kind === candidate.question.kind
+    && job.question.prompt === candidate.question.prompt
+    && job.question.marks === candidate.question.marks
+    && sameTestAnswer(job.answer, candidate.answer)
+    && job.image === candidate.image
+  );
+
+  const finalizeFinishedTest = async (session: FinishSession) => {
+    if (finalizedSessionsRef.current.has(session)) return;
+    finalizedSessionsRef.current.add(session);
+    const runningQuestions = runningQuestionsRef.current;
+    const scoreResults: ScoreResult[] = [];
+    const criterionScores: CriterionScore[] = [];
+    const sectionScores: Record<string, { correct: number; total: number }> = {};
+    let correct = 0;
+    let imageScoringCount = 0;
+    for (const [index, question] of runningQuestions.entries()) {
+      const given = session.answers[index] ?? null;
+      let earned = 0;
+      if (isExamQuestion(question) && !isObjectiveQuestion(question)) {
+        const job = scoreJobsRef.current.get(index);
+        if (job?.state === "marked" && job.result) {
+          const resolved = job.result;
+          scoreResults.push(resolved);
+          criterionScores.push(...resolved.criterionScores);
+          earned = resolved.total;
+          if (job.image && !resolved.needsReview) imageScoringCount++;
+        }
+      } else if (scoreObjective(question, given)) {
+        earned = markOf(question);
+      }
+      correct += earned;
+      const section = isExamQuestion(question) ? question.section : "objective";
+      const entry = sectionScores[section] ?? { correct: 0, total: 0 };
+      entry.total += markOf(question);
+      if (earned > 0) entry.correct += earned;
+      sectionScores[section] = entry;
     }
-  });
+    const total = runningQuestions.reduce((sum, question) => sum + markOf(question), 0);
+    const attempt = normalizeTestAttempt({
+      id: crypto.randomUUID(),
+      mode: modeRef.current,
+      examType: examTypeRef.current,
+      paperId: runningPaperIdRef.current,
+      questions: runningQuestions,
+      answers: session.answers.map(cloneTestAnswer),
+      correct,
+      total,
+      completedAt: session.completedAt,
+      durationMs: session.durationMs,
+      criterionScores,
+      scoreResults,
+      modelAssisted: scoreResults.length > 0,
+      imageScoringCount,
+      sectionScores,
+    });
+    const saved = await save(current => ({ ...appendQuizAttempt(current, attempt), activeTest: null }));
+    if (persist && saved) {
+      void recordStudyActivity({
+        kind: modeRef.current === "exam" ? "exam" : "quiz",
+        mode: modeRef.current,
+        examType: examTypeRef.current,
+        docId,
+        at: session.completedAt,
+        durationMs: session.durationMs,
+        correct,
+        total,
+        criterionScores,
+        imageScoringCount,
+      }).catch(() => setError("Your result was saved, but its study activity couldn't be recorded."));
+    }
+    if (finishSessionRef.current !== session) return;
+    runningTestRef.current = false;
+    scoreJobsRef.current.clear();
+    scorePumpRef.current = false;
+    finishSessionRef.current = null;
+    if (!mountedRef.current) return;
+    setFinishSession(null);
+    setReviewAttempt(attempt);
+    setRunningTest(false);
+    setReviewing(false);
+    bumpScore();
+  };
+
+  const settleFinishIfReady = () => {
+    const session = finishSessionRef.current;
+    if (!session || session.status !== "scoring") return;
+    for (const index of session.requiredIndexes) {
+      const job = scoreJobsRef.current.get(index);
+      if (!job || job.state === "queued" || job.state === "marking") return;
+    }
+    const failed = session.requiredIndexes.flatMap(index => {
+      const job = scoreJobsRef.current.get(index);
+      return job?.state === "failed"
+        ? [{ index, error: job.error ?? "The answer could not be marked. Try again." }]
+        : [];
+    });
+    if (failed.length) {
+      session.failed = failed;
+      session.status = "failed";
+      bumpScore();
+      return;
+    }
+    session.failed = [];
+    session.status = "finalizing";
+    bumpScore();
+    void finalizeFinishedTest(session);
+  };
+
+  const runScoreQueue = () => {
+    if (scorePumpRef.current) return;
+    scorePumpRef.current = true;
+    const token = ++scoreTokenRef.current;
+    const pump = async () => {
+      try {
+        while (token === scoreTokenRef.current) {
+          const next = [...scoreJobsRef.current.values()].find(job => job.state === "queued");
+          if (!next) break;
+          const controller = new AbortController();
+          next.state = "marking";
+          next.error = undefined;
+          next.controller = controller;
+          bumpScore();
+          let outcome: TestScoreOutcome;
+          try {
+            const scorer = onScoreItemRef.current;
+            if (!scorer) throw new Error("Automatic scoring is unavailable for this answer.");
+            outcome = await scorer({
+              question: next.question,
+              answer: cloneTestAnswer(next.answer),
+              ...(next.image ? { image: next.image } : {}),
+              signal: controller.signal,
+            });
+          } catch (error) {
+            if (token !== scoreTokenRef.current) return;
+            outcome = { ok: false, error: scoringError(error) };
+          }
+          if (token !== scoreTokenRef.current) return;
+          if (scoreJobsRef.current.get(next.index) !== next) continue;
+          next.controller = undefined;
+          if (outcome?.ok === true && outcome.score) {
+            next.state = "marked";
+            next.result = outcome.score;
+            next.error = undefined;
+          } else {
+            next.state = "failed";
+            next.result = undefined;
+            next.error = outcome && outcome.ok === false && outcome.error.trim()
+              ? outcome.error.trim()
+              : "The answer could not be marked. Try again.";
+          }
+          bumpScore();
+          settleFinishIfReady();
+        }
+      } finally {
+        if (token === scoreTokenRef.current) {
+          scorePumpRef.current = false;
+          const hasQueued = [...scoreJobsRef.current.values()].some(job => job.state === "queued");
+          if (hasQueued && mountedRef.current) runScoreQueue();
+        }
+      }
+    };
+    void pump();
+  };
 
   const readDocument = async () => {
     setBusy(true);
@@ -1010,15 +1293,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     const cancelled = () => cancelledRunRef.current === run;
     const mergeQuestions = (incoming: ExamQuestion[]) => {
       if (!runningTestRef.current || !currentRun()) return;
+      const canonical = incoming.map(canonicalizeExamQuestion);
       setRunningQuestions(current => {
         const existing = new Set(current.map(question => question.id));
-        const additions = incoming.filter(question => !existing.has(question.id));
+        const additions = canonical.filter(question => !existing.has(question.id));
         return additions.length ? [...current, ...additions] : current;
       });
     };
     const applyPartial = (partial: ExamPaper | null) => {
       if (!currentRun() || cancelled() || !partial || partial.questions.length < MIN_START_QUESTIONS) return;
-      const ready: ExamPaper = { ...partial, questions: partial.questions.slice(0, count) };
+      const ready: ExamPaper = canonicalizeExamPaper({ ...partial, questions: partial.questions.slice(0, count) });
       partialPaperRef.current = ready;
       setMode(request.mode);
       setExamType(request.examType);
@@ -1057,12 +1341,13 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         stopWithPartial();
         return;
       }
-      queueSave(current => ({ ...current, paper, quizLimit: count }));
+      const ready = canonicalizeExamPaper(paper);
+      queueSave(current => ({ ...current, paper: ready, quizLimit: count }));
       setError("");
       setMode(request.mode);
       setExamType(request.examType);
       setQuizLimit(count);
-      if (runningTestRef.current) mergeQuestions(paper.questions);
+      if (runningTestRef.current) mergeQuestions(ready.questions);
       else resetTestState();
     } catch (error) {
       if (!currentRun() || stopWithPartial()) return;
@@ -1148,18 +1433,22 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const startTest = (nextQuestions = questions, paperId = activePaper?.id) => {
     if (!nextQuestions.length) return;
+    cancelScoring();
+    const canonicalQuestions = nextQuestions.map(question => isExamQuestion(question)
+      ? canonicalizeExamQuestion(question) : question);
     const now = Date.now();
-    const suggested = suggestedTestDurationSeconds(nextQuestions) * 1000;
+    const suggested = suggestedTestDurationSeconds(canonicalQuestions) * 1000;
     const minutes = Math.max(1, Math.ceil(suggested / 60_000));
     testTimer.current = createActiveTimer(now);
-    setRunningQuestions(nextQuestions);
+    runningQuestionsRef.current = canonicalQuestions;
+    runningPaperIdRef.current = paperId;
+    setRunningQuestions(canonicalQuestions);
     setRunningPaperId(paperId);
     setAnswers([]);
     setAnswer(null);
     setQuestionIndex(0);
     setReviewing(false);
     setReviewAttempt(null);
-    setScoring(false);
     setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
     setTimerSuggestedMs(suggested);
@@ -1169,7 +1458,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     runningTestRef.current = true;
     setRunningTest(true);
     void persistActiveTest(activeSession(now, {
-      questions: nextQuestions,
+      questions: canonicalQuestions,
       answers: [],
       questionIndex: 0,
       paperId,
@@ -1226,92 +1515,112 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const canContinue = answer !== null && (typeof answer !== "string" || answer.trim().length > 0);
 
-  const finishTest = async () => {
-    if (!runningQuestions.length) return;
+  const finishTest = () => {
+    const running = runningQuestionsRef.current;
+    if (!running.length || finishSessionRef.current) return;
     const completedAt = Date.now();
     accrueActiveTime(testTimer.current, completedAt,
-      document.visibilityState === "visible" && document.hasFocus());
+      timerEndAt !== null && document.visibilityState === "visible" && document.hasFocus());
     const durationMs = testTimer.current.totalMs;
-    const filled = Array.from({ length: runningQuestions.length }, (_, index) => answers[index] ?? null);
-    const scoreResults: ScoreResult[] = [];
-    const criterionScores: CriterionScore[] = [];
-    const sectionScores: Record<string, { correct: number; total: number }> = {};
-    let correct = 0;
-    let imageScoringCount = 0;
-    setScoring(true);
-    try {
-      for (const [index, question] of runningQuestions.entries()) {
-        const given = filled[index];
-        let earned = 0;
-        if (isExamQuestion(question) && !isObjectiveQuestion(question)) {
-          const rubricId = question.rubricId ?? (question.kind === "essay" ? "coem" : "theory-short");
-          const hasImage = acceptsImageAnswer(question, mode, examType) && !!given && typeof given === "object" && "dataUrl" in given;
-          const image = hasImage && imageScoringSupported ? (given as ImageAnswer).dataUrl : undefined;
-          const result = onScoreItem
-            ? await onScoreItem({ question, answer: given, image })
-            : null;
-          const resolved = result ?? fallbackScore(question, rubricId, "Automatic scoring is unavailable; this item needs review.");
-          scoreResults.push(resolved);
-          criterionScores.push(...resolved.criterionScores);
-          earned = resolved.total;
-          if (image && !result?.needsReview) imageScoringCount++;
-        } else if (scoreObjective(question, given)) {
-          earned = markOf(question);
+    const remainingMs = timerEndAt === null ? timerRemainingMs : Math.max(0, timerEndAt - completedAt);
+    const timer = {
+      remainingMs,
+      endAt: null,
+      suggestedMs: timerSuggestedMs,
+      minutes: timerMinutes,
+      elapsedMs: durationMs,
+    };
+    const snapshot = Array.from({ length: running.length }, (_, index) => cloneTestAnswer(answers[index] ?? null));
+    const previous = scoreJobsRef.current;
+    const jobs = new Map<number, ScoreJob>();
+    const requiredIndexes: number[] = [];
+    for (let index = 0; index < running.length; index++) {
+      const candidate = scoreJobFor(index, snapshot[index], running);
+      if (!candidate) continue;
+      requiredIndexes.push(index);
+      const existing = previous.get(index);
+      if (existing && jobMatches(existing, candidate)) {
+        if (existing.state === "failed") {
+          existing.state = "queued";
+          existing.error = undefined;
+          existing.result = undefined;
+          existing.controller = undefined;
         }
-        correct += earned;
-        const section = isExamQuestion(question) ? question.section : "objective";
-        const entry = sectionScores[section] ?? { correct: 0, total: 0 };
-        entry.total += markOf(question);
-        if (earned > 0) entry.correct += earned;
-        sectionScores[section] = entry;
+        jobs.set(index, existing);
+      } else {
+        jobs.set(index, candidate);
       }
-    } finally {
-      setScoring(false);
     }
-    const total = activePaper && activePaper.questions === runningQuestions
-      ? activePaper.totalMarks
-      : runningQuestions.reduce((sum, question) => sum + markOf(question), 0);
-    const attempt = normalizeTestAttempt({
-      id: crypto.randomUUID(),
-      mode,
-      examType,
-      paperId: runningPaperId,
-      questions: runningQuestions,
-      answers: filled,
-      correct,
-      total,
+    for (const [index, job] of previous) {
+      if (jobs.get(index) !== job) job.controller?.abort();
+    }
+    scoreJobsRef.current = jobs;
+    const session: FinishSession = {
+      status: "scoring",
+      answers: snapshot,
+      requiredIndexes,
+      failed: [],
       completedAt,
       durationMs,
-      criterionScores,
-      scoreResults,
-      modelAssisted: scoreResults.length > 0,
-      imageScoringCount,
-      sectionScores,
-    });
-    const saved = await save(current => ({ ...appendQuizAttempt(current, attempt), activeTest: null }));
-    if (persist && saved) {
-      void recordStudyActivity({
-        kind: mode === "exam" ? "exam" : "quiz",
-        mode,
-        examType,
-        docId,
-        at: completedAt,
-        durationMs,
-        correct,
-        total,
-        criterionScores,
-        imageScoringCount,
-      }).catch(() => setError("Your result was saved, but its study activity couldn't be recorded."));
+      timer,
+    };
+    finishSessionRef.current = session;
+    setFinishSession(session);
+    setAnswers(snapshot);
+    setTimerRemainingMs(remainingMs);
+    setTimerEndAt(null);
+    const currentAnswer = snapshot[questionIndex] ?? null;
+    setAnswer(currentAnswer);
+    setImageAnswer(currentAnswer && typeof currentAnswer === "object" && "dataUrl" in currentAnswer
+      ? currentAnswer.dataUrl : null);
+    const allMarked = requiredIndexes.every(index => jobs.get(index)?.state === "marked");
+    if (allMarked) {
+      session.status = "finalizing";
+      bumpScore();
+      void finalizeFinishedTest(session);
+      return;
     }
-    runningTestRef.current = false;
-    setReviewAttempt(attempt);
-    setRunningTest(false);
-    setReviewing(false);
+    void persistActiveTest(activeSession(completedAt, { answers: snapshot, timer }), true);
+    bumpScore();
+    runScoreQueue();
+  };
+
+  const retryMarking = () => {
+    const session = finishSessionRef.current;
+    if (!session || session.status !== "failed") return;
+    const jobs = scoreJobsRef.current;
+    for (const index of session.requiredIndexes) {
+      const job = jobs.get(index);
+      if (job?.state === "failed") {
+        job.state = "queued";
+        job.error = undefined;
+        job.result = undefined;
+        job.controller = undefined;
+      } else if (!job) {
+        const candidate = scoreJobFor(index, session.answers[index] ?? null);
+        if (candidate) jobs.set(index, candidate);
+      }
+    }
+    session.failed = [];
+    session.status = "scoring";
+    bumpScore();
+    runScoreQueue();
+  };
+
+  const markInBackground = (index: number, value: TestAnswerValue) => {
+    const candidate = scoreJobFor(index, value);
+    if (!candidate) return;
+    const existing = scoreJobsRef.current.get(index);
+    if (existing && jobMatches(existing, candidate)) return;
+    existing?.controller?.abort();
+    scoreJobsRef.current.set(index, candidate);
+    runScoreQueue();
   };
 
   const advanceTest = () => {
     if (!canContinue) return;
     if (questionIndex + 1 < runningQuestions.length) {
+      markInBackground(questionIndex, answer);
       const nextIndex = questionIndex + 1;
       setQuestionIndex(nextIndex);
       setAnswer(null);
@@ -1323,7 +1632,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       }
       return;
     }
-    void finishTest();
+    finishTest();
   };
 
   const reviewHistory = (attempt: TestAttempt) => {
@@ -1581,6 +1890,13 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const currentNeedsImage = currentQuestion ? acceptsImageAnswer(currentQuestion, mode, examType) : false;
   const hintText = currentQuestion ? clueForQuestion(currentQuestion) : "";
   const revealText = currentQuestion ? (examQuestion ? examQuestion.source : (currentQuestion as StudyQuestion).explanation).trim() : "";
+  const finishing = finishSession !== null;
+  const scoreJobs = [...scoreJobsRef.current.values()];
+  const backgroundMarking = scoreJobs.some(job => job.state === "queued" || job.state === "marking");
+  const backgroundFailed = scoreJobs.find(job => job.state === "failed");
+  const markedCount = finishSession
+    ? finishSession.requiredIndexes.filter(index => scoreJobsRef.current.get(index)?.state === "marked").length
+    : 0;
 
   return (
     <div className="study-tools" aria-label="Test study tools">
@@ -1588,25 +1904,27 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         <section className="study-tool-content">
           <div className="study-tool-title">
             {runningTest && !reviewing ? (
-              <div className="study-test-timer" role="group" aria-label="Test timer">
-                <span className="study-timer-time" role="timer"
-                  aria-label={`${Math.floor(timerRemainingMs / 60_000)} minutes ${Math.floor((timerRemainingMs % 60_000) / 1000)} seconds remaining`}>
-                  {String(Math.floor(timerRemainingMs / 60_000)).padStart(2, "0")}:{String(Math.floor((timerRemainingMs % 60_000) / 1000)).padStart(2, "0")}
-                </span>
-                <label className="study-timer-minutes">
-                  min
-                  <input type="number" min={1} max={180} value={timerMinutes} aria-label="Timer minutes"
-                    onChange={event => setTimerMinutes(Number(event.target.value))} />
-                </label>
-                <button className="study-timer-control" onClick={toggleTimer}
-                  aria-label={timerEndAt === null ? "Resume timer" : "Pause timer"}
-                  title={timerEndAt === null ? "Resume timer" : "Pause timer"}>
-                  <Icon name={timerEndAt === null ? "play" : "pause"} size={14} />
-                </button>
-                <button className="study-timer-control" onClick={resetTimer} aria-label="Reset timer" title="Reset timer">
-                  <Icon name="rotate" size={14} />
-                </button>
-              </div>
+              !finishing ? (
+                <div className="study-test-timer" role="group" aria-label="Test timer">
+                  <span className="study-timer-time" role="timer"
+                    aria-label={`${Math.floor(timerRemainingMs / 60_000)} minutes ${Math.floor((timerRemainingMs % 60_000) / 1000)} seconds remaining`}>
+                    {String(Math.floor(timerRemainingMs / 60_000)).padStart(2, "0")}:{String(Math.floor((timerRemainingMs % 60_000) / 1000)).padStart(2, "0")}
+                  </span>
+                  <label className="study-timer-minutes">
+                    min
+                    <input type="number" min={1} max={180} value={timerMinutes} aria-label="Timer minutes"
+                      onChange={event => setTimerMinutes(Number(event.target.value))} />
+                  </label>
+                  <button className="study-timer-control" onClick={toggleTimer}
+                    aria-label={timerEndAt === null ? "Resume timer" : "Pause timer"}
+                    title={timerEndAt === null ? "Resume timer" : "Pause timer"}>
+                    <Icon name={timerEndAt === null ? "play" : "pause"} size={14} />
+                  </button>
+                  <button className="study-timer-control" onClick={resetTimer} aria-label="Reset timer" title="Reset timer">
+                    <Icon name="rotate" size={14} />
+                  </button>
+                </div>
+              ) : null
             ) : (
               <div className="study-mode-toggle" role="group" aria-label="Test mode">
                 <button aria-pressed={mode === "quiz"} className={mode === "quiz" ? "active" : ""}
@@ -1615,10 +1933,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   onClick={() => { resetTestState(); setMode("exam"); }}>Practice examination</button>
               </div>
             )}
-            {runningTest && !reviewing && (
+            {runningTest && !reviewing && !finishing && (
               <>
-                <button className="link small study-end-button" aria-label={labels.end} disabled={scoring}
-                  onClick={() => { void finishTest(); }}>{labels.end}</button>
+                <button className="link small study-end-button" aria-label={labels.end}
+                  onClick={finishTest}>{labels.end}</button>
                 <button className="link small study-cancel-button" aria-label={labels.cancel}
                   onClick={() => setConfirmCancel(true)}>{labels.cancel}</button>
               </>
@@ -1645,11 +1963,33 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           ) : generating ? (
             <p className="study-generating" role="status">Generating your {mode === "exam" ? "examination" : "quiz"}…</p>
           ) : null}
-          {runningTest && currentQuestion ? (
+          {runningTest && finishSession ? (
+            <div className={`study-score-finish${finishSession.status === "failed" ? " study-score-failure" : ""}`} role={finishSession.status === "failed" ? "alert" : "status"}>
+              {finishSession.status === "failed" ? (
+                <>
+                  <p>Couldn't mark {finishSession.failed.map(item => `question ${item.index + 1}`).join(", ")}.</p>
+                  {finishSession.failed.map(item => <p key={item.index}>{item.error}</p>)}
+                  <button type="button" className="btn primary" onClick={retryMarking}>Retry marking</button>
+                </>
+              ) : (
+                <p>Marking your answers... {markedCount} of {finishSession.requiredIndexes.length} marked</p>
+              )}
+            </div>
+          ) : runningTest && currentQuestion ? (
             <div className="study-quiz">
               <div className="study-quiz-progress">Question {questionIndex + 1} of {visibleQuestions.length}
                 {examQuestion && <span> · {examQuestion.marks} mark{examQuestion.marks === 1 ? "" : "s"}</span>}</div>
+              {backgroundMarking ? (
+                <p className="study-score-status" role="status">Marking your answer...</p>
+              ) : backgroundFailed ? (
+                <p className="study-score-status study-score-status-error" role="status">
+                  Couldn't mark question {backgroundFailed.index + 1}. It will be retried when you finish.
+                </p>
+              ) : null}
               <p className="study-question">{currentQuestion.prompt}</p>
+              {examQuestion?.kind === "drawing" && resolveLabelsRequired(examQuestion) && (
+                <p className="study-label-instruction">Label your drawing clearly.</p>
+              )}
               {hintText && (
                 <div className="study-hint">
                   <button className="link small" aria-expanded={hintOpen} onClick={() => setHintOpen(value => !value)}>
@@ -1699,7 +2039,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                           : recordAnswer(event.target.value)} />
                       <DrawingPad value={imageAnswer} onChange={applyDrawing} />
                       {!imageScoringSupported && (
-                        <p className="study-image-notice">Image scoring needs Gemini, OpenRouter, or a custom endpoint. You can still submit notes with your drawing.</p>
+                        <p className="study-image-notice">Image scoring needs a vision-capable model, local or online. You can still submit notes with your drawing.</p>
                       )}
                       {!currentNeedsImage && (
                         <p className="study-image-notice">Drawing items need Standard examination mode to accept an image.</p>
@@ -1721,7 +2061,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                               onChange={event => chooseImage(event.target.files?.[0])} />
                           </label>
                           {!imageScoringSupported && (
-                            <p className="study-image-notice">Image scoring needs Gemini, OpenRouter, or a custom endpoint. You can still submit a typed answer.</p>
+                            <p className="study-image-notice">Image scoring needs a vision-capable model, local or online. You can still submit a typed answer.</p>
                           )}
                           {imageAnswer && <img className="study-image-preview" src={imageAnswer} alt="Your answer" />}
                         </div>
@@ -1735,19 +2075,18 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   <div className={`study-feedback ${!isObjectiveQuestion(currentQuestion) ? "" : scoreObjective(currentQuestion, answer) ? "correct" : "wrong"}`} role="status">
                     {currentFeedback?.lead && <p className="study-answer-lead">{currentFeedback.lead}</p>}
                     {!isObjectiveQuestion(currentQuestion) ? (
-                      <p>Answer recorded. Written and drawing items are marked when you finish.</p>
+                      <p>Answer recorded. Written and drawing items are marked as you move on.</p>
                     ) : currentFeedback && currentFeedback.explanation ? (
                       <p>
                         {currentFeedback.lead && <><strong>Explanation:</strong> </>}{currentFeedback.explanation}
                       </p>
                     ) : null}
-                    {scoring && <p>Scoring your written answer…</p>}
                     <div className="study-feedback-actions">
                       <button className="link small" onClick={() => setInlineHelp({ location: "feedback", index: questionIndex })}>
                         <Icon name="sparkle" size={13} /> Ask AI
                       </button>
-                      <button className={`btn primary study-next-button${!scoring && questionIndex + 1 < visibleQuestions.length ? " study-next-compact" : ""}`} disabled={scoring} onClick={advanceTest}>
-                        {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
+                      <button className={`btn primary study-next-button${questionIndex + 1 < visibleQuestions.length ? " study-next-compact" : ""}`} onClick={advanceTest}>
+                        {questionIndex + 1 === visibleQuestions.length
                           ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next"}
                       </button>
                     </div>

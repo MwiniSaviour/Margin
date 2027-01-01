@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   EXAM_PATTERNS_VERSION,
   allowedKindsFor,
+  applicableCriteria,
+  applicableTotal,
   blueprintKeyFor,
   blueprints,
   bloomMix,
@@ -90,6 +92,23 @@ describe("local exam pattern data", () => {
       expect(rubrics[id].criteria.some(criterion => /label|symbol/i.test(criterion.label))).toBe(true);
     }
     expect(labelForCriterion("unknown-id")).toBe("unknown-id");
+  });
+
+  it("marks label-only drawing criteria so they can be excluded without labels", () => {
+    expect(rubrics["drawing-biology"].criteria.find(criterion => criterion.id === "bio-labels")?.labelOnly).toBe(true);
+    expect(rubrics["drawing-general"].criteria.find(criterion => criterion.id === "general-labels")?.labelOnly).toBe(true);
+    expect(rubrics["drawing-technical"].criteria.some(criterion => criterion.labelOnly)).toBe(false);
+    expect(applicableCriteria("drawing-biology", true).map(criterion => criterion.id))
+      .toEqual(["bio-resemblance", "bio-lines", "bio-labels", "bio-title-scale", "bio-presentation"]);
+    expect(applicableCriteria("drawing-biology", false).map(criterion => criterion.id))
+      .toEqual(["bio-resemblance", "bio-lines", "bio-title-scale", "bio-presentation"]);
+    expect(applicableTotal("drawing-biology", true)).toBe(20);
+    expect(applicableTotal("drawing-biology", false)).toBe(15);
+    expect(applicableTotal("drawing-general", true)).toBe(20);
+    expect(applicableTotal("drawing-general", false)).toBe(16);
+    expect(applicableTotal("drawing-technical", true)).toBe(20);
+    expect(applicableTotal("drawing-technical", false)).toBe(20);
+    expect(applicableTotal("coem", false)).toBe(50);
   });
 
   it("maps question kinds to sections and limits kinds by mode", () => {

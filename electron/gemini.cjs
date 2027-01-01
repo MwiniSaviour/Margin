@@ -1,9 +1,9 @@
 // Google Gemini Developer API provider (https://generativelanguage.googleapis.com/v1beta).
 // Runs in the main process so the API key stays in OS secure storage and never reaches the page.
 const fs = require("node:fs");
-const { chatRequest, outputTokensFor, logFinish, OUTPUT_LIMIT_MESSAGE } = require("./ai-prompt.cjs");
+const { chatRequest, outputTokensFor, logFinish, OUTPUT_LIMIT_MESSAGE, imageList } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
-const { secureStorageAvailable, serial } = require("./chat-completions.cjs");
+const { secureStorageAvailable, serial, imageUnsupported } = require("./chat-completions.cjs");
 
 const API = "https://generativelanguage.googleapis.com/v1beta";
 const KEY_FILE = "gemini-key.bin";
@@ -16,7 +16,7 @@ const GROUNDING_QUOTA_MESSAGE = "Google Search grounding quota reached for this 
 const normalizeModel = (id) => (typeof id === "string" ? id.trim().replace(/^models\//, "") : "");
 const validModel = (id) => typeof id === "string" && /^[a-z\d][a-z\d._-]{0,127}$/i.test(id) && !id.includes("..");
 
-function geminiError(status, detail = {}, webSearch = false) {
+function geminiError(status, detail = {}, webSearch = false, image = false) {
   const parts = [detail?.status, detail?.message];
   if (Array.isArray(detail?.details)) {
     for (const item of detail.details) parts.push(item?.reason, item?.message);
@@ -35,8 +35,9 @@ function geminiError(status, detail = {}, webSearch = false) {
     return new Error(`${NAME} rate limit or quota exceeded. Check your plan or try again shortly.`);
   }
   if (status === 413 || /token count exceeds|exceeds the maximum number of tokens|input token count|context.length|context.window|maximum context|too many tokens/i.test(text)) {
-    return new Error("This question and its context exceed the model’s limit. Select a shorter passage or choose a larger-context model.");
+    return new Error("This question and its context exceed the model's limit. Select a shorter passage or choose a larger-context model.");
   }
+  if (image && (status === 400 || status === 415 || status === 422)) return imageUnsupported();
   if (status === 400 || status === 422) {
     return new Error(`${NAME} couldn't use this model for the request. Check the model ID or choose another text model.`);
   }
@@ -54,7 +55,7 @@ function geminiImagePart(image) {
 }
 
 /** Converts Margin's chat turns to Gemini's alternating user/model contents array. */
-function buildContents(input, image) {
+function buildContents(input, images) {
   const contents = [];
   for (const item of input) {
     const role = item.role === "assistant" ? "model" : "user";
@@ -63,7 +64,8 @@ function buildContents(input, image) {
     const last = contents.at(-1);
     if (last && last.role === role) last.parts.push({ text });
     else contents.push({ role, parts: [{ text }] });
-  }  if (image) {
+  }
+  for (const image of imageList(images)) {
     const last = contents.at(-1);
     if (last?.role === "user") last.parts.push(geminiImagePart(image));
     else contents.push({ role: "user", parts: [geminiImagePart(image)] });
@@ -98,7 +100,7 @@ function groundingFooter(metadata) {
 }
 
 /** Streams text from Gemini's SSE response to `emit`; skips thinking parts and throws on blocks or truncation. */
-async function readGeminiAnswer(response, emit, onGrounding, webSearch = false) {
+async function readGeminiAnswer(response, emit, onGrounding, webSearch = false, image = false) {
   if (!response.body) throw new Error(`${NAME} returned an empty answer.`);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "", finished = false, received = false;
@@ -107,7 +109,7 @@ async function readGeminiAnswer(response, emit, onGrounding, webSearch = false) 
     if (!data || data === "[DONE]") return;
     let packet;
     try { packet = JSON.parse(data); } catch { throw new Error(`${NAME} sent an unreadable answer. Please try again.`); }
-    if (packet?.error) throw geminiError(Number(packet.error.code), packet.error, webSearch);
+    if (packet?.error) throw geminiError(Number(packet.error.code), packet.error, webSearch, image);
     if (packet?.promptFeedback?.blockReason) throw new Error("The model declined to return this answer.");
     const candidate = packet?.candidates?.[0];
     if (candidate?.groundingMetadata && onGrounding) onGrounding(candidate.groundingMetadata);
@@ -150,7 +152,7 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
     } catch { throw new Error("Couldn't unlock the Gemini key. Unlock your system key store or replace the key in Settings."); }
   }
 
-  async function request(endpoint, key, options = {}, webSearch = false) {
+  async function request(endpoint, key, options = {}, webSearch = false, image = false) {
     const signal = options.signal || AbortSignal.timeout(20_000);
     let response;
     try {
@@ -167,7 +169,7 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       const detail = Array.isArray(body) ? body[0]?.error : body?.error;
-      throw geminiError(response.status, detail ?? {}, webSearch);
+      throw geminiError(response.status, detail ?? {}, webSearch, image);
     }
     return response;
   }
@@ -222,11 +224,12 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
         return b.id.localeCompare(a.id, undefined, { numeric: true });
       });
     },
-    ask: async ({ model, document, messages, image, webSearch, maxOutputTokens }, emit, signal) => {
+    ask: async ({ model, document, messages, images, image, webSearch, maxOutputTokens }, emit, signal) => {
       const id = normalizeModel(model);
       if (!validModel(id)) throw new Error("Choose a Gemini model in Settings.");
       const scoped = cloudDocument(document, messages);
-      const { instructions, input } = chatRequest(id, scoped, messages, image, maxOutputTokens);
+      const pictures = [...imageList(image), ...imageList(images)];
+      const { instructions, input } = chatRequest(id, scoped, messages, pictures, maxOutputTokens);
       const budget = outputTokensFor(scoped, maxOutputTokens);
       const thinkingBudget = /^gemini-(2\.5|3)/.test(id) ? Math.min(2048, Math.max(256, Math.floor(budget / 4))) : 0;
       let streamed = false;
@@ -234,7 +237,7 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
       const attempt = async (native) => {
         const body = JSON.stringify({
           systemInstruction: { parts: [{ text: instructions }] },
-          contents: buildContents(input, image),
+          contents: buildContents(input, pictures),
           generationConfig: { maxOutputTokens: budget,
             ...(thinkingBudget ? { thinkingConfig: { thinkingBudget } } : {}) },
           ...(native ? { tools: [{ googleSearch: {} }] } : {}),
@@ -242,9 +245,9 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
         const timer = AbortSignal.timeout(5 * 60_000);
         try {
           const response = await request(`/models/${id}:streamGenerateContent?alt=sse`, await credential(),
-            { method: "POST", body, signal: AbortSignal.any([signal, timer]) }, native);
+            { method: "POST", body, signal: AbortSignal.any([signal, timer]) }, native, pictures.length > 0);
           let grounding = null;
-          await readGeminiAnswer(response, emitText, (metadata) => { grounding = metadata; }, native);
+          await readGeminiAnswer(response, emitText, (metadata) => { grounding = metadata; }, native, pictures.length > 0);
           if (native) { const footer = groundingFooter(grounding); if (footer) emit(footer); }
         } catch (error) {
           if (timer.aborted && !signal.aborted) throw new Error("Gemini didn't finish answering within 5 minutes. Try again, or ask about a shorter passage.");

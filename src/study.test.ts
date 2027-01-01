@@ -121,6 +121,71 @@ describe("study material generation", () => {
     expect(study.quizHistory[0].correct).toBe(21);
     expect(study.lastAttempt).toMatchObject({ correct: 21, total: 10 });
   });
+
+  it("keeps a pending attempt out of completed counters and retains it past the completed cap", async () => {
+    const pending = {
+      id: "pending-1",
+      mode: "exam" as const,
+      examType: "standard" as const,
+      questions: [{ id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 5, section: "theory", rubricId: "theory-essay" }],
+      answers: ["An answer"],
+      correct: 0,
+      total: 5,
+      completedAt: 500,
+      durationMs: 1000,
+      scoreResults: [],
+      criterionScores: [],
+      sectionScores: { theory: { correct: 0, total: 5 } },
+      modelAssisted: false,
+      imageScoringCount: 0,
+      marking: { pending: [{ questionId: "q-written", automaticRequests: 3, next: "auto" as const }] },
+    };
+    let study = appendQuizAttempt(emptyDocumentStudy("doc-pending"), pending);
+    expect(study.quizAttempts).toBe(0);
+    expect(study.lastAttempt).toBeNull();
+    expect(study.quizHistory[0].marking).toEqual(pending.marking);
+    for (let index = 0; index < 22; index++) {
+      study = appendQuizAttempt(study, {
+        id: `complete-${index}`, questions: [], answers: [], correct: 1, total: 2, completedAt: 600 + index, durationMs: 1000,
+      });
+    }
+    expect(study.quizAttempts).toBe(22);
+    expect(study.quizHistory.some(attempt => attempt.id === "pending-1")).toBe(true);
+    expect(study.quizHistory.filter(attempt => attempt.marking)).toHaveLength(1);
+    const saved = await updateDocumentStudy("doc-pending", () => study);
+    expect(saved.quizHistory.some(attempt => attempt.id === "pending-1")).toBe(true);
+    expect((await getDocumentStudy("doc-pending")).quizHistory.some(attempt => attempt.id === "pending-1")).toBe(true);
+  });
+
+  it("counts a pending attempt as one completed attempt when its last mark is saved", () => {
+    const pending = {
+      id: "pending-2", questions: [], answers: [], correct: 0, total: 10, completedAt: 10, durationMs: 1000,
+      marking: { pending: [{ questionId: "q1", automaticRequests: 1, next: "auto" as const }] },
+    };
+    let study = appendQuizAttempt(emptyDocumentStudy("doc-pending-2"), pending);
+    study = appendQuizAttempt(study, { ...pending, correct: 7, marking: undefined });
+    expect(study.quizAttempts).toBe(1);
+    expect(study.lastAttempt).toMatchObject({ correct: 7, total: 10 });
+    expect(study.quizHistory).toHaveLength(1);
+    expect(study.quizHistory[0].marking).toBeUndefined();
+  });
+
+  it("refuses to overwrite malformed pending marking data", async () => {
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const broken = {
+      id: "document:doc-marking-broken", quiz: [], quizLimit: 8, quizAttempts: 0, paper: null, flashcards: [],
+      summaries: [], summaryIndex: 0, lastAttempt: null, activeTest: null,
+      quizHistory: [{
+        id: "broken-pending", questions: [], answers: [], correct: 0, total: 1, completedAt: 1, durationMs: 1,
+        marking: { pending: [{ questionId: "q1", automaticRequests: 99, next: "auto" }] },
+      }],
+    };
+    await updateStudyRecord("document:doc-marking-broken", () => broken as never);
+    await expect(getDocumentStudy("doc-marking-broken")).rejects.toThrow(/marking/i);
+    await expect(updateDocumentStudy("doc-marking-broken", current => ({ ...current, quiz: [] }))).rejects.toThrow(/marking/i);
+    expect(await getStudyRecord("document:doc-marking-broken")).toEqual(broken);
+  });
+
   it("calculates course progress from reading, quiz scores, and reviewed cards", () => {
     const course = {
       id: "course-1",

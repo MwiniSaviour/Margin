@@ -158,7 +158,7 @@ export function attemptSeriesKey(attempt: Pick<TestAttempt, "id" | "paperId" | "
 export function latestSeriesAttempts(history: readonly TestAttempt[]): TestAttempt[] {
   const latest = new Map<string, { attempt: TestAttempt; completedAt: number }>();
   for (const attempt of history) {
-    if (!attempt || typeof attempt !== "object") continue;
+    if (!attempt || typeof attempt !== "object" || attempt.marking) continue;
     const key = attemptSeriesKey(attempt);
     const completedAt = Number.isFinite(attempt.completedAt) ? attempt.completedAt : 0;
     const existing = latest.get(key);

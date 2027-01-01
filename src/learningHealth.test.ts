@@ -8,7 +8,7 @@ import {
   type StudyQuestion,
   type TestAttempt,
 } from "./study";
-import { attemptSeriesKey, summarizeAchievements } from "./testAchievement";
+import { attemptSeriesKey, latestSeriesAttempts, summarizeAchievements } from "./testAchievement";
 import {
   formatStudyDuration,
   learningRecommendations,
@@ -326,6 +326,23 @@ describe("learning health recommendations", () => {
       now: NOW,
     });
     expect(recommendations).toEqual([]);
+  });
+});
+
+describe("pending test attempts in achievements", () => {
+  it("ignores pending retakes until they complete and keeps the prior completed result", () => {
+    const completed = makeAttempt({
+      id: "completed-paper", paperId: "paper-1", correct: 8, total: 10, completedAt: NOW - DAY,
+    });
+    const pending = makeAttempt({
+      id: "pending-paper", paperId: "paper-1", correct: 0, total: 10, completedAt: NOW,
+      marking: { pending: [{ questionId: "q1", automaticRequests: 1, next: "auto" }] },
+    });
+    expect(latestSeriesAttempts([pending, completed]).map(attempt => attempt.id)).toEqual(["completed-paper"]);
+    const priorOnly = new Map([["doc-1", { ...emptyDocumentStudy("doc-1"), quizHistory: [completed, pending] }]]);
+    expect(summarizeAchievements(priorOnly).total).toBe(1);
+    const pendingOnly = new Map([["doc-2", { ...emptyDocumentStudy("doc-2"), quizHistory: [pending] }]]);
+    expect(summarizeAchievements(pendingOnly).total).toBe(0);
   });
 });
 

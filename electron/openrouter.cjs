@@ -1,5 +1,5 @@
 const fs = require("node:fs");
-const { chatRequest, outputLimitError, logFinish } = require("./ai-prompt.cjs");
+const { chatRequest, outputLimitError, logFinish, imageList } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
 const { providerError: sharedError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
@@ -8,7 +8,7 @@ const KEY_FILE = "openrouter-key.bin";
 const validModel = (id) => typeof id === "string" && /^[a-z\d_~@.-]+\/[a-z\d_:./~@-]+$/i.test(id) && id.length <= 256;
 
 const NAME = "OpenRouter";
-const providerError = (status, detail) => sharedError(NAME, status, detail);
+const providerError = (status, detail, options) => sharedError(NAME, status, detail, options);
 
 function createOpenRouter({ net, safeStorage, file, writeAtomic }) {
   const status = () => ({ configured: fs.existsSync(file(KEY_FILE)) });
@@ -20,7 +20,7 @@ function createOpenRouter({ net, safeStorage, file, writeAtomic }) {
     } catch { throw new Error("Couldn't unlock the OpenRouter key. Unlock your system key store or replace the key in Settings."); }
   }
 
-  async function request(endpoint, key, options = {}) {
+  async function request(endpoint, key, options = {}, image = false) {
     const signal = options.signal || AbortSignal.timeout(20_000);
     let response;
     try {
@@ -32,7 +32,7 @@ function createOpenRouter({ net, safeStorage, file, writeAtomic }) {
     } catch { throw new Error("Couldn't reach OpenRouter. Check your connection and try again."); }
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
-      throw providerError(response.status, body?.error ?? {});
+      throw providerError(response.status, body?.error ?? {}, { image });
     }
     return response;
   }
@@ -67,15 +67,16 @@ function createOpenRouter({ net, safeStorage, file, writeAtomic }) {
         .map(m => ({ id: m.id, name: typeof m.name === "string" ? m.name.slice(0, 160) : m.id,
           contextLength: Number.isSafeInteger(m.context_length) && m.context_length > 0 ? m.context_length : null }));
     },
-    ask: async ({ model, document, messages, image, maxOutputTokens }, emit, signal) => {
+    ask: async ({ model, document, messages, images, image, maxOutputTokens }, emit, signal) => {
       if (!validModel(model)) throw new Error("Choose an OpenRouter model in Settings.");
-      const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, image, maxOutputTokens);
+      const pictures = [...imageList(image), ...imageList(images)];
+      const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, pictures, maxOutputTokens);
       // Small-context endpoints can otherwise silently drop the middle of the document.
       const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true, max_tokens,
         plugins: [{ id: "context-compression", enabled: false }] });
       const timer = AbortSignal.timeout(5 * 60_000);
-      const response = await request("/chat/completions", await credential(), { method: "POST", body, signal: AbortSignal.any([signal, timer]) });
-      try { await readAnswer(NAME, response, emit); }
+      const response = await request("/chat/completions", await credential(), { method: "POST", body, signal: AbortSignal.any([signal, timer]) }, pictures.length > 0);
+      try { await readAnswer(NAME, response, emit, { image: pictures.length > 0 }); }
       catch (error) { throw outputLimitError(NAME, error); }
       logFinish(NAME, "stop");
     },

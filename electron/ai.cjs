@@ -21,6 +21,7 @@ const { createAgy } = require("./agy.cjs");
 const { createCustomEndpoint } = require("./custom-endpoint.cjs");
 const { createWebSearchConfig } = require("./web-search.cjs");
 const { createLocalRuntime, isLoopback, localBudget } = require("./local-runtime.cjs");
+const { imageUnsupported, IMAGE_UNSUPPORTED } = require("./chat-completions.cjs");
 const { createRuntimeManager } = require("./runtime-manager.cjs");
 const { MISSING_RUNTIME_ERROR, resolveRuntime, ensureUserDataRuntime, friendlySpawnError } = require("./runtime-download.cjs");
 const modelCatalog = require("./model-catalog.cjs");
@@ -576,11 +577,12 @@ async function askClaude({ model, document, messages }, emit, signal) {
 const active = new Map();
 const MAX_CHARS = 1_500_000;
 const MAX_IMAGE_CHARS = 8_000_000;
+const MAX_TOTAL_IMAGE_CHARS = 24_000_000;
+const MAX_IMAGES = 4;
 const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\r\n]+$/i;
-const IMAGE_PROVIDERS = new Set(["gemini", "openrouter", "custom"]);
-const IMAGE_UNSUPPORTED = "The selected provider cannot inspect images. Choose Gemini, OpenRouter, or a custom endpoint, or use a local vision model.";
+const IMAGE_TRANSPORTS = new Set(["gemini", "openrouter", "custom", "local", "bundled"]);
 
-const canAskWithImage = (provider) => IMAGE_PROVIDERS.has(provider);
+const canAskWithImage = (provider) => IMAGE_TRANSPORTS.has(provider);
 const MODEL_REQUIRED = new Set(["gemini", "openrouter", "custom", "local"]);
 
 function validRequest(req) {
@@ -592,6 +594,11 @@ function validRequest(req) {
     && (req.maxOutputTokens === undefined || validOutputTokens(req.maxOutputTokens))
     && (req.contextTokens === undefined || (Number.isSafeInteger(req.contextTokens) && req.contextTokens >= 1024 && req.contextTokens <= 1_000_000))
     && (req.image === undefined || (typeof req.image === "string" && req.image.length < MAX_IMAGE_CHARS && IMAGE_DATA_URL.test(req.image)))
+    && (req.images === undefined || (Array.isArray(req.images) && req.images.length > 0 && req.images.length <= MAX_IMAGES
+      && req.images.every(image => typeof image === "string" && image.length < MAX_IMAGE_CHARS && IMAGE_DATA_URL.test(image))))
+    && (req.image === undefined ? 0 : 1) + (Array.isArray(req.images) ? req.images.length : 0) <= MAX_IMAGES
+    && (typeof req.image === "string" ? req.image.length : 0)
+      + (Array.isArray(req.images) ? req.images.reduce((sum, image) => sum + (typeof image === "string" ? image.length : 0), 0) : 0) < MAX_TOTAL_IMAGE_CHARS
     && (req.webSearch === undefined || (req.webSearch && ["off", "endpoint", "native"].includes(req.webSearch.mode)
       && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
@@ -1035,21 +1042,22 @@ function register(handle, send, { confirmLocal } = {}) {
     const controller = new AbortController();
     active.set(req.id, controller);
     const emit = (text) => send("margin:ai-event", { id: req.id, type: "delta", text });
+    const images = [...(typeof req.image === "string" ? [req.image] : []), ...(Array.isArray(req.images) ? req.images : [])];
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
       local: (input, emit, signal) => {
         return local.ask({ baseUrl: req.baseUrl, model: input.model,
 bytes: req.bytes, document: input.document,
-        messages: input.messages, contextTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal);
+        messages: input.messages, images: input.images, contextTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal);
       },
       bundled: async (input, emit, signal) => {
         const runtime = await ensureOfflineRuntime(input.model);
         const model = runtime.source === "ollama" ? runtime.model : (input.model || runtime.model);
         return local.ask({ baseUrl: runtime.baseUrl, token: runtime.token, model,
-          bytes: runtime.bytes, document: input.document, messages: input.messages, contextTokens: runtime.contextTokens,
+          bytes: runtime.bytes, document: input.document, messages: input.messages, images: input.images, contextTokens: runtime.contextTokens,
           maxOutputTokens: input.maxOutputTokens }, emit, signal);
       } }[req.provider];
-    const guarded = (input, emit, signal) => input.image && !canAskWithImage(req.provider)
-      ? Promise.reject(new Error(IMAGE_UNSUPPORTED))
+    const guarded = (input, emit, signal) => (input.images?.length ?? 0) > 0 && !canAskWithImage(req.provider)
+      ? Promise.reject(imageUnsupported())
       : selected(input, emit, signal);
     const { name, text, truncated, recognized } = req.document;
     const messages = req.messages.map(({ role, content, context }) => context
@@ -1079,7 +1087,7 @@ bytes: req.bytes, document: input.document,
       if (controller.signal.aborted) return;
       console.info(`[Margin] ai ask id=${req.id} provider=${req.provider} model=${req.model}`
         + ` inputChars=${JSON.stringify({ document, messages }).length} maxOutputTokens=${req.maxOutputTokens ?? "default"}`);
-      return guarded({ model: req.model, document, messages, image: req.image, webSearch: native,
+      return guarded({ model: req.model, document, messages, images, webSearch: native,
         maxOutputTokens: req.maxOutputTokens, contextTokens: req.contextTokens }, emit, controller.signal);
     })()
       .then(() => send("margin:ai-event", { id: req.id, type: "done" }))

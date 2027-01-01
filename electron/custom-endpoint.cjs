@@ -7,7 +7,7 @@
 // plain http address never reaches a public one (ai.cjs passes a fetch that runs through network.cjs's
 // guarded session).
 const fs = require("node:fs");
-const { chatRequest, outputLimitError, logFinish } = require("./ai-prompt.cjs");
+const { chatRequest, outputLimitError, logFinish, imageList } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
 const { providerError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
@@ -85,11 +85,11 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
       throw new Error(`Couldn't reach ${nameOf(baseUrl)}. Check the address and your connection, and that the server is running.`);
     }
   }
-  async function failure(name, response) {
+  async function failure(name, response, image = false) {
     const body = await response.json().catch(() => ({}));
     // A 404 without an API error usually means the base URL is wrong, not the model (for example a missing /v1).
     if (response.status === 404 && !body?.error) return new Error(`${name} has no Chat Completions API at this address. Check the base URL in Settings; many end in /v1.`);
-    return providerError(name, response.status, body?.error ?? {});
+    return providerError(name, response.status, body?.error ?? {}, { image });
   }
 
   /** Lists the server's models. Servers without a model list still work with a typed model ID. */
@@ -138,16 +138,17 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
       fs.rmSync(file(LEGACY_KEY_FILE), { force: true });
     }),
     models: async () => listModels(await connection()),
-    ask: async ({ model, document, messages, image, maxOutputTokens }, emit, signal) => {
+    ask: async ({ model, document, messages, images, image, maxOutputTokens }, emit, signal) => {
       if (!validModel(model)) throw new Error("Choose a model for your custom endpoint in Settings.");
       const endpoint = await connection();
-      const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, image, maxOutputTokens);
+      const pictures = [...imageList(image), ...imageList(images)];
+      const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, pictures, maxOutputTokens);
       const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true, max_tokens });
       const name = nameOf(endpoint.baseUrl), timer = AbortSignal.timeout(5 * 60_000);
       try {
         const response = await request(endpoint, "/chat/completions", { method: "POST", body, signal: AbortSignal.any([signal, timer]) });
-        if (!response.ok) throw await failure(name, response);
-        try { await readAnswer(name, response, emit); }
+        if (!response.ok) throw await failure(name, response, pictures.length > 0);
+        try { await readAnswer(name, response, emit, { image: pictures.length > 0 }); }
         catch (error) { throw outputLimitError(name, error); }
         logFinish(name, "stop");
       } catch (error) {

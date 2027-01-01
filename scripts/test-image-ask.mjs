@@ -22,16 +22,21 @@ const check = (name, test) => { test(); passed++; console.log(`ok  ${name}`); };
 
 check("valid requests accept only bounded image data URLs", () => {
   assert.equal(validRequest({ ...baseRequest(), image }), true);
+  assert.equal(validRequest({ ...baseRequest(), images: [image, image] }), true);
   assert.equal(validRequest(baseRequest()), true);
   assert.equal(validRequest({ ...baseRequest(), image: "data:text/plain;base64,AAAA" }), false);
   assert.equal(validRequest({ ...baseRequest(), image: "https://example.test/a.png" }), false);
   assert.equal(validRequest({ ...baseRequest(), image: "data:image/png;base64," + "A".repeat(8_000_000) }), false);
   assert.equal(validRequest({ ...baseRequest(), image: 42 }), false);
+  assert.equal(validRequest({ ...baseRequest(), images: [] }), false);
+  assert.equal(validRequest({ ...baseRequest(), images: [image, "https://example.test/a.png"] }), false);
+  assert.equal(validRequest({ ...baseRequest(), images: Array(5).fill(image) }), false);
+  assert.equal(validRequest({ ...baseRequest(), image, images: Array(4).fill(image) }), false);
 });
 
-check("only image-capable providers may receive the crop", () => {
-  for (const provider of ["gemini", "openrouter", "custom"]) assert.equal(canAskWithImage(provider), true);
-  for (const provider of ["chatgpt", "claude", "agy", "local", "bundled"]) assert.equal(canAskWithImage(provider), false);
+check("image-capable transports may receive images; the model or runtime decides vision", () => {
+  for (const provider of ["gemini", "openrouter", "custom", "local", "bundled"]) assert.equal(canAskWithImage(provider), true);
+  for (const provider of ["chatgpt", "claude", "agy"]) assert.equal(canAskWithImage(provider), false);
   assert.match(IMAGE_UNSUPPORTED, /cannot inspect images/i);
 });
 

@@ -2599,10 +2599,35 @@
 .drawing-pad { display: grid; gap: 8px; }
 .drawing-pad-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--text-2); font-size: 11px; }
 .drawing-pad-actions { display: flex; gap: 12px; }
-.drawing-pad-canvas { width: 100%; height: 220px; border: 1px solid var(--line-strong); border-radius: 7px; background: #fff; touch-action: none; cursor: crosshair; }
+.drawing-pad-upload-link { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+.drawing-pad-board { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 14px; background: #fff; box-shadow: var(--shadow-sm); }
+.drawing-pad-canvas { display: block; width: 100%; height: auto; aspect-ratio: 9 / 5; background: #fff; touch-action: none; cursor: crosshair; }
+.drawing-pad-canvas[data-tool="eraser"] { cursor: cell; }
+.drawing-pad-dock { position: absolute; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; max-width: calc(100% - 20px); padding: 10px 9px; border: 1px solid var(--drawing-dock-line); border-radius: 15px; background: var(--drawing-dock); color: var(--drawing-dock-text); box-shadow: var(--shadow-md); }
+.drawing-dock-group { display: flex; align-items: center; gap: 2px; flex: none; }
+.drawing-color-group { gap: 4px; padding: 0 3px; }
+.drawing-dock-divider { width: 1px; height: 20px; margin: 0 4px; flex: none; background: var(--drawing-dock-line); }
+.drawing-dock-btn { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 7px; color: var(--drawing-dock-muted); transition: background-color 0.15s var(--ease), color 0.15s var(--ease), opacity 0.15s var(--ease); }
+.drawing-dock-btn:hover:not(:disabled) { background: var(--drawing-dock-hover); color: #fff; }
+.drawing-dock-btn[aria-pressed="true"] { background: var(--drawing-dock-active); color: #fff; }
+.drawing-dock-btn:disabled { opacity: 0.35; }
+.drawing-dock-btn:focus-visible, .drawing-color-btn:focus-visible { outline: 2px solid var(--drawing-dock-focus); outline-offset: 1px; border-radius: 7px; }
+.drawing-color-btn { width: 18px; height: 18px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), opacity 0.15s var(--ease); }
+.drawing-color-btn:hover:not(:disabled) { transform: scale(1.1); }
+.drawing-color-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--drawing-dock), 0 0 0 3.5px #fff; }
+.drawing-color-btn:disabled { opacity: 0.35; }
+.drawing-size-dot { display: block; border-radius: 50%; background: currentColor; }
+.drawing-dock-btn.drawing-size-btn { color: var(--drawing-dock-dim); }
+.drawing-dock-btn.drawing-size-btn[aria-pressed="true"] { background: transparent; color: var(--drawing-dock-text); }
+.drawing-dock-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .drawing-pad-upload { display: none; }
 .drawing-pad-hint { margin: 0; color: var(--text-3); font-size: 11px; line-height: 1.4; }
 .drawing-pad-error { margin: 0; color: var(--danger); font-size: 11px; }
+@media (max-width: 560px) {
+  .drawing-pad-dock { flex-wrap: wrap; justify-content: center; bottom: 8px; width: calc(100% - 16px); max-width: none; row-gap: 3px; padding: 5px 6px; }
+  .drawing-dock-divider { display: none; }
+  .drawing-color-group { padding: 0 2px; }
+}
 .study-explain { display: grid; gap: 6px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); font-size: 11.5px; line-height: 1.5; }
 .study-explain strong { color: var(--accent-text); }
 .study-explain p { margin: 0; }
@@ -2628,6 +2653,11 @@
   max-width: 160px;
 }
 .study-review-answer { display: grid; gap: 2px; color: var(--text-2); font-size: 11.5px; }
+.study-review-result { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.study-review-result-main { color: var(--text-2); }
+.study-review-separator { color: var(--text-3); }
+.study-review-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--answer-review); font-size: 11.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.study-review-flag svg { flex: none; }
 .study-insights { display: grid; gap: 8px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); }
 .study-insight-grid { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); font-size: 11px; }
 

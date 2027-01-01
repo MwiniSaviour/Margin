@@ -956,6 +956,29 @@ describe("Test surface", () => {
     expect(questions[1].textContent).toContain("Mitosis");
   });
 
+  it("flags low-confidence scored answers for review", async () => {
+    const activePaper = { ...paperFor([mcq]), id: "paper-review-flag", title: "Quiz with a review flag" };
+    await updateDocumentStudy("doc-review-flag", current => appendQuizAttempt({
+      ...current,
+      paper: activePaper,
+    }, attempt({
+      id: "review-flag", mode: "quiz", examType: "basic", paperId: activePaper.id,
+      questions: [mcq], answers: [0], correct: 0, total: 1,
+      scoreResults: [{
+        questionId: mcq.id, rubricId: "theory-short", criterionScores: [],
+        total: 0, max: 1, confidence: "low", needsReview: true, note: "Check manually.",
+      }],
+    })));
+    await mounting(null, { docId: "doc-review-flag", persist: true });
+    await settle();
+    await click(button("Review"));
+    const flag = container.querySelector(".study-review-flag");
+    expect(flag?.textContent?.trim().toLowerCase()).toBe("needs review");
+    expect(flag?.querySelector("svg")).toBeTruthy();
+    expect(container.textContent).toContain("0/1 marks");
+    expect(container.textContent).toContain("low confidence");
+  });
+
   it("opens an explanation directly below the reviewed question it belongs to", async () => {
     const activePaper = { ...paperFor([mcq, objective]), id: "paper-active-explain", title: "Active paper", mode: "exam" as const, examType: "standard" as const };
     await updateDocumentStudy("doc-review-explain", current => appendQuizAttempt({

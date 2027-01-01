@@ -179,6 +179,20 @@ export function isExamQuestion(question: StudyQuestion | ExamQuestion): question
   return "kind" in question;
 }
 
+function ReviewResultSummary({ result }: { result: ScoreResult }) {
+  return (
+    <div className="study-review-result">
+      <span className="study-review-result-main">{result.total}/{result.max} marks · {result.confidence} confidence</span>
+      {result.needsReview && (
+        <>
+          <span className="study-review-separator" aria-hidden="true">·</span>
+          <span className="study-review-flag"><Icon name="info" size={12} />needs review</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 function maskAnswers(text: string, answers: string[]): string {
   return answers.filter(answer => answer.trim().length > 1).reduce((value, answer) => {
     const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1799,7 +1813,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                         )}
                         {result && (
                           <div className="study-review-answer">
-                            <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>
+                            <ReviewResultSummary result={result} />
                           </div>
                         )}
                       </>
@@ -1809,7 +1823,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                         <div className="study-review-answer">
                           <small>{image ? `Your answer: image${typed.trim() ? ` · ${typed}` : ""}` : typed.trim() ? `Your answer: ${typed}` : "No answer"}</small>
                           {isExamQuestion(question) && question.kind === "objective" && question.answer ? <small>Correct answer: {question.answer}</small> : null}
-                          {result && <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>}
+                          {result && <ReviewResultSummary result={result} />}
                         </div>
                       </>
                     )}

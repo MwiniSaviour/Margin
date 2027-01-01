@@ -23,7 +23,17 @@
   --answer-wrong: #c0362a;
   --answer-wrong-soft: rgba(192, 54, 42, 0.12);
   --on-answer: #ffffff;
+  --answer-review: #a86500;
+  --answer-review-soft: rgba(200, 138, 0, 0.14);
   --on-accent: #1c1b19;
+  --drawing-dock: #1c1c1e;
+  --drawing-dock-line: rgba(255, 255, 255, 0.14);
+  --drawing-dock-hover: rgba(255, 255, 255, 0.1);
+  --drawing-dock-text: #f4f4f5;
+  --drawing-dock-muted: #e4e4e8;
+  --drawing-dock-dim: #8e8e96;
+  --drawing-dock-active: #2f7cf6;
+  --drawing-dock-focus: #9fc2ff;
   --shadow-sm: 0 1px 2px rgba(20, 18, 14, 0.06), 0 1px 1px rgba(20, 18, 14, 0.04);
   --shadow-md: 0 1px 2px rgba(20, 18, 14, 0.05), 0 6px 20px -4px rgba(20, 18, 14, 0.14);
   --shadow-lg: 0 2px 6px rgba(20, 18, 14, 0.06), 0 24px 60px -12px rgba(20, 18, 14, 0.28);
@@ -60,6 +70,8 @@
   --answer-wrong: #ff8a75;
   --answer-wrong-soft: rgba(240, 102, 79, 0.18);
   --on-answer: #101713;
+  --answer-review: #f5b942;
+  --answer-review-soft: rgba(245, 185, 66, 0.16);
   --on-accent: #171717;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px -6px rgba(0, 0, 0, 0.6);
@@ -89,6 +101,8 @@
   --answer-wrong: #c0362a;
   --answer-wrong-soft: rgba(192, 54, 42, 0.12);
   --on-answer: #ffffff;
+  --answer-review: #a86500;
+  --answer-review-soft: rgba(200, 138, 0, 0.14);
   --on-accent: #0d1117;
   --shadow-sm: 0 1px 2px rgba(15, 18, 24, 0.06), 0 1px 1px rgba(15, 18, 24, 0.03);
   --shadow-md: 0 0 0 1px rgba(15, 18, 24, 0.06), 0 8px 24px -6px rgba(15, 18, 24, 0.12);
@@ -118,6 +132,8 @@
   --answer-wrong: #ff8a75;
   --answer-wrong-soft: rgba(240, 102, 79, 0.18);
   --on-answer: #080b10;
+  --answer-review: #f5c451;
+  --answer-review-soft: rgba(245, 196, 81, 0.16);
   --on-accent: #090b0f;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px -6px rgba(0, 0, 0, 0.65);

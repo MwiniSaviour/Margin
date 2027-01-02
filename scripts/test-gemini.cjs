@@ -231,26 +231,28 @@ test("requests surface quota, unavailable models, context limits, safety blocks,
   await gemini.save(key);
   const signal = new AbortController().signal;
   await assert.rejects(gemini.ask({ ...question, model: "../bad" }, () => {}, signal), /Choose a Gemini model/);
-  for (const [status, body, expected] of [
-    [403, { error: { message: "blocked" } }, /permissions/],
-    [429, { error: { status: "RESOURCE_EXHAUSTED" } }, /quota/],
-    [404, { error: { message: "not found" } }, /model ID/],
-    [400, { error: { message: "The input token count exceeds the maximum number of tokens allowed" } }, /context exceed/],
-    [503, [{ error: { status: "UNAVAILABLE" } }], /unavailable/],
+  for (const [status, body, expected, code] of [
+    [403, { error: { message: "blocked" } }, /permissions/, "PROVIDER_AUTH"],
+    [429, { error: { status: "RESOURCE_EXHAUSTED" } }, /quota/, "PROVIDER_TRANSIENT"],
+    [404, { error: { message: "not found" } }, /model ID/, "MODEL_NOT_FOUND"],
+    [400, { error: { message: "The input token count exceeds the maximum number of tokens allowed" } }, /context exceed/, "PROVIDER_INPUT_TOO_LARGE"],
+    [503, [{ error: { status: "UNAVAILABLE" } }], /unavailable/, "PROVIDER_UNAVAILABLE"],
   ]) {
     net.fetch = async () => Response.json(body, { status });
-    await assert.rejects(gemini.ask(question, () => {}, signal), expected);
+    await assert.rejects(gemini.ask(question, () => {}, signal), error => error.message.match(expected) && error.code === code);
   }
-  for (const [event, expected] of [
-    [{ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, /quota/],
-    [{ promptFeedback: { blockReason: "SAFETY" } }, /declined/],
-    [{ candidates: [{ finishReason: "SAFETY" }] }, /declined/],
-    [{ candidates: [{ finishReason: "MAX_TOKENS" }] }, /output limit/],
-    [{ candidates: [{ content: { parts: [{ text: "partial" }] } }] }, /without a complete answer/],
-    [{ candidates: [{ content: { parts: [{ text: "only thought", thought: true }] }, finishReason: "STOP" }] }, /without a complete answer/],
+  net.fetch = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(gemini.ask(question, () => {}, signal), error => /reach Gemini/.test(error.message) && error.code === "PROVIDER_TRANSIENT");
+  for (const [event, expected, code] of [
+    [{ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, /quota/, "PROVIDER_TRANSIENT"],
+    [{ promptFeedback: { blockReason: "SAFETY" } }, /declined/, "MODEL_UNREADABLE"],
+    [{ candidates: [{ finishReason: "SAFETY" }] }, /declined/, "MODEL_UNREADABLE"],
+    [{ candidates: [{ finishReason: "MAX_TOKENS" }] }, /output limit/, "MODEL_UNREADABLE"],
+    [{ candidates: [{ content: { parts: [{ text: "partial" }] } }] }, /without a complete answer/, "PROVIDER_TRANSIENT"],
+    [{ candidates: [{ content: { parts: [{ text: "only thought", thought: true }] }, finishReason: "STOP" }] }, /without a complete answer/, "PROVIDER_TRANSIENT"],
   ]) {
     net.fetch = async () => stream("data: " + JSON.stringify(event) + "\n\n");
-    await assert.rejects(gemini.ask(question, () => {}, signal), expected);
+    await assert.rejects(gemini.ask(question, () => {}, signal), error => error.message.match(expected) && error.code === code);
   }
   const controller = new AbortController();
   net.fetch = async (_url, options) => {

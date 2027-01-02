@@ -297,3 +297,12 @@ describe("local answering", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("local runtime model capabilities", () => {
+  it("reads Ollama's declared vision capability without guessing from model names", () => {
+    expect(local.parseOllamaCapabilities({ capabilities: ["completion", "vision"] })).toBe(true);
+    expect(local.parseOllamaCapabilities({ capabilities: ["completion"] })).toBe(false);
+    expect(local.parseOllamaCapabilities({ modelinfo: { "clip.has_vision_encoder": true } })).toBeUndefined();
+    expect(local.parseOllamaCapabilities({})).toBeUndefined();
+  });
+});

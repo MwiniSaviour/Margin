@@ -4,6 +4,8 @@ import {
   isExamQuestionKind, isExamType, isTestMode,
   type CriterionScore, type ExamPaper, type ExamQuestion, type ExamType, type ScoreResult, type TestMode,
 } from "./examSchema";
+import { MAX_SCORE_REQUESTS, type ScoreFailureCode } from "./scoreRouting";
+import { normalizeReferenceDiagrams, type ReferenceDiagram } from "./referenceDiagram";
 
 export interface StudyDocument {
   id: string;
@@ -113,6 +115,23 @@ export interface ImageAnswer {
 export type TestAnswerValue = number | boolean | string | ImageAnswer | null;
 
 /** One attempt in the shared quiz/exam history. Older quiz records migrate to `mode: "quiz"`. */
+export interface PendingMarkError {
+  message: string;
+  code?: ScoreFailureCode;
+}
+
+export interface PendingMark {
+  questionId: string;
+  automaticRequests: number;
+  next: "auto" | "manual";
+  lastError?: PendingMarkError;
+  rejectedRoutes?: string[];
+}
+
+export interface AttemptMarking {
+  pending: PendingMark[];
+}
+
 export interface TestAttempt extends QuizAttempt {
   id: string;
   mode: TestMode;
@@ -126,6 +145,8 @@ export interface TestAttempt extends QuizAttempt {
   modelAssisted: boolean;
   imageScoringCount: number;
   sectionScores: Record<string, { correct: number; total: number }>;
+  marking?: AttemptMarking;
+  referenceDiagrams?: Record<string, ReferenceDiagram>;
 }
 
 /** Legacy shape still accepted by `appendQuizAttempt` and by saved quiz history. */
@@ -517,27 +538,141 @@ function storedActiveTest(value: unknown): ActiveTestSession | null {
 }
 
 /** Tags and sanitizes a legacy quiz record so the whole history has one shape. */
+const SCORE_FAILURE_CODES: ReadonlySet<string> = new Set<ScoreFailureCode>([
+  "cancelled", "unsupported", "unreadable", "transient", "auth", "config",
+  "missing-model", "unavailable", "input", "render",
+]);
+
+function parseAttemptMarking(
+  value: unknown,
+  questionIds: ReadonlySet<string>,
+  markedQuestionIds: ReadonlySet<string>,
+): AttemptMarking | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Saved test marking is invalid.");
+  }
+  const pendingValue = (value as { pending?: unknown }).pending;
+  if (!Array.isArray(pendingValue) || !pendingValue.length) {
+    throw new Error("Saved test marking has no pending answers.");
+  }
+  const seen = new Set<string>();
+  const pending: PendingMark[] = pendingValue.map(raw => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("Saved test marking entry is invalid.");
+    }
+    const mark = raw as Record<string, unknown>;
+    const questionId = mark.questionId;
+    if (typeof questionId !== "string" || !questionId.trim() || seen.has(questionId)) {
+      throw new Error("Saved test marking question is invalid.");
+    }
+    if (!questionIds.has(questionId)) {
+      throw new Error("Saved test marking question does not belong to the attempt.");
+    }
+    if (markedQuestionIds.has(questionId)) {
+      throw new Error("Saved test marking question is already marked.");
+    }
+    seen.add(questionId);
+    if (!Number.isInteger(mark.automaticRequests) ||
+      (mark.automaticRequests as number) < 0 || (mark.automaticRequests as number) > MAX_SCORE_REQUESTS) {
+      throw new Error("Saved test marking budget is invalid.");
+    }
+    if (mark.next !== "auto" && mark.next !== "manual") {
+      throw new Error("Saved test marking state is invalid.");
+    }
+    let lastError: PendingMarkError | undefined;
+    if (mark.lastError !== undefined) {
+      if (!mark.lastError || typeof mark.lastError !== "object" || Array.isArray(mark.lastError)) {
+        throw new Error("Saved test marking error is invalid.");
+      }
+      const error = mark.lastError as Record<string, unknown>;
+      if (typeof error.message !== "string" || !error.message.trim()) {
+        throw new Error("Saved test marking error is invalid.");
+      }
+      if (error.code !== undefined &&
+        (typeof error.code !== "string" || !SCORE_FAILURE_CODES.has(error.code))) {
+        throw new Error("Saved test marking error code is invalid.");
+      }
+      lastError = {
+        message: error.message.slice(0, 500),
+        ...(typeof error.code === "string" ? { code: error.code as ScoreFailureCode } : {}),
+      };
+    }
+    let rejectedRoutes: string[] | undefined;
+    if (mark.rejectedRoutes !== undefined) {
+      if (!Array.isArray(mark.rejectedRoutes) || mark.rejectedRoutes.some(route =>
+        typeof route !== "string" || !route.trim() || route.length > 2048) ||
+        new Set(mark.rejectedRoutes).size !== mark.rejectedRoutes.length) {
+        throw new Error("Saved test marking rejected routes are invalid.");
+      }
+      rejectedRoutes = [...mark.rejectedRoutes];
+    }
+    return {
+      questionId,
+      automaticRequests: mark.automaticRequests as number,
+      next: mark.next,
+      ...(lastError ? { lastError } : {}),
+      ...(rejectedRoutes ? { rejectedRoutes } : {}),
+    };
+  });
+  return { pending };
+}
+
 export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): TestAttempt {
-  const attempt = value as TestAttempt;
+  const {
+    marking: rawMarking,
+    referenceDiagrams: rawReferenceDiagrams,
+    ...attempt
+  } = value as TestAttempt & { marking?: unknown; referenceDiagrams?: unknown };
+  const questions = Array.isArray(attempt.questions) ? attempt.questions : [];
   const answers = Array.isArray(attempt.answers) ? attempt.answers.filter(isTestAnswerValue) : [];
+  const scoreResults = Array.isArray(attempt.scoreResults) ? attempt.scoreResults.filter(isScoreResult) : [];
+  const questionIds = new Set(
+    questions.flatMap(question => question && typeof question === "object" && typeof question.id === "string" ?
+      [question.id] : []),
+  );
+  const marking = parseAttemptMarking(rawMarking, questionIds, new Set(scoreResults.map(result => result.questionId)));
+  const referenceDiagrams = normalizeReferenceDiagrams(rawReferenceDiagrams, questionIds);
   return {
     ...attempt,
     id: typeof attempt.id === "string" && attempt.id ? attempt.id : crypto.randomUUID(),
     mode: isTestMode(attempt.mode) ? attempt.mode : "quiz",
     examType: isExamType(attempt.examType) ? attempt.examType : "basic",
-    questions: Array.isArray(attempt.questions) ? attempt.questions : [],
+    questions,
     answers,
     correct: Number.isInteger(attempt.correct) ? attempt.correct : 0,
     total: Number.isInteger(attempt.total) ? attempt.total : 0,
     completedAt: Number.isFinite(attempt.completedAt) ? attempt.completedAt : Date.now(),
     durationMs: Number.isFinite(attempt.durationMs) ? attempt.durationMs : 0,
     paperId: typeof attempt.paperId === "string" ? attempt.paperId : undefined,
-    criterionScores: Array.isArray(attempt.criterionScores) ? attempt.criterionScores.filter(isCriterionScore) : [],
-    scoreResults: Array.isArray(attempt.scoreResults) ? attempt.scoreResults.filter(isScoreResult) : [],
+    criterionScores: Array.isArray(attempt.criterionScores) ?
+      attempt.criterionScores.filter(isCriterionScore) : [],
+    scoreResults,
     modelAssisted: attempt.modelAssisted === true,
     imageScoringCount: Number.isFinite(attempt.imageScoringCount) ? Math.max(0, attempt.imageScoringCount) : 0,
-    sectionScores: attempt.sectionScores && typeof attempt.sectionScores === "object" ? attempt.sectionScores : {},
+    sectionScores: attempt.sectionScores && typeof attempt.sectionScores === "object" ?
+      attempt.sectionScores : {},
+    ...(marking ? { marking } : {}),
+    ...(referenceDiagrams ? { referenceDiagrams } : {}),
   };
+}
+
+export function normalizeQuizHistory(value: unknown, limit = 20): TestAttempt[] {
+  if (!Array.isArray(value)) return [];
+  const completedLimit = Math.max(1, limit);
+  const result: TestAttempt[] = [];
+  let completed = 0;
+  for (const raw of value) {
+    if (!isTestAttempt(raw)) continue;
+    const attempt = normalizeTestAttempt(raw);
+    if (attempt.marking) {
+      result.push(attempt);
+    } else if (completed < completedLimit) {
+      result.push(attempt);
+      completed += 1;
+    }
+  }
+  return result;
 }
 
 function isExamPaperValue(value: unknown): value is ExamPaper {
@@ -549,13 +684,64 @@ function isExamPaperValue(value: unknown): value is ExamPaper {
       typeof question.prompt === "string" && Number.isFinite(question.page) && Number.isFinite(question.marks));
 }
 
+function attemptQuestionIds(attempt: TestAttempt): Set<string> {
+  return new Set(attempt.questions.flatMap(question =>
+    question && typeof question === "object" && typeof question.id === "string" ? [question.id] : []));
+}
+
+/** Keeps diagram entries saved against the latest stored attempt when a mark update carries a stale copy. */
+export function preserveReferenceDiagrams(updated: TestAttempt, stored: TestAttempt | undefined): TestAttempt {
+  const questionIds = attemptQuestionIds(updated);
+  const fromUpdated = normalizeReferenceDiagrams(updated.referenceDiagrams, questionIds);
+  const fromStored = stored ? normalizeReferenceDiagrams(stored.referenceDiagrams, questionIds) : undefined;
+  const merged = { ...fromUpdated, ...fromStored };
+  if (!Object.keys(merged).length) {
+    if (updated.referenceDiagrams === undefined) return updated;
+    const { referenceDiagrams: _discarded, ...rest } = updated;
+    return rest;
+  }
+  return { ...updated, referenceDiagrams: merged };
+}
+
+export function withReferenceDiagram(attempt: TestAttempt, questionId: string, diagram: ReferenceDiagram): TestAttempt {
+  if (!attemptQuestionIds(attempt).has(questionId)) return attempt;
+  const entry = normalizeReferenceDiagrams({ [questionId]: diagram }, new Set([questionId]));
+  if (!entry) return attempt;
+  const current = normalizeReferenceDiagrams(attempt.referenceDiagrams, attemptQuestionIds(attempt)) ?? {};
+  return { ...attempt, referenceDiagrams: { ...current, ...entry } };
+}
+
+/** Updates one diagram entry on the latest stored attempt, leaving every other attempt field alone. */
+export function saveReferenceDiagram(
+  study: DocumentStudy,
+  attemptId: string,
+  questionId: string,
+  diagram: ReferenceDiagram,
+): DocumentStudy {
+  let changed = false;
+  const quizHistory = study.quizHistory.map(item => {
+    if (item.id !== attemptId) return item;
+    const next = withReferenceDiagram(item, questionId, diagram);
+    if (next === item) return item;
+    changed = true;
+    return next;
+  });
+  return changed ? { ...study, quizHistory } : study;
+}
+
 export function appendQuizAttempt(study: DocumentStudy, attempt: TestAttempt | QuizAttemptRecord, limit = 20): DocumentStudy {
-  const tagged = normalizeTestAttempt(attempt);
+  const normalized = normalizeTestAttempt(attempt);
+  const existing = study.quizHistory.find(item => item.id === normalized.id);
+  const tagged = existing ? preserveReferenceDiagrams(normalized, existing) : normalized;
+  const history = normalizeQuizHistory([tagged, ...study.quizHistory.filter(item => item.id !== tagged.id)], limit);
+  if (tagged.marking) {
+    return { ...study, quizHistory: history };
+  }
   return {
     ...study,
     lastAttempt: { correct: tagged.correct, total: tagged.total, completedAt: tagged.completedAt },
     quizAttempts: study.quizAttempts + 1,
-    quizHistory: [tagged, ...study.quizHistory.filter(item => item.id !== tagged.id)].slice(0, Math.max(1, limit)),
+    quizHistory: history,
   };
 }
 
@@ -628,8 +814,10 @@ export async function getDocumentStudy(docId: string) {
     id: `document:${docId}`,
     quiz,
     quizLimit: Number.isInteger(saved.quizLimit) ? Math.min(30, Math.max(1, saved.quizLimit)) : Math.min(30, Math.max(1, quiz.length || 8)),
-    quizAttempts: Number.isInteger(saved.quizAttempts) ? Math.max(0, saved.quizAttempts) : (Array.isArray(saved.quizHistory) ? saved.quizHistory.length : 0),
-    quizHistory: Array.isArray(saved.quizHistory) ? saved.quizHistory.filter(isTestAttempt).map(normalizeTestAttempt).slice(0, 20) : [],
+    quizAttempts: Number.isInteger(saved.quizAttempts) ? Math.max(0, saved.quizAttempts) :
+      (Array.isArray(saved.quizHistory) ?
+        saved.quizHistory.filter(isTestAttempt).filter(item => !(item as TestAttempt).marking).length : 0),
+    quizHistory: normalizeQuizHistory(saved.quizHistory),
     paper: isExamPaperValue(saved.paper) ? saved.paper : null,
     flashcards: Array.isArray(saved.flashcards) ? saved.flashcards.filter(isFlashcard) : [],
     summaries,
@@ -652,7 +840,7 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
       ...(current ?? emptyDocumentStudy(docId)),
       quiz: Array.isArray(current?.quiz) ? current.quiz.filter(isStudyQuestion) : [],
       quizLimit: Number.isInteger(current?.quizLimit) ? Math.min(30, Math.max(1, current!.quizLimit)) : 8,
-      quizHistory: Array.isArray(current?.quizHistory) ? current.quizHistory.filter(isTestAttempt).map(normalizeTestAttempt).slice(0, 20) : [],
+      quizHistory: normalizeQuizHistory(current?.quizHistory),
       paper: isExamPaperValue(current?.paper) ? current.paper : null,
       flashcards: Array.isArray(current?.flashcards) ? current.flashcards.filter(isFlashcard) : [],
       summaries,

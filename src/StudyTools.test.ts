@@ -2,11 +2,13 @@
 import { act } from "react";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
 import { pagesFromDocumentText } from "./documentText";
 import { achievementBand, achievementFor } from "./TestAchievementCard";
+import type { ScoreRoute } from "./scoreRouting";
+import type { ReferenceDiagramOutcome } from "./referenceDiagram";
 import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, recordStudyActivity, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
@@ -25,6 +27,7 @@ import {
   StudyTools,
   testLabels,
   type TestGenerationRequest,
+  type TestReferenceDiagramRequest,
   type TestScoreOutcome,
   type TestScoreRequest,
 } from "./StudyTools";
@@ -72,6 +75,22 @@ const objective: ExamQuestion = {
   answer: "Mitosis",
   explanation: "The passage names mitosis.",
 };
+
+const drawing: ExamQuestion = {
+  id: "question-drawing",
+  kind: "drawing",
+  section: "practical",
+  prompt: "Draw and label the animal cell.",
+  page: 2,
+  source: "The animal cell has a nucleus, membrane and cytoplasm.",
+  marks: 20,
+  explanation: "A labelled animal cell shows the nucleus inside the membrane.",
+  rubricId: "drawing-biology",
+  labelsRequired: true,
+  imageAnswer: true,
+};
+
+const validDiagramSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><rect x="10" y="10" width="120" height="80" fill="none" stroke="black"/><text x="20" y="105">Nucleus</text></svg>';
 
 function paperFor(questions: ExamQuestion[]): ExamPaper {
   return {
@@ -433,8 +452,27 @@ interface StubAiRequest {
 let aiListeners: Set<(event: StubAiEvent) => void>;
 let aiRequests: StubAiRequest[];
 let aiCancelled: string[];
+let createdObjectUrls: { url: string; blob: Blob }[];
+let revokedObjectUrls: string[];
 
 beforeEach(() => {
+  createdObjectUrls = [];
+  revokedObjectUrls = [];
+  let objectUrlCount = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((blob: Blob) => {
+      const url = `blob:test-${++objectUrlCount}`;
+      createdObjectUrls.push({ url, blob });
+      return url;
+    }),
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((url: string) => { revokedObjectUrls.push(url); }),
+  });
   localStorage.setItem("margin:ai-mode", "online");
   localStorage.setItem("margin:ai-provider", "gemini");
   localStorage.setItem("margin:ai-gemini-mode", "api");
@@ -478,7 +516,11 @@ const mounting = async (
     docId?: string; persist?: boolean; paper?: ExamPaper; generationProgress?: number | null;
     tab?: "quiz" | "flashcards" | "summary";
     onScoreItem?: (request: TestScoreRequest) => Promise<TestScoreOutcome>;
+    onGenerateReferenceDiagram?: (request: TestReferenceDiagramRequest) => Promise<ReferenceDiagramOutcome>;
+    resolveScoreRoutes?: (question: ExamQuestion) => ScoreRoute[];
     imageScoringSupported?: boolean;
+    referenceDiagramReady?: boolean;
+    onOpenModels?: () => void;
     generate?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
   } = {},
 ) => {
@@ -498,7 +540,11 @@ const mounting = async (
       onGenerateTest,
       onCancelGeneration,
       onScoreItem: options.onScoreItem ?? (async () => ({ ok: false, error: "No scorer configured." })),
+      onGenerateReferenceDiagram: options.onGenerateReferenceDiagram,
+      resolveScoreRoutes: options.resolveScoreRoutes,
       imageScoringSupported: options.imageScoringSupported ?? false,
+      referenceDiagramReady: options.referenceDiagramReady ?? true,
+      onOpenModels: options.onOpenModels,
       persist: options.persist ?? false,
     }));
   });
@@ -1330,6 +1376,45 @@ describe("incremental exam scoring", () => {
     await settle();
     await click(button("Start examination"));
   };
+  const routes: ScoreRoute[] = [{
+    id: "route-selected", label: "Gemini Vision", mode: "online", provider: "gemini",
+    model: "gemini-vision", imageSupport: "yes", selected: true,
+  }];
+  const diagramResult = (model = "Gemini Vision", svg = validDiagramSvg): ReferenceDiagramOutcome => ({
+    ok: true,
+    diagram: { status: "ready", svg, model, createdAt: 100 },
+  });
+  const seedReviewedAttempt = async (docId: string, value: TestAttempt) => {
+    const questions = value.questions.filter((question): question is ExamQuestion => "kind" in question);
+    await updateDocumentStudy(docId, current => appendQuizAttempt({
+      ...current,
+      paper: examPaperFor(questions),
+    }, value));
+  };
+  const openHistoryReview = async (docId: string, options: Parameters<typeof mounting>[1] = {}) => {
+    await mounting(null, { docId, persist: true, ...options });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(button("Review"));
+    await settle();
+  };
+  const reviewCards = () => [...container.querySelectorAll(".study-review-question")] as HTMLElement[];
+  const cardButton = (card: HTMLElement, text: string) => [...card.querySelectorAll("button")]
+    .find(node => node.textContent?.includes(text));
+  const completedDrawingAttempt = (question: ExamQuestion, overrides: Partial<TestAttempt> = {}) => attempt({
+    id: "attempt-drawing",
+    mode: "exam",
+    examType: "standard",
+    paperId: "paper-exam",
+    questions: [question],
+    answers: [{ dataUrl: "data:image/png;base64,learner", text: "" }],
+    correct: 10,
+    total: question.marks,
+    scoreResults: [scoreFor(question, 10)],
+    ...overrides,
+  });
 
   it("marks an answered written question in the background when Next is pressed without delaying the next question", async () => {
     const first = { ...essay, id: "bg-first", prompt: "Explain osmosis." };
@@ -1357,62 +1442,9 @@ describe("incremental exam scoring", () => {
     expect(container.querySelector(".test-achievement")).toBeNull();
   });
 
-  it("waits on Finish without showing a partial result and finalizes once for valid zero and needsReview marks", async () => {
+  it("shows provisional completion immediately and finalizes once for valid zero and needsReview marks", async () => {
     const first = { ...essay, id: "finish-first", prompt: "First written answer." };
     const second = { ...essay, id: "finish-second", prompt: "Second written answer." };
-    const requests: TestScoreRequest[] = [];
-    const pending: ReturnType<typeof deferred<TestScoreOutcome>>[] = [];
-    const onScoreItem = vi.fn((request: TestScoreRequest) => {
-      requests.push(request);
-      const outcome = deferred<TestScoreOutcome>();
-      pending.push(outcome);
-      return outcome.promise;
-    });
-    await startExam(examPaperFor([first, second]), {
-      docId: "doc-incremental-finish", persist: true, onScoreItem,
-    });
-    await typeInto(container.querySelector("textarea")!, "First response.");
-    await click(button("Next"));
-    await typeInto(container.querySelector("textarea")!, "Second response.");
-    const finish = button("Finish examination") as HTMLButtonElement;
-    await act(async () => {
-      finish.click();
-      finish.click();
-    });
-    expect(container.querySelector(".test-achievement")).toBeNull();
-    expect(container.textContent).toContain("Marking your answers...");
-    expect(container.textContent).toMatch(/0 of 2 marked/);
-    expect(requests).toHaveLength(1);
-    expect(button("Cancel")).toBeUndefined();
-    expect(button("End")).toBeUndefined();
-    await act(async () => { pending[0].resolve({ ok: true, score: scoreFor(requests[0].question, 0) }); });
-    await settle();
-    expect(requests).toHaveLength(2);
-    expect(container.textContent).toMatch(/1 of 2 marked/);
-    await act(async () => {
-      pending[1].resolve({
-        ok: true,
-        score: scoreFor(requests[1].question, 7, { confidence: "low", needsReview: true }),
-      });
-    });
-    await settle();
-    const card = container.querySelector(".test-achievement");
-    expect(card).toBeTruthy();
-    expect(card?.textContent).toContain("7/100");
-    const saved = await getDocumentStudy("doc-incremental-finish");
-    expect(saved.quizHistory).toHaveLength(1);
-    expect(saved.quizHistory[0]).toMatchObject({ correct: 7, total: 100 });
-    expect(saved.quizHistory[0].scoreResults).toHaveLength(2);
-    expect(saved.quizHistory[0].scoreResults[0]).toMatchObject({ total: 0, needsReview: false });
-    expect(saved.quizHistory[0].scoreResults[1]).toMatchObject({ total: 7, needsReview: true });
-    expect(saved.activeTest).toBeNull();
-    const activities = await getStudyActivities();
-    expect(activities.filter(activity => activity.docId === "doc-incremental-finish" && activity.kind === "exam")).toHaveLength(1);
-  });
-
-  it("settles every job, saves nothing on failure, and retries only the failed question with its original snapshot", async () => {
-    const first = { ...essay, id: "fail-first", prompt: "First written answer." };
-    const second = { ...essay, id: "fail-second", prompt: "Second written answer." };
     const requests: TestScoreRequest[] = [];
     const pending = new Map<string, ReturnType<typeof deferred<TestScoreOutcome>>[]>();
     const onScoreItem = vi.fn((request: TestScoreRequest) => {
@@ -1422,57 +1454,177 @@ describe("incremental exam scoring", () => {
       return outcome.promise;
     });
     await startExam(examPaperFor([first, second]), {
+      docId: "doc-incremental-finish", persist: true, onScoreItem,
+    });
+    await typeInto(container.querySelector("textarea")!, "First response.");
+    await click(button("Next"));
+    await typeInto(container.querySelector("textarea")!, "Second response.");
+    await click(button("Finish examination"));
+    await settle();
+    const provisional = container.querySelector(".test-achievement");
+    expect(provisional?.classList.contains("test-achievement-pending")).toBe(true);
+    expect(provisional?.getAttribute("data-tier")).toBeNull();
+    expect(provisional?.textContent).toContain("Test submitted");
+    expect(provisional?.textContent).toContain("0 of 100 marks assessed");
+    expect(provisional?.textContent).toContain("2 still marking");
+    expect(provisional?.textContent).not.toContain("Congratulations");
+    expect(provisional?.querySelector(".ach-rosette")).toBeNull();
+    expect(container.textContent).toContain("Past examinations");
+    expect(container.textContent).toContain("1 marking");
+    expect(button("Cancel")).toBeUndefined();
+    expect(button("End")).toBeUndefined();
+    expect(requests).toHaveLength(2);
+    expect(requests[0].signal?.aborted).toBe(true);
+    expect(requests[1]).toMatchObject({
+      question: expect.objectContaining({ id: first.id }),
+      answer: "First response.",
+    });
+    const pendingState = await getDocumentStudy("doc-incremental-finish");
+    expect(pendingState.activeTest).toBeNull();
+    expect(pendingState.quizAttempts).toBe(0);
+    expect(pendingState.quizHistory).toHaveLength(1);
+    const pendingAttempt = pendingState.quizHistory[0];
+    expect(pendingAttempt.marking?.pending).toHaveLength(2);
+    expect(pendingAttempt.scoreResults).toHaveLength(0);
+    const firstMark = pendingAttempt.marking?.pending.find(mark => mark.questionId === first.id);
+    expect(firstMark).toMatchObject({ automaticRequests: 2, next: "auto" });
+    expect(firstMark?.lastError).toBeUndefined();
+    expect(pendingAttempt.marking?.pending.find(mark => mark.questionId === second.id)).toMatchObject({
+      automaticRequests: 0, next: "auto",
+    });
+    expect((await getStudyActivities()).filter(activity => activity.docId === "doc-incremental-finish")).toHaveLength(0);
+    await act(async () => { pending.get(first.id)![0].resolve({ ok: true, score: scoreFor(requests[0].question, 19) }); });
+    await settle();
+    expect(container.querySelector(".test-achievement-pending")).toBeTruthy();
+    await act(async () => { pending.get(first.id)![1].resolve({ ok: true, score: scoreFor(requests[1].question, 0) }); });
+    await settle();
+    expect(requests).toHaveLength(3);
+    expect(requests[2].question.id).toBe(second.id);
+    expect(container.querySelector(".test-achievement-pending")?.textContent).toContain("0 of 100 marks assessed");
+    await act(async () => {
+      pending.get(second.id)![0].resolve({
+        ok: true,
+        score: scoreFor(requests[2].question, 7, { confidence: "low", needsReview: true }),
+      });
+    });
+    await settle();
+    const card = container.querySelector(".test-achievement");
+    expect(card?.classList.contains("test-achievement-pending")).toBe(false);
+    expect(card?.getAttribute("data-tier")).toBeTruthy();
+    expect(card?.textContent).toContain("7/100");
+    const saved = await getDocumentStudy("doc-incremental-finish");
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 7, total: 100 });
+    expect(saved.quizAttempts).toBe(1);
+    expect(saved.quizHistory[0].scoreResults).toHaveLength(2);
+    expect(saved.quizHistory[0].scoreResults[0]).toMatchObject({ total: 0, needsReview: false });
+    expect(saved.quizHistory[0].scoreResults[1]).toMatchObject({ total: 7, needsReview: true });
+    expect(saved.activeTest).toBeNull();
+    const activities = await getStudyActivities();
+    expect(activities.filter(activity => activity.docId === "doc-incremental-finish" && activity.kind === "exam")).toHaveLength(1);
+  });
+
+  it("keeps failed marks pending without a global failure and retries one question after review", async () => {
+    const first = { ...essay, id: "fail-first", prompt: "First written answer." };
+    const second = { ...essay, id: "fail-second", prompt: "Second written answer." };
+    const requests: TestScoreRequest[] = [];
+    const q2Pending = deferred<TestScoreOutcome>();
+    let firstCalls = 0;
+    let secondCalls = 0;
+    const onScoreItem = vi.fn((request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (request.question.id === first.id) {
+        firstCalls += 1;
+        if (firstCalls === 1) return Promise.resolve({ ok: false, error: "The key was rejected.", code: "auth" });
+        return Promise.resolve({ ok: true, score: scoreFor(request.question, 9) });
+      }
+      secondCalls += 1;
+      if (secondCalls === 1) return q2Pending.promise;
+      return Promise.resolve({ ok: true, score: scoreFor(request.question, 6) });
+    });
+    await startExam(examPaperFor([first, second]), {
       docId: "doc-incremental-failure", persist: true, onScoreItem,
     });
     await typeInto(container.querySelector("textarea")!, "First answer snapshot.");
     await click(button("Next"));
-    await typeInto(container.querySelector("textarea")!, "Second answer snapshot.");
-    await click(button("Finish examination"));
-    expect(requests).toHaveLength(1);
-    await act(async () => {
-      pending.get("fail-first")![0].resolve({ ok: false, error: "The model could not read the response." });
-    });
-    await settle();
-    expect(requests).toHaveLength(2);
-    expect(button("Retry marking")).toBeUndefined();
-    expect(container.textContent).toContain("Marking your answers...");
-    await act(async () => {
-      pending.get("fail-second")![0].resolve({ ok: true, score: scoreFor(requests[1].question, 6) });
-    });
     await settle();
     expect(container.textContent).toContain("Couldn't mark question 1");
-    expect(container.textContent).toContain("The model could not read the response.");
-    expect(container.querySelector(".test-achievement")).toBeNull();
-    expect(button("Retry marking")).toBeTruthy();
-    const failedState = await getDocumentStudy("doc-incremental-failure");
-    expect(failedState.quizHistory).toHaveLength(0);
-    expect(failedState.activeTest).toMatchObject({
-      answers: ["First answer snapshot.", "Second answer snapshot."],
+    await typeInto(container.querySelector("textarea")!, "Second answer snapshot.");
+    await click(button("Finish examination"));
+    await settle();
+    const provisional = container.querySelector(".test-achievement-pending");
+    expect(provisional?.textContent).toContain("0 of 100 marks assessed");
+    expect(provisional?.textContent).toContain("2 still marking");
+    expect(provisional?.textContent).not.toContain("Couldn't mark");
+    expect(container.querySelector(".study-review")?.textContent ?? "").not.toContain("Retry marking");
+    expect(button("Cancel")).toBeUndefined();
+    expect(button("End")).toBeUndefined();
+    expect(requests).toHaveLength(2);
+    const beforeRetry = await getDocumentStudy("doc-incremental-failure");
+    expect(beforeRetry.activeTest).toBeNull();
+    expect(beforeRetry.quizAttempts).toBe(0);
+    expect(beforeRetry.quizHistory).toHaveLength(1);
+    const pendingAttempt = beforeRetry.quizHistory[0];
+    expect(pendingAttempt.marking?.pending.find(mark => mark.questionId === first.id)).toMatchObject({
+      automaticRequests: 1, next: "manual", lastError: { message: "The key was rejected.", code: "auth" },
     });
-    expect(failedState.activeTest?.timer.endAt).toBeNull();
+    expect(pendingAttempt.marking?.pending.find(mark => mark.questionId === first.id)?.rejectedRoutes).toBeUndefined();
+    expect(pendingAttempt.marking?.pending.find(mark => mark.questionId === second.id)).toMatchObject({
+      automaticRequests: 1, next: "auto",
+    });
     expect((await getStudyActivities()).filter(activity => activity.docId === "doc-incremental-failure")).toHaveLength(0);
-    const retry = button("Retry marking") as HTMLButtonElement;
-    await act(async () => {
-      retry.click();
-      retry.click();
-    });
+    await act(async () => { q2Pending.resolve({ ok: false, error: "The key was rejected.", code: "auth" }); });
+    await settle();
+    expect(container.querySelector(".test-achievement-pending")?.textContent).toContain("2 still marking");
+    expect(button("Retry marking")).toBeUndefined();
+    expect(requests).toHaveLength(2);
+    await click(button("Review answers"));
+    await settle();
+    expect(container.querySelector(".study-review")?.textContent).toContain("0 of 100 marks assessed · 2 still marking");
+    const failedRows = [...container.querySelectorAll(".study-review-marking.failed")];
+    expect(failedRows).toHaveLength(2);
+    expect(failedRows[0].textContent).toContain("The key was rejected.");
+    expect(failedRows[0].textContent).toContain("Retry marking");
+    const retryFirst = failedRows[0].querySelector("button") as HTMLButtonElement;
+    await click(retryFirst);
     await settle();
     expect(requests).toHaveLength(3);
     expect(requests[2]).toMatchObject({
-      question: expect.objectContaining({ id: "fail-first" }),
+      question: expect.objectContaining({ id: first.id }),
       answer: "First answer snapshot.",
     });
-    expect(pending.get("fail-first")).toHaveLength(2);
-    expect(pending.get("fail-second")).toHaveLength(1);
+    expect(requests[2].route).toMatchObject({ id: "default" });
+    expect(container.querySelector(".study-review")?.textContent).toContain("9 of 100 marks assessed · 1 still marking");
+    const partial = await getDocumentStudy("doc-incremental-failure");
+    expect(partial.quizHistory).toHaveLength(1);
+    expect(partial.quizHistory[0].correct).toBe(9);
+    expect(partial.quizHistory[0].scoreResults).toEqual([
+      expect.objectContaining({ questionId: first.id, total: 9 }),
+    ]);
+    expect(partial.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({ questionId: second.id, next: "manual" }),
+    ]);
+    expect(partial.quizAttempts).toBe(0);
+    expect((await getStudyActivities()).filter(activity => activity.docId === "doc-incremental-failure")).toHaveLength(0);
+    const retrySecond = button("Retry marking") as HTMLButtonElement;
     await act(async () => {
-      pending.get("fail-first")![1].resolve({ ok: true, score: scoreFor(requests[2].question, 9) });
+      retrySecond.click();
+      retrySecond.click();
     });
     await settle();
-    expect(container.querySelector(".test-achievement")).toBeTruthy();
-    expect(button("Retry marking")).toBeUndefined();
+    expect(requests).toHaveLength(4);
+    expect(requests[3]).toMatchObject({
+      question: expect.objectContaining({ id: second.id }),
+      answer: "Second answer snapshot.",
+    });
+    expect(container.querySelector(".study-review")?.textContent).toContain("15 of 100 marks");
+    expect(container.querySelector(".study-review")?.textContent).not.toContain("Retry marking");
     const saved = await getDocumentStudy("doc-incremental-failure");
     expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
     expect(saved.quizHistory[0]).toMatchObject({ correct: 15, total: 100 });
+    expect(saved.quizAttempts).toBe(1);
     expect(saved.activeTest).toBeNull();
     expect((await getStudyActivities()).filter(activity => activity.docId === "doc-incremental-failure")).toHaveLength(1);
   });
@@ -1531,49 +1683,1166 @@ describe("incremental exam scoring", () => {
     expect(saved.activeTest).toBeNull();
   });
 
-  it("cancels in-flight scoring when leaving, keeps the active test, and recomputes marking on return", async () => {
-    const essayQuestion = { ...essay, id: "leave-essay", prompt: "Explain the saved answer." };
+  it("cancels background scoring when leaving an unfinished test and keeps the active test", async () => {
+    const first = { ...essay, id: "leave-first", prompt: "First saved answer." };
+    const second = { ...essay, id: "leave-second", prompt: "Second saved answer." };
     const pending = deferred<TestScoreOutcome>();
     let signal: AbortSignal | undefined;
-    const requests: TestScoreRequest[] = [];
     const onScoreItem = vi.fn((request: TestScoreRequest) => {
-      requests.push(request);
       signal = request.signal;
       return pending.promise;
     });
     const docId = "doc-incremental-leaving";
-    await startExam(examPaperFor([essayQuestion]), { docId, persist: true, onScoreItem });
+    await startExam(examPaperFor([first, second]), { docId, persist: true, onScoreItem });
     await typeInto(container.querySelector("textarea")!, "Saved answer.");
-    await click(button("End"));
-    expect(requests).toHaveLength(1);
+    await click(button("Next"));
+    await settle();
     expect(signal?.aborted).toBe(false);
-    const frozen = await getDocumentStudy(docId);
-    expect(frozen.activeTest?.answers[0]).toBe("Saved answer.");
-    expect(frozen.activeTest?.timer.endAt).toBeNull();
     await mounting(null, { docId, persist: true, tab: "summary", onScoreItem });
+    await settle();
     expect(signal?.aborted).toBe(true);
-    const retryPending = deferred<TestScoreOutcome>();
-    const onScoreAgain = vi.fn((request: TestScoreRequest) => {
+    const frozen = await getDocumentStudy(docId);
+    expect(frozen.activeTest?.answers).toMatchObject(["Saved answer."]);
+    expect(frozen.activeTest?.questionIndex).toBe(1);
+    expect(frozen.activeTest?.timer.endAt).not.toBeNull();
+    expect(frozen.quizHistory).toHaveLength(0);
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem });
+    await settle();
+    expect(container.textContent).toContain("Second saved answer.");
+    expect(container.querySelector("textarea")?.value).toBe("");
+  });
+
+  it("aborts and counts an in-flight request at Finish, saves pending marks, and resumes them on reopen", async () => {
+    const first = { ...essay, id: "reopen-first", prompt: "First reopen answer." };
+    const second = { ...essay, id: "reopen-second", prompt: "Second reopen answer." };
+    const requests: TestScoreRequest[] = [];
+    const firstPending = deferred<TestScoreOutcome>();
+    const secondPending = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((request: TestScoreRequest) => {
       requests.push(request);
-      return retryPending.promise;
+      return request.question.id === first.id ? firstPending.promise : secondPending.promise;
+    });
+    const docId = "doc-incremental-reopen";
+    await startExam(examPaperFor([first, second]), { docId, persist: true, onScoreItem });
+    await typeInto(container.querySelector("textarea")!, "First reopen snapshot.");
+    await click(button("Next"));
+    await settle();
+    await typeInto(container.querySelector("textarea")!, "Second reopen snapshot.");
+    await click(button("Finish examination"));
+    await settle();
+    expect(container.querySelector(".test-achievement-pending")).toBeTruthy();
+    expect(requests).toHaveLength(2);
+    expect(requests[0].signal?.aborted).toBe(true);
+    expect(requests[1].signal?.aborted).toBe(false);
+    const pendingState = await getDocumentStudy(docId);
+    expect(pendingState.activeTest).toBeNull();
+    expect(pendingState.quizAttempts).toBe(0);
+    expect(pendingState.quizHistory).toHaveLength(1);
+    expect(pendingState.quizHistory[0].marking?.pending).toHaveLength(2);
+    const firstMark = pendingState.quizHistory[0].marking?.pending.find(mark => mark.questionId === first.id);
+    expect(firstMark).toMatchObject({ automaticRequests: 2, next: "auto" });
+    expect(firstMark?.lastError).toBeUndefined();
+    expect(pendingState.quizHistory[0].marking?.pending.find(mark => mark.questionId === second.id)).toMatchObject({
+      automaticRequests: 0, next: "auto",
+    });
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId)).toHaveLength(0);
+    await mounting(null, { docId, persist: true, tab: "summary", onScoreItem });
+    await settle();
+    expect(requests[1].signal?.aborted).toBe(true);
+    const afterLeave = await getDocumentStudy(docId);
+    expect(afterLeave.quizHistory).toHaveLength(1);
+    expect(afterLeave.quizHistory[0].marking?.pending).toHaveLength(2);
+    const reopenedRequests: TestScoreRequest[] = [];
+    const onScoreAgain = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      reopenedRequests.push(request);
+      return { ok: true, score: scoreFor(request.question, request.question.id === first.id ? 10 : 9) };
     });
     await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem: onScoreAgain });
     await settle();
-    expect(container.querySelector("textarea")?.value).toBe("Saved answer.");
-    await click(button("End"));
-    expect(requests).toHaveLength(2);
-    expect(requests[1]).toMatchObject({ answer: "Saved answer." });
-    await act(async () => { pending.resolve({ ok: true, score: scoreFor(requests[0].question, 10) }); });
+    expect(reopenedRequests).toHaveLength(0);
+    const historyRow = container.querySelector(".study-quiz-history-select") as HTMLButtonElement;
+    expect(historyRow?.textContent).toContain("Marking");
+    expect(historyRow?.textContent).toContain("2 still marking");
+    await click(historyRow);
     await settle();
-    expect(container.querySelector(".test-achievement")).toBeNull();
-    expect((await getDocumentStudy(docId)).activeTest).not.toBeNull();
-    await act(async () => { retryPending.resolve({ ok: true, score: scoreFor(requests[1].question, 9) }); });
     await settle();
-    expect(container.querySelector(".test-achievement")?.textContent).toContain("9/50");
+    await settle();
+    expect(reopenedRequests.map(request => request.question.id)).toEqual([first.id, second.id]);
+    const card = container.querySelector(".test-achievement");
+    expect(card?.classList.contains("test-achievement-pending")).toBe(false);
+    expect(card?.textContent).toContain("19/100");
     const saved = await getDocumentStudy(docId);
     expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 19, total: 100 });
+    expect(saved.quizAttempts).toBe(1);
     expect(saved.activeTest).toBeNull();
     expect((await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam")).toHaveLength(1);
+  });
+
+  it("falls back to another resolved route when the first route is temporarily unavailable", async () => {
+    const question = { ...essay, id: "route-fallback", prompt: "Explain the fallback route." };
+    const routes: ScoreRoute[] = [
+      { id: "cloud-a", mode: "online", provider: "gemini", model: "a", imageSupport: "yes" },
+      { id: "openrouter-b", mode: "online", provider: "openrouter", model: "b", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (request.route?.id === "cloud-a") {
+        return { ok: false, error: "The service is busy.", code: "transient" };
+      }
+      return { ok: true, score: scoreFor(request.question, 8) };
+    });
+    const docId = "doc-incremental-route-fallback";
+    await startExam(examPaperFor([question]), {
+      docId, persist: true, onScoreItem, resolveScoreRoutes: () => routes,
+    });
+    await typeInto(container.querySelector("textarea")!, "Answer with fallback.");
+    await click(button("Finish examination"));
+    await settle();
+    await settle();
+    await settle();
+    expect(requests.map(request => request.route?.id)).toEqual(["cloud-a", "openrouter-b"]);
+    expect(requests.map(request => request.answer)).toEqual(["Answer with fallback.", "Answer with fallback."]);
+    expect(container.querySelector(".test-achievement")?.textContent).toContain("8/50");
+    expect(container.querySelector(".test-achievement-pending")).toBeNull();
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 8, total: 50, scoreResults: [expect.objectContaining({ total: 8 })] });
+    expect(saved.quizAttempts).toBe(1);
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam")).toHaveLength(1);
+  });
+
+  it("repairs an unreadable mark on the same route once and counts the repair", async () => {
+    const question = { ...essay, id: "repair-unreadable", prompt: "Explain the repair." };
+    const routes: ScoreRoute[] = [
+      { id: "only-route", mode: "online", provider: "gemini", model: "a", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (requests.length === 1) {
+        return {
+          ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+          repairDetail: "The score response did not contain a JSON object.",
+        };
+      }
+      return { ok: true, score: scoreFor(request.question, 9) };
+    });
+    const docId = "doc-incremental-repair";
+    await startExam(examPaperFor([question]), {
+      docId, persist: true, onScoreItem, resolveScoreRoutes: () => routes,
+    });
+    await typeInto(container.querySelector("textarea")!, "Repair this answer.");
+    await click(button("Finish examination"));
+    await settle();
+    await settle();
+    await settle();
+    expect(requests).toHaveLength(2);
+    expect(requests[0].repair).toBeUndefined();
+    expect(requests[1].route?.id).toBe("only-route");
+    expect(requests[1].repair).toEqual({ detail: "The score response did not contain a JSON object." });
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 9, total: 50 });
+    expect(saved.quizAttempts).toBe(1);
+  });
+
+  it("tries capable alternatives before repairing the last route with its parse detail", async () => {
+    const question = { ...essay, id: "repair-alternatives", prompt: "Explain fallback before repair." };
+    const routes: ScoreRoute[] = [
+      { id: "route-a", mode: "online", provider: "gemini", model: "a", imageSupport: "yes" },
+      { id: "route-b", mode: "online", provider: "openrouter", model: "b", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (requests.length === 1) {
+        return {
+          ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+          repairDetail: "The first route returned plain text.",
+        };
+      }
+      if (requests.length === 2) {
+        return {
+          ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+          repairDetail: "The second route omitted the total.",
+        };
+      }
+      return { ok: true, score: scoreFor(request.question, 8) };
+    });
+    const docId = "doc-incremental-repair-alternatives";
+    await startExam(examPaperFor([question]), {
+      docId, persist: true, onScoreItem, resolveScoreRoutes: () => routes,
+    });
+    await typeInto(container.querySelector("textarea")!, "Try every capable route.");
+    await click(button("Finish examination"));
+    await settle();
+    await settle();
+    await settle();
+    expect(requests.map(request => request.route?.id)).toEqual(["route-a", "route-b", "route-b"]);
+    expect(requests[0].repair).toBeUndefined();
+    expect(requests[1].repair).toBeUndefined();
+    expect(requests[2].repair).toEqual({ detail: "The second route omitted the total." });
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 8, total: 50 });
+    expect(saved.quizAttempts).toBe(1);
+  });
+
+  it("stops after an unreadable repaired mark and waits for a manual retry", async () => {
+    const question = { ...essay, id: "repair-exhausted", prompt: "Explain the failed repair." };
+    const routes: ScoreRoute[] = [
+      { id: "only-route", mode: "online", provider: "gemini", model: "a", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (requests.length === 1) {
+        return {
+          ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+          repairDetail: "The first response was empty.",
+        };
+      }
+      if (requests.length === 2) {
+        return {
+          ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+          repairDetail: "The repaired response still omitted marks.",
+        };
+      }
+      return { ok: true, score: scoreFor(request.question, 7) };
+    });
+    const docId = "doc-incremental-repair-exhausted";
+    await startExam(examPaperFor([question]), {
+      docId, persist: true, onScoreItem, resolveScoreRoutes: () => routes,
+    });
+    await typeInto(container.querySelector("textarea")!, "Repair only once.");
+    await click(button("Finish examination"));
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    expect(requests).toHaveLength(2);
+    expect(requests[1].route?.id).toBe("only-route");
+    expect(requests[1].repair).toEqual({ detail: "The first response was empty." });
+    const failed = await getDocumentStudy(docId);
+    expect(failed.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({
+        questionId: question.id, automaticRequests: 2, next: "manual",
+        lastError: expect.objectContaining({ code: "unreadable" }),
+      }),
+    ]);
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests).toHaveLength(2);
+    await click(button("Review answers"));
+    await settle();
+    await click(button("Retry marking"));
+    await settle();
+    await settle();
+    expect(requests).toHaveLength(3);
+    expect(requests[2].route?.id).toBe("only-route");
+    expect(requests[2].repair).toBeUndefined();
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 7, total: 50 });
+    expect(saved.quizAttempts).toBe(1);
+  });
+
+  it("keeps an image rejection when a question is retried manually", async () => {
+    const drawing: ExamQuestion = {
+      id: "manual-image-rejection", kind: "drawing", section: "practical",
+      prompt: "Draw a plant cell.", page: 1, source: "Plant cells have a cell wall.",
+      marks: 20, explanation: "A labelled cell shows its parts.", rubricId: "drawing-general", imageAnswer: true,
+    };
+    const docId = "doc-incremental-image-rejection";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-image-rejection", mode: "exam", examType: "standard", questions: [drawing],
+      answers: [{ dataUrl: "data:image/png;base64,learner", text: "Cell drawing." }],
+      correct: 0, total: 20,
+      marking: { pending: [{ questionId: drawing.id, automaticRequests: 0, next: "auto" }] },
+    })));
+    const routes: ScoreRoute[] = [
+      { id: "no-vision", mode: "online", provider: "chatgpt", model: "gpt", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      return { ok: false, error: "This model cannot read images.", code: "unsupported" };
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests.map(request => request.route?.id)).toEqual(["no-vision"]);
+    const failed = await getDocumentStudy(docId);
+    expect(failed.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({
+        questionId: drawing.id, automaticRequests: 1, next: "manual",
+        rejectedRoutes: ["no-vision"], lastError: expect.objectContaining({ code: "unsupported" }),
+      }),
+    ]);
+    await click(button("Review answers"));
+    await settle();
+    await click(button("Retry marking"));
+    await settle();
+    await settle();
+    expect(requests).toHaveLength(1);
+    const retried = await getDocumentStudy(docId);
+    expect(retried.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({
+        questionId: drawing.id, automaticRequests: 0, next: "manual",
+        rejectedRoutes: ["no-vision"], lastError: expect.objectContaining({ code: "unsupported" }),
+      }),
+    ]);
+  });
+
+  it("skips a previously rejected image route when automatic marking resumes", async () => {
+    const drawing: ExamQuestion = {
+      id: "resume-image-rejection", kind: "drawing", section: "practical",
+      prompt: "Draw a leaf.", page: 1, source: "Leaves have veins.",
+      marks: 20, explanation: "A leaf shows its veins.", rubricId: "drawing-general", imageAnswer: true,
+    };
+    const docId = "doc-incremental-resume-image-rejection";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-resume-image-rejection", mode: "exam", examType: "standard", questions: [drawing],
+      answers: [{ dataUrl: "data:image/png;base64,learner", text: "Leaf drawing." }],
+      correct: 0, total: 20,
+      marking: { pending: [{
+        questionId: drawing.id, automaticRequests: 0, next: "auto", rejectedRoutes: ["no-vision"],
+      }] },
+    })));
+    const routes: ScoreRoute[] = [
+      { id: "no-vision", mode: "online", provider: "chatgpt", model: "gpt", imageSupport: "yes" },
+      { id: "vision", mode: "online", provider: "gemini", model: "flash", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      return { ok: true, score: scoreFor(request.question, 18) };
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    await settle();
+    expect(requests.map(request => request.route?.id)).toEqual(["vision"]);
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 18, total: 20 });
+    expect(saved.quizAttempts).toBe(1);
+  });
+
+  it("does not send a request when marking progress cannot be saved", async () => {
+    const question = { ...essay, id: "budget-save-failure", prompt: "Explain the saved budget." };
+    const docId = "doc-incremental-budget-save-failure";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-budget-save-failure", mode: "exam", examType: "standard", questions: [question],
+      answers: ["A saved pending answer."], correct: 0, total: 20,
+      marking: { pending: [{ questionId: question.id, automaticRequests: 0, next: "auto" }] },
+    })));
+    const routes: ScoreRoute[] = [
+      { id: "default", mode: "online", provider: "gemini", model: "flash", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      return { ok: true, score: scoreFor(request.question, 12) };
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
+      throw new Error("Storage is full.");
+    });
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    put.mockRestore();
+    expect(requests).toHaveLength(0);
+    const stored = await getDocumentStudy(docId);
+    expect(stored.quizHistory[0].marking?.pending[0]).toMatchObject({ automaticRequests: 0, next: "auto" });
+    await click(button("Review answers"));
+    await settle();
+    expect(container.textContent).toContain("Couldn't save your marking progress. Try again.");
+    await click(button("Retry marking"));
+    await settle();
+    await settle();
+    expect(requests).toHaveLength(1);
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 12, total: 20 });
+    expect(saved.quizAttempts).toBe(1);
+  });
+
+  it("does not reset a manually retried question while it is queued", async () => {
+    const question = { ...essay, id: "queued-retry-budget", prompt: "Explain the retry budget." };
+    const docId = "doc-incremental-queued-retry";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-queued-retry", mode: "exam", examType: "standard", questions: [question],
+      answers: ["A queued retry answer."], correct: 0, total: 20,
+      marking: { pending: [{
+        questionId: question.id, automaticRequests: 3, next: "manual",
+        lastError: { message: "The service is busy.", code: "transient" },
+      }] },
+    })));
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      return { ok: false, error: "The service is busy.", code: "transient" };
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    await click(button("Review answers"));
+    await settle();
+    const retry = button("Retry marking") as HTMLButtonElement;
+    expect(retry).toBeTruthy();
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
+    for (let turn = 0; turn < 8; turn += 1) await settle();
+    expect(requests).toHaveLength(3);
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({
+        questionId: question.id, automaticRequests: 3, next: "manual",
+        lastError: expect.objectContaining({ code: "transient" }),
+      }),
+    ]);
+  });
+
+  it("stops automatic marking after three issued requests and waits for a manual retry", async () => {
+    const question = { ...essay, id: "budget-cap", prompt: "Explain the marking budget." };
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (requests.length <= 3) return { ok: false, error: "The service is busy.", code: "transient" };
+      return { ok: true, score: scoreFor(request.question, 10) };
+    });
+    const docId = "doc-incremental-budget";
+    await startExam(examPaperFor([question]), { docId, persist: true, onScoreItem });
+    await typeInto(container.querySelector("textarea")!, "Budget answer.");
+    await click(button("Finish examination"));
+    await settle();
+    await settle();
+    await settle();
+    expect(requests).toHaveLength(3);
+    expect(requests.map(request => request.answer)).toEqual(["Budget answer.", "Budget answer.", "Budget answer."]);
+    expect(container.querySelector(".test-achievement-pending")?.textContent).toContain("0 of 50 marks assessed");
+    const limited = await getDocumentStudy(docId);
+    expect(limited.quizHistory).toHaveLength(1);
+    expect(limited.quizHistory[0].correct).toBe(0);
+    expect(limited.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({
+        questionId: question.id, automaticRequests: 3, next: "manual",
+        lastError: expect.objectContaining({ code: "transient" }),
+      }),
+    ]);
+    expect(limited.quizAttempts).toBe(0);
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId)).toHaveLength(0);
+    await click(button("Review answers"));
+    await settle();
+    expect(requests).toHaveLength(3);
+    const retry = button("Retry marking");
+    expect(retry).toBeTruthy();
+    await click(retry);
+    await settle();
+    expect(requests).toHaveLength(4);
+    expect(container.querySelector(".study-review")?.textContent).toContain("10 of 50 marks");
+    expect(container.querySelector(".study-review")?.textContent).not.toContain("Retry marking");
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 10, total: 50 });
+    expect(saved.quizAttempts).toBe(1);
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam")).toHaveLength(1);
+  });
+
+  it("moves a reopened pending mark to manual when its automatic budget is spent", async () => {
+    const question = { ...essay, id: "reload-budget-spent", prompt: "Explain the spent budget." };
+    const docId = "doc-incremental-reload-budget-spent";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-reload-budget-spent", mode: "exam", examType: "standard", questions: [question],
+      answers: ["A reopened answer."], correct: 0, total: 50,
+      marking: { pending: [{ questionId: question.id, automaticRequests: 3, next: "auto" }] },
+    })));
+    const routes: ScoreRoute[] = [
+      { id: "default", mode: "online", provider: "gemini", model: "flash", imageSupport: "yes" },
+    ];
+    const requests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn(async (request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      return { ok: true, score: scoreFor(request.question, 1) };
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests).toHaveLength(0);
+    const stored = await getDocumentStudy(docId);
+    expect(stored.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({ questionId: question.id, automaticRequests: 3, next: "manual" }),
+    ]);
+    await click(button("Review answers"));
+    await settle();
+    expect(button("Retry marking")).toBeTruthy();
+  });
+
+  it("runs a manual retry ahead of untouched pending questions without interrupting the active request", async () => {
+    const first = { ...essay, id: "queue-first", prompt: "First queue answer." };
+    const second = { ...essay, id: "queue-second", prompt: "Second queue answer." };
+    const third = { ...essay, id: "queue-third", prompt: "Third queue answer." };
+    const docId = "doc-incremental-manual-front";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-front-attempt", mode: "exam", examType: "standard", questions: [first, second, third],
+      answers: ["First queue snapshot.", "Second queue snapshot.", "Third queue snapshot."],
+      correct: 0, total: 150,
+      marking: {
+        pending: [
+          { questionId: first.id, automaticRequests: 0, next: "auto" },
+          {
+            questionId: second.id, automaticRequests: 1, next: "manual",
+            lastError: { message: "Sign in again.", code: "auth" },
+          },
+          { questionId: third.id, automaticRequests: 0, next: "auto" },
+        ],
+      },
+    })));
+    const requests: TestScoreRequest[] = [];
+    const firstCall = deferred<TestScoreOutcome>();
+    const secondCall = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((request: TestScoreRequest): Promise<TestScoreOutcome> => {
+      requests.push(request);
+      if (request.question.id === first.id) return firstCall.promise;
+      if (request.question.id === second.id) return secondCall.promise;
+      return Promise.resolve({ ok: true, score: scoreFor(request.question, 7) });
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    expect(container.querySelector(".study-quiz-history-select")?.textContent).toContain("3 still marking");
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests.map(request => request.question.id)).toEqual([first.id]);
+    const activeSignal = requests[0].signal;
+    expect(activeSignal?.aborted).toBe(false);
+    await click(button("Review answers"));
+    await settle();
+    expect(activeSignal?.aborted).toBe(false);
+    const retrySecond = button("Retry marking") as HTMLButtonElement;
+    expect(retrySecond).toBeTruthy();
+    await click(retrySecond);
+    await settle();
+    expect(requests.map(request => request.question.id)).toEqual([first.id]);
+    await act(async () => { firstCall.resolve({ ok: true, score: scoreFor(first, 10) }); });
+    await settle();
+    expect(activeSignal?.aborted).toBe(false);
+    expect(requests.map(request => request.question.id)).toEqual([first.id, second.id]);
+    expect(container.querySelector(".study-review")?.textContent).toContain("10 of 60 marks assessed · 2 still marking");
+    await act(async () => { secondCall.resolve({ ok: true, score: scoreFor(second, 8) }); });
+    await settle();
+    expect(requests.map(request => request.question.id)).toEqual([first.id, second.id, third.id]);
+    expect(requests[1].signal?.aborted).toBe(false);
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 25, total: 60 });
+    expect(saved.quizHistory[0].scoreResults.map(result => result.questionId).sort()).toEqual([first.id, second.id, third.id].sort());
+    expect(saved.quizAttempts).toBe(1);
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam")).toHaveLength(1);
+  });
+
+  it("does not keep a previous route error on an interrupted request after reopening", async () => {
+    const question = { ...essay, id: "reopen-route-error", prompt: "Explain the previous route error." };
+    const routes: ScoreRoute[] = [
+      { id: "route-a", mode: "online", provider: "gemini", model: "a", imageSupport: "yes" },
+      { id: "route-b", mode: "online", provider: "openrouter", model: "b", imageSupport: "yes" },
+    ];
+    const docId = "doc-incremental-reopen-route-error";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-reopen-route-error", mode: "exam", examType: "standard", questions: [question],
+      answers: ["Saved route snapshot."], correct: 0, total: 50,
+      marking: {
+        pending: [{
+          questionId: question.id, automaticRequests: 1, next: "auto",
+          lastError: { message: "Sign in again.", code: "auth" },
+        }],
+      },
+    })));
+    const requests: TestScoreRequest[] = [];
+    const firstRequest = deferred<TestScoreOutcome>();
+    const secondRequest = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((request: TestScoreRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? firstRequest.promise : secondRequest.promise;
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests.map(request => request.route?.id)).toEqual(["route-b"]);
+    const inFlight = await getDocumentStudy(docId);
+    expect(inFlight.quizHistory[0].marking?.pending).toEqual([
+      expect.objectContaining({ questionId: question.id, automaticRequests: 2, next: "auto" }),
+    ]);
+    expect(inFlight.quizHistory[0].marking?.pending[0].lastError).toBeUndefined();
+    await mounting(null, { docId, persist: true, tab: "summary", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    expect(requests[0].signal?.aborted).toBe(true);
+    await act(async () => { firstRequest.resolve({ ok: true, score: scoreFor(question, 1) }); });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem, resolveScoreRoutes: () => routes });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests.map(request => request.route?.id)).toEqual(["route-b", "route-b"]);
+    await act(async () => { secondRequest.resolve({ ok: true, score: scoreFor(question, 8) }); });
+    await settle();
+    await settle();
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 8, total: 20 });
+    expect(saved.quizAttempts).toBe(1);
+  });
+
+  it("cancels pending marking when its history entry is deleted and ignores a late result", async () => {
+    const question = { ...essay, id: "delete-pending", prompt: "Explain the deleted pending answer." };
+    const docId = "doc-incremental-delete-pending";
+    await updateDocumentStudy(docId, current => appendQuizAttempt(current, attempt({
+      id: "pending-delete", mode: "exam", examType: "standard", questions: [question],
+      answers: ["Deleted answer snapshot."], correct: 0, total: 20,
+      marking: { pending: [{ questionId: question.id, automaticRequests: 0, next: "auto" }] },
+    })));
+    const requests: TestScoreRequest[] = [];
+    const pending = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((request: TestScoreRequest) => {
+      requests.push(request);
+      return pending.promise;
+    });
+    await mounting(null, { docId, persist: true, tab: "quiz", onScoreItem });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(container.querySelector(".study-quiz-history-select") as HTMLButtonElement);
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].signal?.aborted).toBe(false);
+    await click(button("Delete"));
+    await settle();
+    expect(requests[0].signal?.aborted).toBe(true);
+    const deleted = await getDocumentStudy(docId);
+    expect(deleted.quizHistory).toHaveLength(0);
+    expect(deleted.quizAttempts).toBe(0);
+    expect(deleted.activeTest).toBeNull();
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId)).toHaveLength(0);
+    await act(async () => { pending.resolve({ ok: true, score: scoreFor(question, 8) }); });
+    await settle();
+    await settle();
+    await settle();
+    const afterLateResult = await getDocumentStudy(docId);
+    expect(afterLateResult.quizHistory).toHaveLength(0);
+    expect(afterLateResult.quizAttempts).toBe(0);
+    expect((await getStudyActivities()).filter(activity => activity.docId === docId)).toHaveLength(0);
+  });
+
+  it("auto-generates a worked diagram when Explain opens and saves and reuses the ready figure", async () => {
+    const docId = "doc-diagram-auto";
+    const question = { ...drawing, id: "diagram-auto", prompt: "Draw and label a plant cell." };
+    const first = deferred<ReferenceDiagramOutcome>();
+    const second = deferred<ReferenceDiagramOutcome>();
+    const requests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? first.promise : second.promise;
+    });
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    let card = reviewCards()[0];
+    await click(cardButton(card, "Explain"));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].question.id).toBe(question.id);
+    expect(requests[0].route).toMatchObject({ id: "route-selected", selected: true });
+    expect(card.textContent).toContain("Worked diagram");
+    expect(card.textContent).toContain("Drawing a worked diagram...");
+    expect(card.querySelector("figure")).toBeNull();
+    expect(cardButton(card, "Regenerate")).toBeUndefined();
+
+    await act(async () => {
+      first.resolve(diagramResult("Gemini Vision", validDiagramSvg));
+    });
+    await settle();
+    await settle();
+    card = reviewCards()[0];
+    const figure = card.querySelector("figure.study-reference-diagram");
+    const image = figure?.querySelector("img");
+    expect(figure).toBeTruthy();
+    expect(image?.getAttribute("alt")).toBe("Worked diagram for: Draw and label a plant cell.");
+    expect(image?.getAttribute("src")).toBe("blob:test-1");
+    expect(figure?.textContent).toContain("Worked diagram");
+    expect(figure?.textContent).toContain("AI-generated");
+    expect(figure?.textContent).toContain("Gemini Vision");
+    expect(figure?.textContent).toContain("Check against page 2.");
+    expect(card.querySelector(".study-explain")?.textContent).toContain("A labelled animal cell shows");
+    expect(createdObjectUrls[0].blob.type).toBe("image/svg+xml");
+    expect(await createdObjectUrls[0].blob.text()).toContain("<svg");
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({
+      status: "ready", model: "Gemini Vision",
+    });
+
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(revokedObjectUrls).toContain("blob:test-1");
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")?.getAttribute("src")).toBe("blob:test-2");
+
+    await click(button("Regenerate"));
+    await settle();
+    expect(requests).toHaveLength(2);
+    expect(reviewCards()[0].textContent).toContain("Drawing a worked diagram...");
+    const updatedSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><circle cx="60" cy="50" r="30" fill="none" stroke="black"/><text x="20" y="105">Cell membrane</text></svg>';
+    await act(async () => {
+      second.resolve(diagramResult("Updated Model", updatedSvg));
+    });
+    await settle();
+    await settle();
+    const updatedFigure = reviewCards()[0].querySelector("figure.study-reference-diagram");
+    expect(updatedFigure?.textContent).toContain("Updated Model");
+    expect(updatedFigure?.querySelector("img")?.getAttribute("src")).toBe("blob:test-3");
+    expect(revokedObjectUrls).toContain("blob:test-2");
+    const updated = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(updated?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Updated Model" });
+  });
+
+  it("waits for marking and serializes a diagram request ahead of a queued marking retry", async () => {
+    const docId = "doc-diagram-queue";
+    const firstQuestion = { ...drawing, id: "diagram-queue-first", prompt: "Draw a bacterial cell.", page: 1 };
+    const secondQuestion = { ...drawing, id: "diagram-queue-second", prompt: "Draw a plant cell.", page: 3 };
+    const firstScore = deferred<TestScoreOutcome>();
+    const secondScore = deferred<TestScoreOutcome>();
+    const scoreRequests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn((request: TestScoreRequest) => {
+      scoreRequests.push(request);
+      return request.question.id === firstQuestion.id ? firstScore.promise : secondScore.promise;
+    });
+    const diagram = deferred<ReferenceDiagramOutcome>();
+    const diagramRequests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      diagramRequests.push(request);
+      return diagram.promise;
+    });
+    await seedReviewedAttempt(docId, attempt({
+      id: "attempt-diagram-queue",
+      mode: "exam",
+      examType: "standard",
+      paperId: "paper-exam-queue",
+      questions: [firstQuestion, secondQuestion],
+      answers: ["first drawing", "second drawing"],
+      correct: 0,
+      total: 40,
+      scoreResults: [],
+      marking: {
+        pending: [
+          { questionId: firstQuestion.id, automaticRequests: 0, next: "auto" },
+          {
+            questionId: secondQuestion.id, automaticRequests: 3, next: "manual",
+            lastError: { message: "The model couldn't mark this answer. Try again.", code: "unreadable" },
+          },
+        ],
+      },
+    }));
+    await openHistoryReview(docId, {
+      onScoreItem,
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    expect(scoreRequests).toHaveLength(1);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].textContent).toContain("Worked diagram will start after marking finishes.");
+    expect(diagramRequests).toHaveLength(0);
+
+    await act(async () => {
+      firstScore.resolve({ ok: true, score: scoreFor(firstQuestion, 10) });
+    });
+    await settle();
+    await settle();
+    expect(diagramRequests).toHaveLength(1);
+    expect(scoreRequests).toHaveLength(1);
+    expect(reviewCards()[0].textContent).toContain("Drawing a worked diagram...");
+
+    await click(cardButton(reviewCards()[1], "Retry marking"));
+    await settle();
+    expect(scoreRequests).toHaveLength(1);
+
+    await act(async () => {
+      diagram.resolve(diagramResult());
+    });
+    await settle();
+    await settle();
+    expect(scoreRequests).toHaveLength(2);
+    expect(scoreRequests[1].question.id).toBe(secondQuestion.id);
+    await act(async () => {
+      secondScore.resolve({ ok: true, score: scoreFor(secondQuestion, 5) });
+    });
+    await settle();
+    await settle();
+    const saved = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-diagram-queue");
+    expect(saved?.marking).toBeUndefined();
+    expect(saved?.correct).toBe(15);
+    expect(saved?.referenceDiagrams?.[firstQuestion.id]).toMatchObject({ status: "ready", model: "Gemini Vision" });
+  });
+
+  it("prompts for a model without sending a request and starts when a model becomes ready", async () => {
+    const docId = "doc-diagram-model";
+    const question = { ...drawing, id: "diagram-model" };
+    const onDiagram = vi.fn(async (_request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => diagramResult());
+    const onOpenModels = vi.fn();
+    const options: Parameters<typeof mounting>[1] = {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+      referenceDiagramReady: false,
+      onOpenModels,
+    };
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, options);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    const card = reviewCards()[0];
+    expect(card.textContent).toContain("Download a model to generate a worked diagram for this question.");
+    expect(card.querySelector("figure")).toBeNull();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(card, "Open Models"));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+
+    await mounting(null, { docId, persist: true, ...options, referenceDiagramReady: true });
+    await settle();
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+  });
+
+  it("shows a saved failure without retrying automatically and retries only on request", async () => {
+    const docId = "doc-diagram-failed";
+    const question = { ...drawing, id: "diagram-failed" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const onDiagram = vi.fn((_request: TestReferenceDiagramRequest) => pending.promise);
+    const onOpenModels = vi.fn();
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question, {
+      referenceDiagrams: {
+        [question.id]: { status: "failed", reason: "invalid", createdAt: 10 },
+      },
+    }));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+      onOpenModels,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    let card = reviewCards()[0];
+    expect(card.textContent).toContain("The explanation above still applies. This model couldn't draw a usable worked diagram.");
+    expect(cardButton(card, "Try again")).toBeTruthy();
+    expect(cardButton(card, "Open Models")).toBeTruthy();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(card, "Open Models"));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+
+    await click(cardButton(reviewCards()[0], "Try again"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    card = reviewCards()[0];
+    expect(card.textContent).toContain("Drawing a worked diagram...");
+    await act(async () => {
+      pending.resolve(diagramResult());
+    });
+    await settle();
+    await settle();
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+    expect(reviewCards()[0].textContent).not.toContain("couldn't draw a usable worked diagram");
+  });
+
+  it("shows the no-model state without saving when a route is unavailable", async () => {
+    const docId = "doc-diagram-route-unavailable";
+    const question = { ...drawing, id: "diagram-route-unavailable" };
+    const onDiagram = vi.fn(async (_request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => ({
+      ok: false, reason: "unavailable",
+    }));
+    const onOpenModels = vi.fn();
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+      onOpenModels,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await settle();
+    const card = reviewCards()[0];
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(card.querySelector("figure.study-reference-diagram")).toBeNull();
+    expect(card.textContent).toContain("Download a model to generate a worked diagram for this question.");
+    expect(cardButton(card, "Open Models")).toBeTruthy();
+    await click(cardButton(card, "Open Models"));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams).toBeUndefined();
+  });
+
+  it("keeps a valid diagram when regeneration fails and retries from the visible failure", async () => {
+    const docId = "doc-diagram-regenerate";
+    const question = { ...drawing, id: "diagram-regenerate" };
+    const first = deferred<ReferenceDiagramOutcome>();
+    const second = deferred<ReferenceDiagramOutcome>();
+    const requests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? first.promise : second.promise;
+    });
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question, {
+      referenceDiagrams: {
+        [question.id]: { status: "ready", svg: validDiagramSvg, model: "Original Model", createdAt: 10 },
+      },
+    }));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(onDiagram).not.toHaveBeenCalled();
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram")?.textContent).toContain("Original Model");
+    await click(button("Regenerate"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(reviewCards()[0].textContent).toContain("Drawing a worked diagram...");
+    await act(async () => {
+      first.resolve({ ok: false, reason: "error" });
+    });
+    await settle();
+    let card = reviewCards()[0];
+    expect(card.querySelector("figure.study-reference-diagram img")).toBeTruthy();
+    expect(card.textContent).toContain("Original Model");
+    expect(card.textContent).toContain("The explanation above still applies. This model couldn't draw a usable worked diagram.");
+    expect(cardButton(card, "Try again")).toBeTruthy();
+    let stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Original Model" });
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+
+    await click(cardButton(card, "Try again"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      second.resolve(diagramResult("Updated Model"));
+    });
+    await settle();
+    await settle();
+    card = reviewCards()[0];
+    expect(card.querySelector("figure.study-reference-diagram")?.textContent).toContain("Updated Model");
+    expect(card.textContent).not.toContain("couldn't draw a usable worked diagram");
+    stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Updated Model" });
+  });
+
+  it("treats an invalid saved diagram as unusable without rendering it or regenerating automatically", async () => {
+    const docId = "doc-diagram-invalid-stored";
+    const question = { ...drawing, id: "diagram-invalid-stored" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const onDiagram = vi.fn((_request: TestReferenceDiagramRequest) => pending.promise);
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question, {
+      referenceDiagrams: {
+        [question.id]: {
+          status: "ready", model: "Old Model", createdAt: 10,
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><script>alert(1)</script><rect x="1" y="1" width="5" height="5"/></svg>',
+        },
+      },
+    }));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    const card = reviewCards()[0];
+    expect(card.querySelector("figure.study-reference-diagram img")).toBeNull();
+    expect(card.textContent).toContain("The explanation above still applies. This model couldn't draw a usable worked diagram.");
+    expect(cardButton(card, "Try again")).toBeTruthy();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(card, "Try again"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ ok: false, reason: "error" });
+    });
+    await settle();
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "failed", reason: "error" });
+  });
+
+  it("drops a waiting diagram request when Explain closes and queues it again on reopen", async () => {
+    const docId = "doc-diagram-waiting-drop";
+    const question = { ...drawing, id: "diagram-waiting-drop" };
+    const score = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((_request: TestScoreRequest) => score.promise);
+    const onDiagram = vi.fn(async (_request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => diagramResult());
+    await seedReviewedAttempt(docId, attempt({
+      id: "attempt-diagram-waiting-drop",
+      mode: "exam",
+      examType: "standard",
+      paperId: "paper-exam-waiting-drop",
+      questions: [question],
+      answers: ["drawing answer"],
+      correct: 0,
+      total: question.marks,
+      scoreResults: [],
+      marking: { pending: [{ questionId: question.id, automaticRequests: 0, next: "auto" }] },
+    }));
+    await openHistoryReview(docId, {
+      onScoreItem,
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].textContent).toContain("Worked diagram will start after marking finishes.");
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].textContent).not.toContain("Worked diagram");
+    await act(async () => {
+      score.resolve({ ok: true, score: scoreFor(question, 8) });
+    });
+    await settle();
+    await settle();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+  });
+
+  it("lets an in-flight diagram finish and save after Explain closes", async () => {
+    const docId = "doc-diagram-collapse-finish";
+    const question = { ...drawing, id: "diagram-collapse-finish" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const onDiagram = vi.fn((_request: TestReferenceDiagramRequest) => pending.promise);
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await act(async () => {
+      pending.resolve(diagramResult());
+    });
+    await settle();
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready" });
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a running diagram on unmount and ignores a late result", async () => {
+    const docId = "doc-diagram-unmount";
+    const question = { ...drawing, id: "diagram-unmount" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const requests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      requests.push(request);
+      return pending.promise;
+    });
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].signal?.aborted).toBe(false);
+    await act(async () => root.unmount());
+    expect(requests[0].signal?.aborted).toBe(true);
+    await act(async () => {
+      pending.resolve(diagramResult());
+    });
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams).toBeUndefined();
+  });
+
+  it("preserves a saved diagram when marking completes the pending attempt", async () => {
+    const docId = "doc-diagram-marking-save";
+    const question = { ...drawing, id: "diagram-marking-save" };
+    const written = { ...essay, id: "essay-marking-save", prompt: "Explain the cell membrane." };
+    const pending = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((_request: TestScoreRequest) => pending.promise);
+    await seedReviewedAttempt(docId, attempt({
+      id: "attempt-diagram-marking-save",
+      mode: "exam",
+      examType: "standard",
+      paperId: "paper-exam-marking-save",
+      questions: [question, written],
+      answers: [{ dataUrl: "data:image/png;base64,learner", text: "" }, "A lipid bilayer."],
+      correct: 0,
+      total: question.marks + written.marks,
+      scoreResults: [],
+      referenceDiagrams: {
+        [question.id]: { status: "ready", svg: validDiagramSvg, model: "Saved Model", createdAt: 10 },
+      },
+      marking: { pending: [{ questionId: written.id, automaticRequests: 0, next: "auto" }] },
+    }));
+    await openHistoryReview(docId, { onScoreItem, resolveScoreRoutes: () => routes });
+    expect(onScoreItem).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ ok: true, score: scoreFor(written, 9) });
+    });
+    await settle();
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-diagram-marking-save");
+    expect(stored?.marking).toBeUndefined();
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Saved Model" });
   });
 
   it("shows an explicit label instruction and effective marks for a labelled drawing", async () => {
@@ -1784,5 +3053,25 @@ describe("resumable tests", () => {
     await settle();
     expect(container.textContent).toContain("Saved test progress is invalid");
     expect(button("Start quiz")).toBeUndefined();
+  });
+
+  it("fails closed and keeps malformed saved pending marking", async () => {
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const docId = "doc-pending-broken";
+    const broken = {
+      ...emptyDocumentStudy(docId),
+      id: `document:${docId}`,
+      quizHistory: [attempt({
+        id: "broken-pending", mode: "exam", examType: "standard", questions: [essay],
+        answers: ["Saved answer."], correct: 0, total: 20,
+        marking: { pending: [{ questionId: "missing-question", automaticRequests: 0, next: "auto" }] },
+      })],
+    };
+    await updateStudyRecord(`document:${docId}`, () => broken as never);
+    await mounting(null, { docId, persist: true });
+    await settle();
+    expect(container.textContent).toContain("Couldn't load saved study materials. Check storage access and try again.");
+    expect(container.textContent).not.toContain("Saved answer.");
+    expect(await getStudyRecord(`document:${docId}`)).toEqual(broken);
   });
 });

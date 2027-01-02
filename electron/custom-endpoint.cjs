@@ -9,7 +9,7 @@
 const fs = require("node:fs");
 const { chatRequest, outputLimitError, logFinish, imageList } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
-const { providerError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
+const { codedError, providerError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
 const CONFIG_FILE = "custom-endpoint.json";
 const LEGACY_KEY_FILE = "custom-endpoint-key.bin";
@@ -58,13 +58,13 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
 
   async function connection() {
     const saved = config();
-    if (!saved) throw new Error("Connect a custom endpoint in Settings.");
+    if (!saved) throw codedError("Connect a custom endpoint in Settings.", "PROVIDER_CONFIG");
     if (!saved.hasKey) return { baseUrl: saved.baseUrl, key: "", local: saved.local };
     try {
       const bytes = saved.encryptedKey === undefined ? fs.readFileSync(file(LEGACY_KEY_FILE)) : Buffer.from(saved.encryptedKey, "base64");
       const { result } = await safeStorage.decryptStringAsync(bytes);
       return { baseUrl: saved.baseUrl, key: result, local: saved.local };
-    } catch { throw new Error("Couldn't unlock the endpoint's key. Unlock your system key store or enter the key again in Settings."); }
+    } catch { throw codedError("Couldn't unlock the endpoint's key. Unlock your system key store or enter the key again in Settings.", "PROVIDER_CONFIG"); }
   }
 
   async function request({ baseUrl, key, local }, endpoint, options = {}) {
@@ -77,18 +77,18 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
     } catch (error) {
       if (options.signal?.aborted) throw error;
       if (error?.code === "local_refused") {
-        throw new Error(`${nameOf(baseUrl)} now leads to an address on this computer or your network that you haven't approved. Connect it again in Settings.`);
+        throw codedError(`${nameOf(baseUrl)} now leads to an address on this computer or your network that you haven't approved. Connect it again in Settings.`, "PROVIDER_CONFIG");
       }
       if (error?.code === "public_refused") {
-        throw new Error(`${nameOf(baseUrl)} now leads to an address outside this computer and your local network, so Margin sent nothing over plain http. Check your network, or use an https:// address.`);
+        throw codedError(`${nameOf(baseUrl)} now leads to an address outside this computer and your local network, so Margin sent nothing over plain http. Check your network, or use an https:// address.`, "PROVIDER_CONFIG");
       }
-      throw new Error(`Couldn't reach ${nameOf(baseUrl)}. Check the address and your connection, and that the server is running.`);
+      throw codedError(`Couldn't reach ${nameOf(baseUrl)}. Check the address and your connection, and that the server is running.`, "PROVIDER_TRANSIENT");
     }
   }
   async function failure(name, response, image = false) {
     const body = await response.json().catch(() => ({}));
     // A 404 without an API error usually means the base URL is wrong, not the model (for example a missing /v1).
-    if (response.status === 404 && !body?.error) return new Error(`${name} has no Chat Completions API at this address. Check the base URL in Settings; many end in /v1.`);
+    if (response.status === 404 && !body?.error) return codedError(`${name} has no Chat Completions API at this address. Check the base URL in Settings; many end in /v1.`, "PROVIDER_CONFIG");
     return providerError(name, response.status, body?.error ?? {}, { image });
   }
 
@@ -139,7 +139,7 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
     }),
     models: async () => listModels(await connection()),
     ask: async ({ model, document, messages, images, image, maxOutputTokens }, emit, signal) => {
-      if (!validModel(model)) throw new Error("Choose a model for your custom endpoint in Settings.");
+      if (!validModel(model)) throw codedError("Choose a model for your custom endpoint in Settings.", "PROVIDER_CONFIG");
       const endpoint = await connection();
       const pictures = [...imageList(image), ...imageList(images)];
       const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, pictures, maxOutputTokens);
@@ -152,7 +152,7 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
         catch (error) { throw outputLimitError(name, error); }
         logFinish(name, "stop");
       } catch (error) {
-        if (timer.aborted && !signal.aborted) throw new Error(`${name} didn't finish answering within 5 minutes. Try again, or ask about a shorter passage.`);
+        if (timer.aborted && !signal.aborted) throw codedError(`${name} didn't finish answering within 5 minutes. Try again, or ask about a shorter passage.`, "PROVIDER_TRANSIENT");
         throw error;
       }
     },

@@ -53,18 +53,25 @@ import {
   retryStaleModelOnce,
   rmsEnvelope,
   scheduleBackground,
+  scoreAskOptions,
   scoreFailureFromError,
   scoreImagesFor,
+  scoreMessagesFor,
   scorePromptFor,
   scoreResponseFormat,
   finishScoreResponse,
+  finishDiagramResponse,
+  generateReferenceDiagram,
+  localScoreFailure,
   speakingLevelAt,
   SPEECH_HOLD_MS,
   stopSpeechPlayback,
   studyQuestionCountFor,
+  type DiagramAskOutcome,
   type ExamRequest,
 } from "./AiPanel";
-import type { TestScoreRequest } from "./StudyTools";
+import type { TestReferenceDiagramRequest, TestScoreRequest } from "./StudyTools";
+import type { ScoreRoute } from "./scoreRouting";
 import type { ExamPaper, ExamQuestion, RubricId } from "./examSchema";
 import { parsePartialExamPaper } from "./examSchema";
 import type { ExamQuestionFailure } from "./examValidation";
@@ -363,7 +370,7 @@ function testScoreRequest(overrides: Partial<TestScoreRequest> = {}): TestScoreR
 
 function pendingScore(overrides: Record<string, unknown> = {}) {
   return {
-    id: "score-1", attempts: 0, questionId: "question-1", rubricId: "theory-short" as RubricId,
+    id: "score-1", questionId: "question-1", rubricId: "theory-short" as RubricId,
     options: {} as never, messages: [{ role: "user" as const, content: "Mark this answer." }],
     resolve: vi.fn(), ...overrides,
   };
@@ -658,9 +665,7 @@ describe("score response handling", () => {
     const request = pendingScore();
     const ref = { current: request };
     const stream = { current: theoryScoreJson };
-    const ask = vi.fn();
-    expect(finishScoreResponse(ref, stream, "score-1", ask)).toBe(false);
-    expect(ask).not.toHaveBeenCalled();
+    expect(finishScoreResponse(ref, stream, "score-1")).toBe(false);
     expect(request.resolve).toHaveBeenCalledWith({
       ok: true,
       score: expect.objectContaining({
@@ -671,28 +676,14 @@ describe("score response handling", () => {
     expect(stream.current).toBe("");
   });
 
-  it("repairs one invalid score by asking for corrected JSON", () => {
-    const ask = vi.fn();
-    const ref = { current: pendingScore() };
-    const stream = { current: "not a score" };
-    expect(finishScoreResponse(ref, stream, "score-1", ask)).toBe(true);
-    expect(ask).toHaveBeenCalledTimes(1);
-    const repair = ask.mock.calls[0][0];
-    expect(repair.id).not.toBe("score-1");
-    expect(repair.attempts).toBe(1);
-    expect(repair.messages.at(-1)?.content).toMatch(/not usable[\s\S]*corrected JSON score object/);
-    expect(ref.current).toBe(repair);
-  });
-
-  it("reports an explicit failure after a second invalid score", () => {
-    const ask = vi.fn();
-    const request = pendingScore({ attempts: 1 });
+  it("returns an unreadable failure with the parse detail instead of repairing itself", () => {
+    const request = pendingScore();
     const ref = { current: request };
-    const stream = { current: "still not a score" };
-    expect(finishScoreResponse(ref, stream, "score-1", ask)).toBe(false);
-    expect(ask).not.toHaveBeenCalled();
+    const stream = { current: "not a score" };
+    expect(finishScoreResponse(ref, stream, "score-1")).toBe(false);
     expect(request.resolve).toHaveBeenCalledWith({
-      ok: false, error: "The model's mark could not be read. Try again.",
+      ok: false, error: "The model's mark could not be read. Try again.", code: "unreadable",
+      repairDetail: expect.stringMatching(/JSON/),
     });
     expect(ref.current).toBeNull();
   });
@@ -701,21 +692,97 @@ describe("score response handling", () => {
     const request = pendingScore({ id: "current" });
     const ref = { current: request };
     const stream = { current: theoryScoreJson };
-    expect(finishScoreResponse(ref, stream, "old-score", vi.fn())).toBe(false);
+    expect(finishScoreResponse(ref, stream, "old-score")).toBe(false);
     expect(request.resolve).not.toHaveBeenCalled();
     expect(ref.current).toBe(request);
     expect(stream.current).toBe("");
   });
 
-  it("maps scoring errors to explicit failure outcomes", () => {
-    expect(scoreFailureFromError(new Error("The selected model cannot inspect images.")))
-      .toEqual({ ok: false, error: "The selected model cannot inspect images." });
+  it("maps scoring errors to explicit coded failure outcomes", () => {
+    expect(scoreFailureFromError(Object.assign(new Error("The selected model cannot inspect images."), { code: "IMAGE_UNSUPPORTED" })))
+      .toEqual({ ok: false, error: "The selected model cannot inspect images.", code: "unsupported" });
+    expect(scoreFailureFromError(Object.assign(new Error("Rate limited."), { code: "PROVIDER_TRANSIENT" })))
+      .toEqual({ ok: false, error: "Rate limited.", code: "transient" });
     expect(scoreFailureFromError("  ")).toEqual({
-      ok: false, error: "The model couldn't mark this answer. Try again.",
+      ok: false, error: "The model couldn't mark this answer. Try again.", code: "transient",
     });
     expect(scoreFailureFromError(new Error("x".repeat(500))).ok).toBe(false);
     const long = scoreFailureFromError(new Error("x".repeat(500)));
     if (!long.ok) expect(long.error).toHaveLength(400);
+  });
+
+  it("returns structured failures for local rendering, document and cancellation errors", () => {
+    expect(localScoreFailure("cancelled")).toEqual({ ok: false, error: "Marking was cancelled.", code: "cancelled" });
+    expect(localScoreFailure("config")).toEqual({ ok: false, error: "Ask AI isn't connected.", code: "config" });
+    expect(localScoreFailure("render")).toEqual({
+      ok: false, error: "Couldn't render the source page to mark this drawing. Try again.", code: "render",
+    });
+    expect(localScoreFailure("input")).toEqual({
+      ok: false, error: "Couldn't read the document to mark this answer. Try again.", code: "input",
+    });
+  });
+
+  it("sends the score to its explicit route without leaking local settings to cloud routes", () => {
+    const extracted = { truncated: false, recognized: true };
+    const responseFormat = { kind: "score" as const, questionId: "question-1", rubricId: "coem" as const };
+    const local = scoreAskOptions({
+      route: {
+        id: "local:http://127.0.0.1:11434:vision", mode: "local", provider: "local",
+        model: "vision", baseUrl: "http://127.0.0.1:11434", bytes: 123, contextTokens: 4096, imageSupport: "yes",
+      },
+      docName: "Notes", extracted, excerpt: "Source excerpt", responseFormat, images: ["learner"],
+      localRoute: true, webMode: "native", offline: null,
+    });
+    expect(local).toMatchObject({
+      provider: "local", model: "vision", baseUrl: "http://127.0.0.1:11434", bytes: 123,
+      contextTokens: 4096, maxOutputTokens: OFFLINE_EXAM_OUTPUT_TOKENS, images: ["learner"],
+      document: { name: "Notes", text: "Source excerpt", truncated: false, recognized: true, responseFormat, localCompact: true },
+      webSearch: { mode: "off", query: "" },
+    });
+    const cloud = scoreAskOptions({
+      route: {
+        id: "openrouter:router/vl", mode: "online", provider: "openrouter",
+        model: "router/vl", contextTokens: 99_000, imageSupport: "yes",
+      },
+      docName: "Notes", extracted, excerpt: "Source excerpt", responseFormat, images: [],
+      localRoute: false, webMode: "endpoint", offline: null,
+    });
+    expect(cloud).toMatchObject({
+      provider: "openrouter", model: "router/vl", maxOutputTokens: examOutputTokens(),
+      document: { localCompact: false, responseFormat },
+      webSearch: { mode: "endpoint", query: "" },
+    });
+    expect(cloud.contextTokens).toBeUndefined();
+    expect(cloud).not.toHaveProperty("baseUrl");
+    expect(cloud).not.toHaveProperty("bytes");
+    expect(cloud).not.toHaveProperty("images");
+  });
+});
+
+describe("score request messages", () => {
+  it("starts with the marking prompt and no repair turn", () => {
+    expect(scoreMessagesFor(testScoreRequest(), "Mark this.")).toEqual([
+      { role: "user", content: "Mark this." },
+    ]);
+  });
+
+  it("adds the single repair turn with the parse detail", () => {
+    const messages = scoreMessagesFor(testScoreRequest({ repair: { detail: "Missing criteria." } }), "Mark this.");
+    expect(messages).toEqual([
+      { role: "user", content: "Mark this." },
+      {
+        role: "user",
+        content: "That score was not usable: Missing criteria.\nReturn one corrected JSON score object and nothing else.",
+      },
+    ]);
+  });
+
+  it("uses a generic repair reason when the parse detail is unavailable", () => {
+    const messages = scoreMessagesFor(testScoreRequest({ repair: {} }), "Mark this.");
+    expect(messages[1]).toEqual({
+      role: "user",
+      content: "That score was not usable: The previous mark was not valid JSON or did not match the rubric.\nReturn one corrected JSON score object and nothing else.",
+    });
   });
 });
 
@@ -1505,5 +1572,198 @@ describe("renderer helper transitions", () => {
     expect(history[0].context).toBeUndefined();
     expect(history[1].context).toEqual({ text: "", page: 2 });
     expect(documentTextForTurn("[Page 1]\nfirst\n\n[Page 2]\nsecond", { text: "", page: 2 })).toContain("[Page 2]\nsecond");
+  });
+});
+
+const validDiagramSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 720"><rect x="40" y="40" width="900" height="640" fill="#ffffff" stroke="#111111" stroke-width="4" /><text x="120" y="120" font-size="28" fill="#111111">Cell wall</text></svg>`;
+
+describe("reference diagram response handling", () => {
+  const pendingDiagram = (id = "diagram-1") => ({
+    id, questionId: "question-1", options: {}, messages: [], resolve: vi.fn(),
+  }) as unknown as NonNullable<Parameters<typeof finishDiagramResponse>[0]["current"]>;
+
+  it("resolves the complete diagram stream and clears the pending request", () => {
+    const request = pendingDiagram();
+    const ref = { current: request };
+    const stream = { current: validDiagramSvg };
+    expect(finishDiagramResponse(ref, stream, "diagram-1")).toBe(true);
+    expect(request.resolve).toHaveBeenCalledWith({ ok: true, text: validDiagramSvg });
+    expect(ref.current).toBeNull();
+    expect(stream.current).toBe("");
+  });
+
+  it("ignores a diagram event for a superseded request", () => {
+    const request = pendingDiagram("current");
+    const ref = { current: request };
+    const stream = { current: "partial" };
+    expect(finishDiagramResponse(ref, stream, "old-diagram")).toBe(false);
+    expect(request.resolve).not.toHaveBeenCalled();
+    expect(ref.current).toBe(request);
+    expect(stream.current).toBe("");
+  });
+});
+
+function diagramRoute(overrides: Partial<ScoreRoute> = {}): ScoreRoute {
+  return {
+    id: "openrouter:router/vl", mode: "online", provider: "openrouter",
+    model: "router/vl", label: "Router Vision", imageSupport: "yes", selected: true,
+    ...overrides,
+  };
+}
+
+function diagramRequest(overrides: Partial<TestReferenceDiagramRequest> = {}): TestReferenceDiagramRequest {
+  return { question: drawingQuestion(), route: diagramRoute(), ...overrides };
+}
+
+function diagramDeps(overrides: Partial<Parameters<typeof generateReferenceDiagram>[1]> = {}): Parameters<typeof generateReferenceDiagram>[1] {
+  return {
+    askDiagram: vi.fn(async () => ({ ok: true as const, text: validDiagramSvg })),
+    readDocument: vi.fn(async () => ({
+      text: "[Page 1]\nPlant cells\n\n[Page 2]\nA plant cell has a cell wall, chloroplasts and a nucleus.\n\n[Page 3]\nMore detail.",
+      truncated: false, recognized: true,
+    })),
+    renderPage: vi.fn(async () => "data:image/png;base64,source"),
+    docName: "Biology notes",
+    webMode: "native" as const,
+    offline: null,
+    ...overrides,
+  };
+}
+
+describe("reference diagram generation", () => {
+  it("generates through the selected online cloud route with the source page image", async () => {
+    const deps = diagramDeps();
+    const result = await generateReferenceDiagram(diagramRequest(), deps);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.diagram).toMatchObject({ status: "ready", model: "Router Vision" });
+    expect(result.diagram.createdAt).toBeGreaterThan(0);
+    expect(result.diagram.svg).toContain("<svg");
+    expect(deps.renderPage).toHaveBeenCalledWith(2, undefined);
+    const askDiagram = vi.mocked(deps.askDiagram);
+    expect(askDiagram).toHaveBeenCalledTimes(1);
+    const [options, messages] = askDiagram.mock.calls[0];
+    expect(options).toMatchObject({
+      provider: "openrouter", model: "router/vl", images: ["data:image/png;base64,source"],
+      document: { name: "Biology notes", text: expect.stringContaining("A plant cell has a cell wall"), responseFormat: { kind: "diagram" }, localCompact: false },
+      webSearch: { mode: "native", query: "" },
+    });
+    expect(options).not.toHaveProperty("baseUrl");
+    expect(options).not.toHaveProperty("bytes");
+    expect(options.contextTokens).toBeUndefined();
+    expect(messages).toHaveLength(1);
+    expect(messages[0].role).toBe("user");
+    expect(messages[0].content).toContain("Draw and label a plant cell.");
+    expect(messages[0].content).toContain("A plant cell has a cell wall");
+    expect(messages[0].content).toContain("A source page image is attached.");
+    expect(messages[0].content).not.toContain("Chloroplasts are green.");
+  });
+
+  it("uses a selected local route without exposing local settings to a cloud route", async () => {
+    const deps = diagramDeps();
+    const local = await generateReferenceDiagram(diagramRequest({
+      route: diagramRoute({ id: "local:http://127.0.0.1:11434:qwen-vl", mode: "local", provider: "local", model: "qwen-vl", label: "Qwen VL", baseUrl: "http://127.0.0.1:11434", bytes: 123, contextTokens: 8192, imageSupport: "no" }),
+    }), deps);
+    expect(local.ok).toBe(true);
+    expect(deps.renderPage).not.toHaveBeenCalled();
+    expect(deps.askDiagram).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "local", model: "qwen-vl", baseUrl: "http://127.0.0.1:11434", bytes: 123,
+      contextTokens: 8192, maxOutputTokens: OFFLINE_EXAM_OUTPUT_TOKENS,
+      document: expect.objectContaining({ responseFormat: { kind: "diagram" }, localCompact: true }),
+      webSearch: { mode: "off", query: "" },
+    }), expect.any(Array), undefined);
+    expect(vi.mocked(deps.askDiagram).mock.calls[0][0]).not.toHaveProperty("images");
+    expect(vi.mocked(deps.askDiagram).mock.calls[0][1][0].content).toContain("No source image is supplied");
+  });
+
+  it("does not send an image for unknown image support or when rendering fails", async () => {
+    const noImage = diagramDeps();
+    await generateReferenceDiagram(diagramRequest({ route: diagramRoute({ imageSupport: "unknown" }) }), noImage);
+    expect(noImage.renderPage).not.toHaveBeenCalled();
+    expect(vi.mocked(noImage.askDiagram).mock.calls[0][0]).not.toHaveProperty("images");
+
+    const renderFails = diagramDeps({ renderPage: vi.fn(async () => { throw new Error("render failed"); }) });
+    const result = await generateReferenceDiagram(diagramRequest(), renderFails);
+    expect(result.ok).toBe(true);
+    expect(vi.mocked(renderFails.askDiagram).mock.calls[0][0]).not.toHaveProperty("images");
+    expect(vi.mocked(renderFails.askDiagram).mock.calls[0][1][0].content).toContain("No source image is supplied");
+  });
+
+  it("retries once with a corrective message after invalid SVG", async () => {
+    const askDiagram = vi.fn()
+      .mockResolvedValueOnce({ ok: true, text: "<svg><script>alert(1)</script></svg>" })
+      .mockResolvedValueOnce({ ok: true, text: validDiagramSvg });
+    const deps = diagramDeps({ askDiagram });
+    const result = await generateReferenceDiagram(diagramRequest(), deps);
+    expect(result.ok).toBe(true);
+    expect(askDiagram).toHaveBeenCalledTimes(2);
+    const second = askDiagram.mock.calls[1][1];
+    expect(second).toHaveLength(3);
+    expect(second[1]).toEqual({ role: "assistant", content: "<svg><script>alert(1)</script></svg>" });
+    expect(second[2].content).toContain("not usable");
+  });
+
+  it("fails invalid after a second unusable response without trying again", async () => {
+    const askDiagram = vi.fn(async () => ({ ok: true as const, text: "not a diagram" }));
+    const result = await generateReferenceDiagram(diagramRequest(), diagramDeps({ askDiagram }));
+    expect(askDiagram).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ ok: false, reason: "invalid" });
+  });
+
+  it("does not retry insufficient source or transport failures", async () => {
+    const insufficientAsk = vi.fn(async () => ({ ok: true as const, text: "INSUFFICIENT" }));
+    expect(await generateReferenceDiagram(diagramRequest(), diagramDeps({ askDiagram: insufficientAsk })))
+      .toMatchObject({ ok: false, reason: "insufficient" });
+    expect(insufficientAsk).toHaveBeenCalledTimes(1);
+
+    const failingAsk = vi.fn(async () => ({ ok: false as const, reason: "error" as const }));
+    expect(await generateReferenceDiagram(diagramRequest(), diagramDeps({ askDiagram: failingAsk })))
+      .toEqual({ ok: false, reason: "error" });
+    expect(failingAsk).toHaveBeenCalledTimes(1);
+
+    const throwingAsk = vi.fn(async () => { throw new Error("network down"); });
+    expect(await generateReferenceDiagram(diagramRequest(), diagramDeps({ askDiagram: throwingAsk })))
+      .toEqual({ ok: false, reason: "error" });
+    expect(throwingAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns cancelled on abort and refuses non-selected routes", async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preDeps = diagramDeps();
+    expect(await generateReferenceDiagram(diagramRequest({ signal: preAborted.signal }), preDeps))
+      .toEqual({ ok: false, reason: "cancelled" });
+    expect(preDeps.askDiagram).not.toHaveBeenCalled();
+
+    const midAbort = new AbortController();
+    const pending = diagramDeps({
+      askDiagram: vi.fn((_options, _messages, signal) => new Promise<DiagramAskOutcome>(resolve => {
+        signal?.addEventListener("abort", () => resolve({ ok: false, reason: "cancelled" }));
+        midAbort.abort();
+      })),
+    });
+    expect(await generateReferenceDiagram(diagramRequest({ signal: midAbort.signal }), pending))
+      .toEqual({ ok: false, reason: "cancelled" });
+
+    const unselected = diagramDeps();
+    expect(await generateReferenceDiagram(diagramRequest({ route: diagramRoute({ selected: false }) }), unselected))
+      .toEqual({ ok: false, reason: "unavailable" });
+    expect(unselected.askDiagram).not.toHaveBeenCalled();
+  });
+
+  it("reports a document read failure as an error and uses surrounding text for an empty page", async () => {
+    const failing = diagramDeps({ readDocument: vi.fn(async () => { throw new Error("read failed"); }) });
+    expect(await generateReferenceDiagram(diagramRequest(), failing)).toEqual({ ok: false, reason: "error" });
+
+    const surrounding = diagramDeps({
+      readDocument: vi.fn(async () => ({
+        text: "[Page 1]\nA cell wall surrounds the membrane.\n\n[Page 2]\n\n[Page 3]\nChloroplasts absorb light.",
+        truncated: false, recognized: true,
+      })),
+    });
+    await generateReferenceDiagram(diagramRequest({ question: drawingQuestion({ page: 2 }) }), surrounding);
+    const prompt = vi.mocked(surrounding.askDiagram).mock.calls[0][1][0].content;
+    expect(prompt).toContain("A cell wall surrounds the membrane.");
+    expect(prompt).toContain("Chloroplasts absorb light.");
   });
 });

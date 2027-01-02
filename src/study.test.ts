@@ -11,9 +11,13 @@ import {
   getDocumentStudy,
   normalizeCourseUrl,
   normalizeTestAttempt,
+  preserveReferenceDiagrams,
+  saveReferenceDiagram,
   studyInsights,
   updateDocumentStudy,
+  type TestAttempt,
 } from "./study";
+import type { ReferenceDiagram } from "./referenceDiagram";
 
 const source = [
   "[Page 12]",
@@ -121,6 +125,115 @@ describe("study material generation", () => {
     expect(study.quizHistory[0].correct).toBe(21);
     expect(study.lastAttempt).toMatchObject({ correct: 21, total: 10 });
   });
+
+  it("keeps a pending attempt out of completed counters and retains it past the completed cap", async () => {
+    const pending: TestAttempt = {
+      id: "pending-1",
+      mode: "exam",
+      examType: "standard",
+      questions: [{
+        id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory", rubricId: "theory-short",
+        source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"],
+      correct: 0,
+      total: 5,
+      completedAt: 500,
+      durationMs: 1000,
+      scoreResults: [],
+      criterionScores: [],
+      sectionScores: { theory: { correct: 0, total: 5 } },
+      modelAssisted: false,
+      imageScoringCount: 0,
+      marking: { pending: [{ questionId: "q-written", automaticRequests: 3, next: "auto" as const }] },
+    };
+    let study = appendQuizAttempt(emptyDocumentStudy("doc-pending"), pending);
+    expect(study.quizAttempts).toBe(0);
+    expect(study.lastAttempt).toBeNull();
+    expect(study.quizHistory[0].marking).toEqual(pending.marking);
+    for (let index = 0; index < 22; index++) {
+      study = appendQuizAttempt(study, {
+        id: `complete-${index}`, questions: [], answers: [], correct: 1, total: 2, completedAt: 600 + index, durationMs: 1000,
+      });
+    }
+    expect(study.quizAttempts).toBe(22);
+    expect(study.quizHistory.some(attempt => attempt.id === "pending-1")).toBe(true);
+    expect(study.quizHistory.filter(attempt => attempt.marking)).toHaveLength(1);
+    const saved = await updateDocumentStudy("doc-pending", () => study);
+    expect(saved.quizHistory.some(attempt => attempt.id === "pending-1")).toBe(true);
+    expect((await getDocumentStudy("doc-pending")).quizHistory.some(attempt => attempt.id === "pending-1")).toBe(true);
+  });
+
+  it("counts a pending attempt as one completed attempt when its last mark is saved", () => {
+    const pending: TestAttempt = {
+      id: "pending-2", mode: "exam", examType: "standard",
+      questions: [{
+        id: "q1", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory",
+        rubricId: "theory-short", source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"], correct: 0, total: 10, completedAt: 10, durationMs: 1000,
+      criterionScores: [], scoreResults: [], modelAssisted: false, imageScoringCount: 0, sectionScores: {},
+      marking: { pending: [{ questionId: "q1", automaticRequests: 1, next: "auto" }] },
+    };
+    let study = appendQuizAttempt(emptyDocumentStudy("doc-pending-2"), pending);
+    study = appendQuizAttempt(study, { ...pending, correct: 7, marking: undefined });
+    expect(study.quizAttempts).toBe(1);
+    expect(study.lastAttempt).toMatchObject({ correct: 7, total: 10 });
+    expect(study.quizHistory).toHaveLength(1);
+    expect(study.quizHistory[0].marking).toBeUndefined();
+  });
+
+  it("refuses pending marking that does not match an unanswered question", () => {
+    const pending: TestAttempt = {
+      id: "pending-shape", mode: "exam", examType: "standard",
+      questions: [{
+        id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory",
+        rubricId: "theory-short", source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"], correct: 0, total: 5, completedAt: 1, durationMs: 1,
+      scoreResults: [], criterionScores: [], sectionScores: {}, modelAssisted: false, imageScoringCount: 0,
+    };
+    expect(() => normalizeTestAttempt({
+      ...pending, marking: { pending: [{ questionId: "q-missing", automaticRequests: 0, next: "auto" as const }] },
+    })).toThrow(/marking/i);
+    expect(() => normalizeTestAttempt({
+      ...pending,
+      scoreResults: [{ questionId: "q-written", rubricId: "theory-short" as const, criterionScores: [], total: 5, max: 5, confidence: "high" as const, needsReview: false, note: "" }],
+      marking: { pending: [{ questionId: "q-written", automaticRequests: 0, next: "auto" as const }] },
+    })).toThrow(/marking/i);
+  });
+
+  it("keeps route identities longer than a fixed short limit", () => {
+    const routeId = `local:${"http://127.0.0.1/".padEnd(512, "a")}:model`;
+    const attempt = normalizeTestAttempt({
+      id: "pending-route", mode: "exam", examType: "standard",
+      questions: [{
+        id: "q-written", kind: "theory", prompt: "Explain", page: 1, marks: 10, section: "theory",
+        rubricId: "theory-short", source: "Source text", explanation: "Explanation",
+      }],
+      answers: ["An answer"], correct: 0, total: 5, completedAt: 1, durationMs: 1,
+      scoreResults: [], criterionScores: [], sectionScores: {}, modelAssisted: false, imageScoringCount: 0,
+      marking: { pending: [{ questionId: "q-written", automaticRequests: 1, next: "auto", rejectedRoutes: [routeId] }] },
+    });
+    expect(attempt.marking?.pending[0].rejectedRoutes).toEqual([routeId]);
+  });
+
+  it("refuses to overwrite malformed pending marking data", async () => {
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const broken = {
+      id: "document:doc-marking-broken", quiz: [], quizLimit: 8, quizAttempts: 0, paper: null, flashcards: [],
+      summaries: [], summaryIndex: 0, lastAttempt: null, activeTest: null,
+      quizHistory: [{
+        id: "broken-pending", questions: [], answers: [], correct: 0, total: 1, completedAt: 1, durationMs: 1,
+        marking: { pending: [{ questionId: "q1", automaticRequests: 99, next: "auto" }] },
+      }],
+    };
+    await updateStudyRecord("document:doc-marking-broken", () => broken as never);
+    await expect(getDocumentStudy("doc-marking-broken")).rejects.toThrow(/marking/i);
+    await expect(updateDocumentStudy("doc-marking-broken", current => ({ ...current, quiz: [] }))).rejects.toThrow(/marking/i);
+    expect(await getStudyRecord("document:doc-marking-broken")).toEqual(broken);
+  });
+
   it("calculates course progress from reading, quiz scores, and reviewed cards", () => {
     const course = {
       id: "course-1",
@@ -372,6 +485,97 @@ describe("test attempts", () => {
     expect(insights.examByType.standard.accuracy).toBe(70);
     expect(insights.criterionAverages["coem-content"]).toMatchObject({ average: 70, max: 10, samples: 2 });
     expect(insights.imageScoringCount).toBe(1);
+  });
+});
+
+describe("reference diagrams", () => {
+  const drawingQuestion = (id: string) => ({
+    id, kind: "drawing" as const, prompt: "Draw and label the diagram.", page: 1, marks: 5,
+    section: "theory" as const, source: "Source text", explanation: "Explanation",
+  });
+  const ready: ReferenceDiagram = {
+    status: "ready",
+    svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>',
+    model: "Test model",
+    createdAt: 100,
+  };
+  const failed: ReferenceDiagram = { status: "failed", reason: "invalid", createdAt: 200 };
+  const pendingAttempt = (): TestAttempt => ({
+    id: "attempt-diagram", mode: "exam", examType: "standard",
+    questions: [drawingQuestion("q-one"), drawingQuestion("q-two")],
+    answers: ["First drawing", "Second drawing"], correct: 0, total: 10, completedAt: 10, durationMs: 1000,
+    criterionScores: [], scoreResults: [], modelAssisted: false, imageScoringCount: 0, sectionScores: {},
+    marking: { pending: [{ questionId: "q-one", automaticRequests: 1, next: "auto" }] },
+    referenceDiagrams: { "q-one": ready },
+  });
+
+  it("normalizes diagram entries additively and drops invalid or unknown entries", () => {
+    const legacy = normalizeTestAttempt({
+      id: "legacy-no-diagrams", questions: [], answers: [], correct: 0, total: 0, completedAt: 1, durationMs: 1,
+    });
+    expect(legacy.referenceDiagrams).toBeUndefined();
+
+    const attempt = normalizeTestAttempt({
+      ...pendingAttempt(),
+      referenceDiagrams: {
+        "q-one": ready,
+        "q-two": failed,
+        "q-unknown": { ...ready, createdAt: 300 },
+        "q-bad-ready": { status: "ready", svg: " ", model: "Model", createdAt: 1 },
+        "q-bad-failed": { status: "failed", reason: "provider", createdAt: 1 },
+        "q-bad-time": { status: "failed", reason: "error", createdAt: -1 },
+      } as never,
+    });
+    expect(attempt.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(attempt.marking?.pending).toHaveLength(1);
+  });
+
+  it("round-trips diagrams and merges a new entry without changing marks or marking state", async () => {
+    const id = "doc-diagram-merge";
+    await updateDocumentStudy(id, current => appendQuizAttempt(current, pendingAttempt()));
+    const saved = await updateDocumentStudy(id, current => saveReferenceDiagram(current, "attempt-diagram", "q-two", failed));
+    const stored = saved.quizHistory[0];
+    expect(stored.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(stored.marking).toEqual(pendingAttempt().marking);
+    expect(stored.scoreResults).toEqual([]);
+    expect(stored.answers).toEqual(["First drawing", "Second drawing"]);
+    expect(stored.correct).toBe(0);
+    expect(stored.total).toBe(10);
+    expect(stored.completedAt).toBe(10);
+    expect(stored.durationMs).toBe(1000);
+
+    const loaded = (await getDocumentStudy(id)).quizHistory[0];
+    expect(loaded.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(loaded.marking).toEqual(pendingAttempt().marking);
+  });
+
+  it("ignores diagram saves for a missing attempt, foreign question, or invalid entry", () => {
+    const study = appendQuizAttempt(emptyDocumentStudy("doc-diagram-noop"), pendingAttempt());
+    expect(saveReferenceDiagram(study, "missing-attempt", "q-one", failed)).toBe(study);
+    expect(saveReferenceDiagram(study, "attempt-diagram", "q-foreign", failed)).toBe(study);
+    expect(saveReferenceDiagram(study, "attempt-diagram", "q-two", { status: "ready" } as never)).toBe(study);
+  });
+
+  it("preserves stored diagrams when a pending attempt completes with a mark", () => {
+    const storedPending = appendQuizAttempt(emptyDocumentStudy("doc-diagram-complete"), pendingAttempt());
+    const marked = normalizeTestAttempt({
+      ...pendingAttempt(),
+      correct: 4, marking: undefined,
+      referenceDiagrams: undefined,
+    });
+    const completed = appendQuizAttempt(storedPending, marked);
+    expect(completed.quizHistory[0].referenceDiagrams).toEqual({ "q-one": ready });
+    expect(completed.quizHistory[0].correct).toBe(4);
+    expect(completed.quizHistory[0].marking).toBeUndefined();
+
+    const stored = pendingAttempt();
+    const merged = preserveReferenceDiagrams({
+      ...marked,
+      referenceDiagrams: { "q-two": failed },
+    }, stored);
+    expect(merged.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(merged.correct).toBe(4);
+    expect(merged.marking).toBeUndefined();
   });
 });
 

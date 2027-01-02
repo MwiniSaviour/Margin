@@ -69,8 +69,24 @@ describe("mobile AI adapter", () => {
     const result = await createMobileAi(plugin).localStatus([]);
     expect(result).toEqual([{
       kind: "llama-server", baseUrl: "phone", ok: true,
-      models: [{ id: "models/qwen.gguf", name: "qwen", bytes: 500_000_000, source: "phone" }],
+      models: [{ id: "models/qwen.gguf", name: "qwen", bytes: 500_000_000, source: "phone", vision: false }],
     }]);
+  });
+
+  it("marks a vision phone model as image-capable", async () => {
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => ({
+        models: [{ path: "models/vl.gguf", name: "vl", kind: "vision", bytes: 500_000_000, source: "phone" }],
+        active: "", budget: { ok: true },
+      })),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(async () => ({ remove: () => {} })),
+    } as unknown as MobilePlugin;
+    const result = await createMobileAi(plugin).localStatus([]);
+    expect(result[0].models[0].vision).toBe(true);
   });
 
   it("reports the phone's real model in offline status instead of guessing low memory", async () => {

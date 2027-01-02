@@ -54,15 +54,26 @@ test("key setup validates before encryption, preserves a good key on failure, an
   assert.equal(fs.existsSync(file("openrouter-key.bin")), false);
 });
 
-test("setup returns only compatible text models and their individual context windows", async t => {
+test("setup returns compatible models with their input modalities and context windows", async t => {
   const { router, net } = fixture(t);
   await router.save(key);
   net.fetch = async (url, options) => {
-    assert.equal(new URL(url).pathname, "/api/v1/models");
+    const parsed = new URL(url);
+    assert.equal(parsed.pathname, "/api/v1/models");
+    assert.equal(parsed.searchParams.get("output_modalities"), "text");
+    assert.equal(parsed.searchParams.has("input_modalities"), false);
     assert.equal(options.body, undefined);
-    return Response.json({ data: [model, { ...model, id: "fixture/picture", architecture: { input_modalities: ["text"], output_modalities: ["image"] } }] });
+    return Response.json({ data: [
+      model,
+      { ...model, id: "fixture/vision", name: "Vision",
+        architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] } },
+      { ...model, id: "fixture/picture", architecture: { input_modalities: ["text"], output_modalities: ["image"] } },
+    ] });
   };
-  assert.deepEqual(await router.models(), [{ id: model.id, name: model.name, contextLength: 8192 }]);
+  assert.deepEqual(await router.models(), [
+    { id: model.id, name: model.name, contextLength: 8192, inputModalities: ["text"] },
+    { id: "fixture/vision", name: "Vision", contextLength: 8192, inputModalities: ["text", "image"] },
+  ]);
 });
 
 function stream(...pieces) {
@@ -152,15 +163,17 @@ test("requests surface billing, unavailable models, context limits, incomplete s
   const { router, net } = fixture(t);
   await router.save(key);
   const signal = new AbortController().signal;
-  for (const [status, detail, expected] of [[402, "", /insufficient/], [429, "", /rate limiting/], [404, "", /model ID/],
-    [400, "maximum context length exceeded", /context exceed/], [503, "", /unavailable/]]) {
+  for (const [status, detail, expected, code] of [[402, "", /insufficient/, "PROVIDER_CONFIG"], [429, "", /rate limiting/, "PROVIDER_TRANSIENT"], [404, "", /model ID/, "PROVIDER_CONFIG"],
+    [400, "maximum context length exceeded", /context exceed/, "PROVIDER_INPUT_TOO_LARGE"], [503, "", /unavailable/, "PROVIDER_UNAVAILABLE"]]) {
     net.fetch = async () => Response.json({ error: { message: detail } }, { status });
-    await assert.rejects(router.ask(question, () => {}, signal), expected);
+    await assert.rejects(router.ask(question, () => {}, signal), error => error.message.match(expected) && error.code === code);
   }
-  for (const [event, expected] of [[{error:{code:402}}, /insufficient/], [{choices:[{finish_reason:"length"}]}, /output limit/],
-    [{choices:[{delta:{content:"partial"}}]}, /without a complete answer/]]) {
+  net.fetch = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(router.ask(question, () => {}, signal), error => /reach OpenRouter/.test(error.message) && error.code === "PROVIDER_TRANSIENT");
+  for (const [event, expected, code] of [[{error:{code:402}}, /insufficient/, "PROVIDER_CONFIG"], [{choices:[{finish_reason:"length"}]}, /output limit/, "MODEL_UNREADABLE"],
+    [{choices:[{delta:{content:"partial"}}]}, /without a complete answer/, "PROVIDER_TRANSIENT"]]) {
     net.fetch = async () => stream("data: " + JSON.stringify(event) + "\n\n");
-    await assert.rejects(router.ask(question, () => {}, signal), expected);
+    await assert.rejects(router.ask(question, () => {}, signal), error => error.message.match(expected) && error.code === code);
   }
   const controller = new AbortController();
   net.fetch = async (_url, options) => {

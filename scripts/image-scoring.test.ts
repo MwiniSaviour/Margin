@@ -194,3 +194,39 @@ describe("multi-image transport support", () => {
     await expect(failure).rejects.toMatchObject({ code: "IMAGE_UNSUPPORTED", message: expect.stringMatching(/cannot inspect images/i) });
   });
 });
+
+describe("structured provider failures", () => {
+  it("classifies provider errors with stable codes instead of message matching", () => {
+    expect(completions.providerError("Provider", 401, { message: "nope" }).code).toBe("PROVIDER_AUTH");
+    expect(completions.providerError("Provider", 403, { message: "nope" }).code).toBe("PROVIDER_AUTH");
+    expect(completions.providerError("Provider", 402, { message: "credit" }).code).toBe("PROVIDER_CONFIG");
+    expect(completions.providerError("Provider", 429, { message: "slow" }).code).toBe("PROVIDER_TRANSIENT");
+    expect(completions.providerError("Provider", 413, { message: "too big" }).code).toBe("PROVIDER_INPUT_TOO_LARGE");
+    expect(completions.providerError("Provider", 404, { message: "missing" }).code).toBe("PROVIDER_CONFIG");
+    expect(completions.providerError("Provider", 503, { message: "busy" }).code).toBe("PROVIDER_UNAVAILABLE");
+  });
+
+  it("classifies local runtime HTTP, network, and completed-response failures", async () => {
+    const ask = (fetch: ReturnType<typeof vi.fn>, overrides: Record<string, unknown> = {}) =>
+      local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] })
+        .ask({ baseUrl: "http://127.0.0.1:11434", model: "qwen3-vl:4b", document: doc,
+          messages: [{ role: "user", content: "Mark this." }], ...overrides }, () => {});
+    for (const [status, detail, code] of [[401, "unauthorized", "PROVIDER_AUTH"], [404, "model 'qwen3-vl:4b' not found", "MODEL_NOT_FOUND"],
+      [503, "busy", "PROVIDER_UNAVAILABLE"], [500, "failed", "PROVIDER_TRANSIENT"], [400, "input length exceeds context", "PROVIDER_INPUT_TOO_LARGE"]]) {
+      await expect(ask(vi.fn(async () => new Response(detail, { status })))).rejects.toMatchObject({ code });
+    }
+    await expect(ask(vi.fn(async () => { throw new TypeError("fetch failed"); }))).rejects.toMatchObject({ code: "LOCAL_TRANSIENT" });
+    const truncated = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ message: { content: "{\"score\":" }, done: false })}\n${JSON.stringify({ done: true, done_reason: "length" })}\n`));
+        controller.close();
+      },
+    }));
+    await expect(ask(vi.fn(async () => truncated))).rejects.toMatchObject({ code: "MODEL_UNREADABLE" });
+  });
+
+  it("keeps output-limit failures identifiable as unreadable models", () => {
+    const error = prompt.outputLimitError("Provider", new Error("The model reached its output limit."));
+    expect(error.code).toBe("MODEL_UNREADABLE");
+  });
+});

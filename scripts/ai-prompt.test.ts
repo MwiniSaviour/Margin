@@ -129,6 +129,25 @@ describe("answer instructions", () => {
       expect(compact.length).toBeLessThan(full.length / 2);
     }
   });
+
+  it("accepts worked-diagram responses and overrides the words-only and no-tags rules", () => {
+    const format = { kind: "diagram" };
+    expect(isResponseFormat(format)).toBe(true);
+    expect(validResponseFormat(format)).toBe(true);
+    expect(isResponseFormat({ kind: "diagram", count: 1 })).toBe(false);
+    const request = chatRequest(
+      "m",
+      { ...doc, responseFormat: format },
+      [turn],
+      ["data:image/jpeg;base64,abc"],
+    );
+    expect(request.instructions).toMatch(/ignore.*words.only.*no.tags|words.only.*no.tags/i);
+    expect(request.instructions).toMatch(/one standalone <svg/i);
+    expect(request.instructions).toMatch(/INSUFFICIENT/);
+    expect(request.instructions).toMatch(/source page image is attached/i);
+    expect(request.instructions).not.toMatch(/only the selected region of a page/i);
+    expect(request.max_tokens).toBeGreaterThan(4096);
+  });
 });
 
 describe("output budgets", () => {

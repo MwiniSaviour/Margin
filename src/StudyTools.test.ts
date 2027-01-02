@@ -579,6 +579,15 @@ const settle = async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   }
 };
+const reopenStudyTools = async (docId: string, options: Parameters<typeof mounting>[1] = {}) => {
+  act(() => root.unmount());
+  container.remove();
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await mounting(null, { docId, persist: true, ...options });
+  await settle();
+};
 
 describe("quiz hints", () => {
   it("masks the answer from a written clue", () => {
@@ -2916,6 +2925,188 @@ describe("incremental exam scoring", () => {
     expect(saved.quizHistory[0]).toMatchObject({ correct: 0, total: 50 });
     expect(saved.paper?.questions[0].marks).toBe(20);
     expect(saved.paper?.totalMarks).toBe(20);
+  });
+
+  it("retaking a quiz updates the same attempt and activity instead of adding another result", async () => {
+    const docId = "doc-retake-quiz";
+    const paper: ExamPaper = { ...paperFor([mcq]), id: "paper-retake-quiz", title: "Practice quiz" };
+    await mounting({ tab: "quiz", id: 1 }, { docId, persist: true, paper });
+    await settle();
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("End"));
+    await settle();
+    const first = await getDocumentStudy(docId);
+    expect(first.quizHistory).toHaveLength(1);
+    expect(first.quizHistory[0]).toMatchObject({ correct: 1, total: 1 });
+    expect(first.quizAttempts).toBe(1);
+    const attemptId = first.quizHistory[0].id;
+
+    await click(button("Retake"));
+    await settle();
+    await click(button("Beta"));
+    await click(button("End"));
+    await settle();
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0]).toMatchObject({ id: attemptId, correct: 0, total: 1 });
+    expect(saved.quizAttempts).toBe(1);
+    expect(saved.activeTest).toBeNull();
+    expect(container.querySelector(".test-achievement .ach-marks strong")?.textContent).toBe("0/1");
+    const activities = (await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "quiz");
+    expect(activities).toHaveLength(1);
+    expect(activities[0]).toMatchObject({ attemptId, correct: 0, total: 1 });
+  });
+
+  it("revisiting and starting a completed examination updates its older result", async () => {
+    const docId = "doc-revisit-exam";
+    const paper = examPaperFor([mcq]);
+    await seedReviewedAttempt(docId, attempt({
+      id: "revisit-exam", mode: "exam", examType: "standard", paperId: paper.id,
+      questions: [mcq], answers: [1], correct: 0, total: 1, completedAt: 10,
+    }));
+    await mounting(null, { docId, persist: true });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(button("Start examination"));
+    await settle();
+    await click(button("Alpha"));
+    await click(button("End"));
+    await settle();
+
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0]).toMatchObject({ id: "revisit-exam", correct: 1, total: 1 });
+    expect(saved.quizAttempts).toBe(1);
+    const activities = (await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam");
+    expect(activities).toHaveLength(1);
+    expect(activities[0]).toMatchObject({ attemptId: "revisit-exam", correct: 1, total: 1 });
+  });
+
+  it("records a separate result and activity for a newly generated paper", async () => {
+    const docId = "doc-new-generated-paper";
+    const paperA: ExamPaper = { ...paperFor([mcq]), id: "paper-new-a", title: "Practice quiz A" };
+    const newQuestion = { ...mcq, id: "question-new-paper", prompt: "Which term is named in the new paper?" };
+    const paperB: ExamPaper = { ...paperFor([newQuestion]), id: "paper-new-b", title: "Practice quiz B" };
+    const generate = vi.fn()
+      .mockResolvedValueOnce(paperA)
+      .mockResolvedValueOnce(paperB);
+    await mounting({ tab: "quiz", id: 1 }, { docId, persist: true, generate });
+    await settle();
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("End"));
+    await settle();
+    const first = await getDocumentStudy(docId);
+    expect(first.quizHistory).toHaveLength(1);
+    expect(first.quizHistory[0]).toMatchObject({ paperId: paperA.id, correct: 1, total: 1 });
+    const firstId = first.quizHistory[0].id;
+
+    await click(button("Make a new quiz"));
+    await settle();
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("End"));
+    await settle();
+    const saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory).toHaveLength(2);
+    expect(new Set(saved.quizHistory.map(item => item.id)).size).toBe(2);
+    expect(saved.quizHistory.find(item => item.id === firstId)).toMatchObject({ paperId: paperA.id, correct: 1, total: 1 });
+    expect(saved.quizHistory.find(item => item.paperId === paperB.id)).toMatchObject({ correct: 1, total: 1 });
+    expect(saved.quizAttempts).toBe(2);
+    const activities = (await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "quiz");
+    expect(activities).toHaveLength(2);
+  });
+
+  it("retaking a completed examination updates the same attempt through pending marking", async () => {
+    const docId = "doc-retake-exam-pending";
+    const question = { ...essay, id: "retake-essay", prompt: "Explain the retake clearly." };
+    const paper = examPaperFor([question]);
+    const outcomes: ReturnType<typeof deferred<TestScoreOutcome>>[] = [];
+    const onScoreItem = vi.fn((_request: TestScoreRequest) => {
+      const outcome = deferred<TestScoreOutcome>();
+      outcomes.push(outcome);
+      return outcome.promise;
+    });
+    await startExam(paper, { docId, persist: true, onScoreItem });
+    await typeInto(container.querySelector("textarea")!, "First answer.");
+    await click(button("Finish examination"));
+    await settle();
+    expect(outcomes).toHaveLength(1);
+    let pendingState = await getDocumentStudy(docId);
+    expect(pendingState.quizHistory).toHaveLength(1);
+    expect(pendingState.quizAttempts).toBe(0);
+    const attemptId = pendingState.quizHistory[0].id;
+    await act(async () => {
+      outcomes[0].resolve({ ok: true, score: scoreFor(question, 8) });
+    });
+    await settle();
+    await settle();
+    let saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0]).toMatchObject({ id: attemptId, correct: 8, total: 50 });
+    expect(saved.quizAttempts).toBe(1);
+    let activities = (await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam");
+    expect(activities).toHaveLength(1);
+    expect(activities[0]).toMatchObject({ attemptId, correct: 8, total: 50 });
+
+    await click(button("Retake"));
+    await settle();
+    await typeInto(container.querySelector("textarea")!, "Second answer.");
+    await click(button("Finish examination"));
+    await settle();
+    expect(outcomes).toHaveLength(2);
+    pendingState = await getDocumentStudy(docId);
+    expect(pendingState.quizHistory).toHaveLength(1);
+    expect(pendingState.quizHistory[0]).toMatchObject({ id: attemptId, marking: { pending: [expect.objectContaining({ questionId: question.id })] } });
+    expect(pendingState.quizAttempts).toBe(0);
+    activities = (await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam");
+    expect(activities).toHaveLength(1);
+    expect(activities[0]).toMatchObject({ attemptId, correct: 8, total: 50 });
+
+    await act(async () => {
+      outcomes[1].resolve({ ok: true, score: scoreFor(question, 15) });
+    });
+    await settle();
+    await settle();
+    saved = await getDocumentStudy(docId);
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0]).toMatchObject({ id: attemptId, correct: 15, total: 50 });
+    expect(saved.quizHistory[0].marking).toBeUndefined();
+    expect(saved.quizAttempts).toBe(1);
+    expect(saved.lastAttempt).toMatchObject({ correct: 15, total: 50 });
+    activities = (await getStudyActivities()).filter(activity => activity.docId === docId && activity.kind === "exam");
+    expect(activities).toHaveLength(1);
+    expect(activities[0]).toMatchObject({ attemptId, correct: 15, total: 50 });
+  });
+
+  it("keeps the retake target when an unfinished retake is restored after reload", async () => {
+    const docId = "doc-retake-restore";
+    const paper: ExamPaper = { ...paperFor([mcq]), id: "paper-retake-restore", title: "Practice quiz" };
+    await mounting({ tab: "quiz", id: 1 }, { docId, persist: true, paper });
+    await settle();
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("End"));
+    await settle();
+    const first = await getDocumentStudy(docId);
+    const attemptId = first.quizHistory[0].id;
+
+    await click(button("Retake"));
+    await settle();
+    expect((await getDocumentStudy(docId)).activeTest?.attemptId).toBe(attemptId);
+    await reopenStudyTools(docId);
+    expect(container.textContent).toContain("Which term is named in the passage?");
+    await click(button("Beta"));
+    await click(button("End"));
+    await settle();
+    const saved = await getDocumentStudy(docId);
+    expect(saved.activeTest).toBeNull();
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0]).toMatchObject({ id: attemptId, correct: 0, total: 1 });
+    expect(saved.quizAttempts).toBe(1);
   });
 });
 

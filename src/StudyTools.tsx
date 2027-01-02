@@ -43,6 +43,7 @@ import {
 } from "./examSchema";
 import {
   appendQuizAttempt,
+  attemptSeriesKey,
   buildFlashcards,
   buildSectionSummary,
   buildSummarySections,
@@ -935,13 +936,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const diagramJobsRef = useRef<Map<string, DiagramJob>>(new Map());
   const diagramActiveRef = useRef<DiagramJob | null>(null);
   const openExplainKeyRef = useRef<string | null>(openExplainKey);
-  const activityRecordedRef = useRef(new Set<string>());
+  const activityRecordedRef = useRef(new Map<string, TestAttempt>());
   const onScoreItemRef = useRef(onScoreItem);
   const onGenerateReferenceDiagramRef = useRef(onGenerateReferenceDiagram);
   const resolveScoreRoutesRef = useRef(resolveScoreRoutes);
   const mountedRef = useRef(true);
   const runningQuestionsRef = useRef(runningQuestions);
   const runningPaperIdRef = useRef(runningPaperId);
+  const runningAttemptIdRef = useRef<string | undefined>(undefined);
   const modeRef = useRef(mode);
   const examTypeRef = useRef(examType);
   timerPausedRef.current = timerEndAt === null;
@@ -1018,6 +1020,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setImageAnswer(null);
     setRunningQuestions([]);
     setRunningPaperId(undefined);
+    runningAttemptIdRef.current = undefined;
     setConfirmCancel(false);
     setTimerEndAt(null);
     setTimerRemainingMs(0);
@@ -1175,6 +1178,17 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     return () => { active = false; };
   }, [docId, reviewAttempt, study?.quizHistory.length]);
 
+  const existingAttemptIdFor = (
+    nextQuestions: (StudyQuestion | ExamQuestion)[],
+    paperId: string | undefined,
+    modeValue: TestMode,
+    examTypeValue: ExamType,
+  ) => {
+    const series = attemptSeriesKey({ id: "", paperId, mode: modeValue, examType: examTypeValue, questions: nextQuestions });
+    if (series.startsWith("attempt:")) return undefined;
+    return studyRef.current?.quizHistory.find(item => attemptSeriesKey(item) === series)?.id;
+  };
+
   const restoreActiveTest = (session: ActiveTestSession) => {
     cancelScoring();
     const now = Date.now();
@@ -1189,6 +1203,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     runningTestRef.current = true;
     runningQuestionsRef.current = restoredQuestions;
     runningPaperIdRef.current = session.paperId;
+    runningAttemptIdRef.current = session.attemptId ?? existingAttemptIdFor(
+      restoredQuestions, session.paperId, session.mode, session.examType,
+    );
     modeRef.current = session.mode;
     examTypeRef.current = session.examType;
     setMode(session.mode);
@@ -1235,9 +1252,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   const activeSession = (
     now: number,
-    overrides: Partial<Pick<ActiveTestSession, "mode" | "examType" | "questions" | "answers" | "questionIndex" | "paperId" | "timer">> = {},
+    overrides: Partial<Pick<ActiveTestSession, "mode" | "examType" | "questions" | "answers" | "questionIndex" | "paperId" | "attemptId" | "timer">> = {},
   ): ActiveTestSession => {
     const paperId = "paperId" in overrides ? overrides.paperId : runningPaperId;
+    const attemptId = "attemptId" in overrides ? overrides.attemptId : runningAttemptIdRef.current;
     return {
       version: 1,
       mode: overrides.mode ?? mode,
@@ -1246,6 +1264,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       answers: overrides.answers ?? answers,
       questionIndex: overrides.questionIndex ?? questionIndex,
       ...(paperId ? { paperId } : {}),
+      ...(attemptId ? { attemptId } : {}),
       timer: overrides.timer ?? timerSnapshot(now),
     };
   };
@@ -1364,13 +1383,15 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   });
 
   const recordAttemptActivity = (finished: TestAttempt) => {
-    if (!persist || activityRecordedRef.current.has(finished.id)) return;
-    activityRecordedRef.current.add(finished.id);
+    if (!persist || activityRecordedRef.current.get(finished.id) === finished) return;
+    activityRecordedRef.current.set(finished.id, finished);
     void recordStudyActivity({
       kind: finished.mode === "exam" ? "exam" : "quiz",
       mode: finished.mode,
       examType: finished.examType,
       docId,
+      attemptId: finished.id,
+      ...(finished.paperId ? { paperId: finished.paperId } : {}),
       at: finished.completedAt,
       durationMs: finished.durationMs,
       correct: finished.correct,
@@ -2069,7 +2090,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (generationRequest.tab === "exam") void generateTest({ mode: "exam", examType: generationRequest.examType ?? "standard", count: generationRequest.count ?? quizLimit, pages: generationRequest.pages ?? selectedPages });
   }, [generationRequest?.id]);
 
-  const startTest = (nextQuestions = questions, paperId = activePaper?.id) => {
+  const startTest = (nextQuestions = questions, paperId = activePaper?.id, targetAttemptId?: string) => {
     if (!nextQuestions.length) return;
     cancelScoring();
     const canonicalQuestions = nextQuestions.map(question => isExamQuestion(question)
@@ -2080,6 +2101,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     testTimer.current = createActiveTimer(now);
     runningQuestionsRef.current = canonicalQuestions;
     runningPaperIdRef.current = paperId;
+    runningAttemptIdRef.current = targetAttemptId ?? existingAttemptIdFor(
+      canonicalQuestions, paperId, modeRef.current, examTypeRef.current,
+    );
     setRunningQuestions(canonicalQuestions);
     setRunningPaperId(paperId);
     setAnswers([]);
@@ -2167,7 +2191,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     scoreTokenRef.current += 1;
     for (const job of previous.values()) job.controller?.abort();
     scorePumpRef.current = false;
-    const attemptId = crypto.randomUUID();
+    const attemptId = runningAttemptIdRef.current ?? crypto.randomUUID();
     const pendingJobs = new Map<number, ScoreJob>();
     const pendingMarks: PendingMark[] = [];
     const scoreResults: ScoreResult[] = [];
@@ -2249,6 +2273,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     }
     finishingRef.current = false;
     runningTestRef.current = false;
+    runningAttemptIdRef.current = undefined;
     storeReviewAttempt(attempt);
     scoreJobsRef.current = pendingJobs;
     if (mountedRef.current) {
@@ -2377,7 +2402,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     });
   };
 
-  const retakeAttempt = (attempt: TestAttempt) => startTest(attempt.questions, attempt.paperId);
+  const retakeAttempt = (attempt: TestAttempt) => startTest(attempt.questions, attempt.paperId, attempt.id);
 
   const reveal = (page: number, text: string) => {
     onGoToPage(page);

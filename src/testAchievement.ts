@@ -1,6 +1,8 @@
 import type { IconName } from "./icons";
 import { resolvedMcqCorrectIndex, type ExamQuestion, type TestMode } from "./examSchema";
-import type { DocumentStudy, StudyQuestion, TestAnswerValue, TestAttempt } from "./study";
+import { attemptSeriesKey, type DocumentStudy, type StudyQuestion, type TestAnswerValue, type TestAttempt } from "./study";
+
+export { attemptSeriesKey };
 
 export type AchievementTier = "platinum" | "gold" | "silver" | "bronze" | "steel" | "slate";
 
@@ -136,22 +138,6 @@ export function achievementFor(attempt: TestAttempt): TestAchievement {
     kindLabel: (attempt.mode as TestMode) === "exam" ? "Exam accomplishment" : "Quiz accomplishment",
     metrics,
   };
-}
-
-/** Groups a retake of the same test together so only its latest result counts. */
-export function attemptSeriesKey(attempt: Pick<TestAttempt, "id" | "paperId" | "mode" | "examType" | "questions">): string {
-  const paperId = typeof attempt.paperId === "string" ? attempt.paperId.trim() : "";
-  if (paperId) return `paper:${paperId}`;
-  const questions = Array.isArray(attempt.questions) ? attempt.questions : [];
-  const ids = questions
-    .map(question => question && typeof question.id === "string" ? question.id : "")
-    .filter(Boolean);
-  if (ids.length) {
-    const mode = attempt.mode || "quiz";
-    const examType = attempt.examType || "basic";
-    return `questions:${mode}:${examType}:${JSON.stringify([...ids].sort())}`;
-  }
-  return `attempt:${typeof attempt.id === "string" && attempt.id ? attempt.id : "unknown"}`;
 }
 
 /** Latest result per test series (paper or legacy question set), regardless of age. */

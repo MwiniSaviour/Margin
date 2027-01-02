@@ -176,6 +176,8 @@ export interface ActiveTestSession {
   answers: TestAnswerValue[];
   questionIndex: number;
   paperId?: string;
+  /** Completed attempt that a retake or revisit updates, when one exists. */
+  attemptId?: string;
   timer: ActiveTestTimer;
 }
 
@@ -224,6 +226,10 @@ export interface StudyActivity {
   examType?: ExamType;
   criterionScores?: CriterionScore[];
   imageScoringCount?: number;
+  /** Links a test activity to the history entry it represents. */
+  attemptId?: string;
+  /** Links a test activity to its paper so retakes replace the same score. */
+  paperId?: string;
 }
 
 export interface ExamTypeInsight {
@@ -272,9 +278,18 @@ export async function getStudyActivities(): Promise<StudyActivity[]> {
 
 export async function recordStudyActivity(activity: Omit<StudyActivity, "id">) {
   const event: StudyActivity = { ...activity, id: crypto.randomUUID() };
+  const replaces = (existing: StudyActivity) => {
+    if (existing.docId !== event.docId) return false;
+    if (event.attemptId && existing.attemptId === event.attemptId) return true;
+    return !!event.paperId && existing.paperId === event.paperId &&
+      existing.kind === event.kind && existing.mode === event.mode && existing.examType === event.examType;
+  };
   await updateStudyRecord<StudyActivityLog>("analytics", current => ({
     id: "analytics",
-    events: [...(Array.isArray(current?.events) ? current.events.filter(isStudyActivity) : []), event].slice(-2000),
+    events: [
+      ...(Array.isArray(current?.events) ? current.events.filter(isStudyActivity).filter(existing => !replaces(existing)) : []),
+      event,
+    ].slice(-2000),
   }));
   const channel = new BroadcastChannel("margin:study-changed");
   channel.postMessage({ analytics: true });
@@ -521,6 +536,7 @@ function isActiveTestSession(value: unknown): value is ActiveTestSession {
     if (!isTestAnswerValue(session.answers[index])) return false;
   }
   if (session.paperId !== undefined && typeof session.paperId !== "string") return false;
+  if (session.attemptId !== undefined && (typeof session.attemptId !== "string" || !session.attemptId.trim())) return false;
   if (!timer || typeof timer !== "object") return false;
   return Number.isFinite(timer.remainingMs) && timer.remainingMs >= 0 && timer.remainingMs <= 86_400_000 &&
     (timer.endAt === null || Number.isFinite(timer.endAt)) &&
@@ -729,18 +745,39 @@ export function saveReferenceDiagram(
   return changed ? { ...study, quizHistory } : study;
 }
 
+/** Groups a retake of the same test together so it updates one result. */
+export function attemptSeriesKey(attempt: Pick<TestAttempt, "id" | "paperId" | "mode" | "examType" | "questions">): string {
+  const paperId = typeof attempt.paperId === "string" ? attempt.paperId.trim() : "";
+  if (paperId) return `paper:${paperId}`;
+  const questions = Array.isArray(attempt.questions) ? attempt.questions : [];
+  const ids = questions
+    .map(question => question && typeof question.id === "string" ? question.id : "")
+    .filter(Boolean);
+  if (ids.length) {
+    const mode = attempt.mode || "quiz";
+    const examType = attempt.examType || "basic";
+    return `questions:${mode}:${examType}:${JSON.stringify([...ids].sort())}`;
+  }
+  return `attempt:${typeof attempt.id === "string" && attempt.id ? attempt.id : "unknown"}`;
+}
+
 export function appendQuizAttempt(study: DocumentStudy, attempt: TestAttempt | QuizAttemptRecord, limit = 20): DocumentStudy {
   const normalized = normalizeTestAttempt(attempt);
-  const existing = study.quizHistory.find(item => item.id === normalized.id);
+  const seriesKey = attemptSeriesKey(normalized);
+  const replaced = study.quizHistory.filter(item => item.id === normalized.id || attemptSeriesKey(item) === seriesKey);
+  const existing = replaced.find(item => item.id === normalized.id) ?? replaced[0];
   const tagged = existing ? preserveReferenceDiagrams(normalized, existing) : normalized;
-  const history = normalizeQuizHistory([tagged, ...study.quizHistory.filter(item => item.id !== tagged.id)], limit);
+  const remaining = study.quizHistory.filter(item => item.id !== normalized.id && attemptSeriesKey(item) !== seriesKey);
+  const history = normalizeQuizHistory([tagged, ...remaining], limit);
+  const replacedCompleted = replaced.filter(item => !item.marking).length;
+  const quizAttempts = Math.max(0, study.quizAttempts - replacedCompleted);
   if (tagged.marking) {
-    return { ...study, quizHistory: history };
+    return { ...study, quizAttempts, quizHistory: history };
   }
   return {
     ...study,
     lastAttempt: { correct: tagged.correct, total: tagged.total, completedAt: tagged.completedAt },
-    quizAttempts: study.quizAttempts + 1,
+    quizAttempts: quizAttempts + 1,
     quizHistory: history,
   };
 }
@@ -928,7 +965,9 @@ function isStudyActivity(value: unknown): value is StudyActivity {
     (activity.mode === undefined || isTestMode(activity.mode)) &&
     (activity.examType === undefined || isExamType(activity.examType)) &&
     (activity.criterionScores === undefined || Array.isArray(activity.criterionScores) && activity.criterionScores.every(isCriterionScore)) &&
-    (activity.imageScoringCount === undefined || Number.isFinite(activity.imageScoringCount));
+    (activity.imageScoringCount === undefined || Number.isFinite(activity.imageScoringCount)) &&
+    (activity.attemptId === undefined || typeof activity.attemptId === "string" && activity.attemptId.trim().length > 0) &&
+    (activity.paperId === undefined || typeof activity.paperId === "string");
 }
 
 interface SourceSentence {

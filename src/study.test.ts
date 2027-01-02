@@ -9,9 +9,11 @@ import {
   documentReadingPace,
   emptyDocumentStudy,
   getDocumentStudy,
+  getStudyActivities,
   normalizeCourseUrl,
   normalizeTestAttempt,
   preserveReferenceDiagrams,
+  recordStudyActivity,
   saveReferenceDiagram,
   studyInsights,
   updateDocumentStudy,
@@ -181,6 +183,104 @@ describe("study material generation", () => {
     expect(study.lastAttempt).toMatchObject({ correct: 7, total: 10 });
     expect(study.quizHistory).toHaveLength(1);
     expect(study.quizHistory[0].marking).toBeUndefined();
+  });
+
+  it("updates a completed attempt in place and keeps the completed count balanced through a retake", () => {
+    const question = {
+      id: "q-retake", kind: "theory" as const, prompt: "Explain retake marking.", page: 1, marks: 20,
+      section: "theory" as const, rubricId: "theory-short" as const, source: "Source text", explanation: "Explanation",
+    };
+    const completed = normalizeTestAttempt({
+      id: "retake-target", mode: "exam", examType: "standard", paperId: "paper-retake",
+      questions: [question], answers: ["First answer"], correct: 4, total: 20, completedAt: 100, durationMs: 1000,
+      criterionScores: [], scoreResults: [], sectionScores: {}, modelAssisted: false, imageScoringCount: 0,
+    });
+    let study = appendQuizAttempt(emptyDocumentStudy("doc-retake-update"), completed);
+    expect(study.quizAttempts).toBe(1);
+
+    study = appendQuizAttempt(study, { ...completed, correct: 12, completedAt: 200, durationMs: 2000 });
+    expect(study.quizHistory).toHaveLength(1);
+    expect(study.quizHistory[0]).toMatchObject({ id: "retake-target", correct: 12, total: 20 });
+    expect(study.quizAttempts).toBe(1);
+    expect(study.lastAttempt).toMatchObject({ correct: 12, total: 20 });
+
+    study = appendQuizAttempt(study, {
+      ...completed,
+      answers: ["Second answer"],
+      completedAt: 300,
+      marking: { pending: [{ questionId: "q-retake", automaticRequests: 0, next: "auto" as const }] },
+    });
+    expect(study.quizHistory).toHaveLength(1);
+    expect(study.quizHistory[0]).toMatchObject({
+      id: "retake-target", answers: ["Second answer"],
+      marking: { pending: [{ questionId: "q-retake", automaticRequests: 0, next: "auto" }] },
+    });
+    expect(study.quizAttempts).toBe(0);
+    expect(study.lastAttempt).toMatchObject({ correct: 12, total: 20 });
+
+    study = appendQuizAttempt(study, {
+      ...completed, answers: ["Second answer"], correct: 15, completedAt: 400, durationMs: 2500,
+    });
+    expect(study.quizHistory).toHaveLength(1);
+    expect(study.quizHistory[0]).toMatchObject({ id: "retake-target", correct: 15, total: 20 });
+    expect(study.quizHistory[0].marking).toBeUndefined();
+    expect(study.quizAttempts).toBe(1);
+    expect(study.lastAttempt).toMatchObject({ correct: 15, total: 20 });
+  });
+
+  it("collapses legacy duplicate attempts for the same paper when a retake is saved", () => {
+    const question = {
+      id: "q-duplicate", kind: "theory" as const, prompt: "Explain duplicate repairs.", page: 1, marks: 20,
+      section: "theory" as const, rubricId: "theory-short" as const, source: "Source text", explanation: "Explanation",
+    };
+    const older = normalizeTestAttempt({
+      id: "older-duplicate", mode: "exam", examType: "standard", paperId: "paper-duplicate",
+      questions: [question], answers: ["Older answer"], correct: 4, total: 20, completedAt: 100, durationMs: 1000,
+      criterionScores: [], scoreResults: [], sectionScores: {}, modelAssisted: false, imageScoringCount: 0,
+    });
+    const newer = normalizeTestAttempt({
+      ...older, id: "newer-duplicate", answers: ["Newer answer"], correct: 8, completedAt: 200,
+    });
+    const legacy = {
+      ...emptyDocumentStudy("doc-duplicate-repair"),
+      quizHistory: [newer, older],
+      quizAttempts: 2,
+      lastAttempt: { correct: 8, total: 20, completedAt: 200 },
+    };
+    const updated = appendQuizAttempt(legacy, { ...older, correct: 15, completedAt: 300 });
+
+    expect(updated.quizHistory).toHaveLength(1);
+    expect(updated.quizHistory[0]).toMatchObject({ id: "older-duplicate", correct: 15, total: 20 });
+    expect(updated.quizAttempts).toBe(1);
+    expect(updated.lastAttempt).toMatchObject({ correct: 15, total: 20 });
+  });
+
+  it("replaces saved activity for the same attempt instead of counting a retake twice", async () => {
+    const docId = "doc-activity-retake";
+    await recordStudyActivity({
+      kind: "quiz", docId, attemptId: "activity-attempt", paperId: "paper-activity",
+      at: 1_000, durationMs: 1_000, correct: 0, total: 1, mode: "quiz", examType: "basic",
+    });
+    await recordStudyActivity({
+      kind: "quiz", docId, attemptId: "activity-attempt", paperId: "paper-activity",
+      at: 2_000, durationMs: 2_000, correct: 1, total: 1, mode: "quiz", examType: "basic",
+    });
+    await recordStudyActivity({
+      kind: "quiz", docId, attemptId: "other-attempt", paperId: "paper-other",
+      at: 3_000, durationMs: 3_000, correct: 1, total: 1, mode: "quiz", examType: "basic",
+    });
+
+    const saved = (await getStudyActivities()).filter(event => event.docId === docId);
+    expect(saved).toHaveLength(2);
+    expect(saved.find(event => event.attemptId === "activity-attempt")).toMatchObject({
+      paperId: "paper-activity", correct: 1, total: 1, at: 2_000, durationMs: 2_000,
+    });
+    const { updateStudyRecord } = await import("./recent");
+    await updateStudyRecord<{ id: "analytics"; events: unknown[] }>("analytics", current => ({
+      id: "analytics",
+      events: (Array.isArray(current?.events) ? current.events : []).filter(event =>
+        !event || typeof event !== "object" || (event as { docId?: string }).docId !== docId),
+    }));
   });
 
   it("refuses pending marking that does not match an unanswered question", () => {
@@ -631,6 +731,24 @@ describe("active test sessions", () => {
     expect(loaded.activeTest).toBeNull();
     expect(loaded.lastAttempt).toEqual({ correct: 1, total: 1, completedAt: 10 });
     expect(await getStudyRecord("document:doc-active-legacy")).toEqual(legacy);
+  });
+
+  it("round-trips a retake target and rejects a malformed saved target", async () => {
+    const { getStudyRecord, updateStudyRecord } = await import("./recent");
+    const targeted = { ...activeTest, attemptId: "attempt-retake-target" };
+    await updateDocumentStudy("doc-active-target", current => ({ ...current, activeTest: targeted }));
+    expect((await getDocumentStudy("doc-active-target")).activeTest).toEqual(targeted);
+
+    const docId = "doc-active-bad-target";
+    const broken = {
+      ...emptyDocumentStudy(docId),
+      id: `document:${docId}`,
+      quiz: [{ ...buildQuiz(source)[0] }],
+      activeTest: { ...targeted, attemptId: 42 },
+    };
+    await updateStudyRecord(`document:${docId}`, () => broken as never);
+    await expect(getDocumentStudy(docId)).rejects.toThrow(/test progress/i);
+    expect(await getStudyRecord(`document:${docId}`)).toEqual(broken);
   });
 
   it("preserves a malformed active test and refuses to overwrite it", async () => {

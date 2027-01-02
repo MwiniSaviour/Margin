@@ -196,6 +196,7 @@ interface MarginAi {
       localCompact?: boolean;
       /** Study activity requested by the renderer; removed from the reference text by the prompt builder. */
       responseFormat?:
+        | { kind: "diagram" }
         | { kind: "test" | "fill" | "definitions" | "mindmap" | "puzzle"; count: number }
         | { kind: "exam"; mode: "quiz" | "exam"; examType: "basic" | "standard"; count: number }
         | { kind: "exam-repair"; mode: "quiz" | "exam"; examType: "basic" | "standard"; count: number }

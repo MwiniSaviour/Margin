@@ -18,7 +18,11 @@ import { Modal } from "./Dialogs";
 import { readSetting, writeSetting } from "./preferences";
 import { usePayments } from "./payments/usePayments";
 import { loadPdf } from "./pdf";
-import { StudyTools, type TestGenerationRequest, type TestScoreOutcome, type TestScoreRequest } from "./StudyTools";
+import { StudyTools, type TestGenerationRequest, type TestReferenceDiagramRequest, type TestScoreOutcome, type TestScoreRequest } from "./StudyTools";
+import {
+  diagramImagesFor, referenceDiagramMessages, referenceDiagramRoute, validateReferenceDiagram,
+  type ReferenceDiagramCorrection, type ReferenceDiagramMessage, type ReferenceDiagramOutcome,
+} from "./referenceDiagram";
 import { normalizeScoreFailureCode, type ScoreRoute } from "./scoreRouting";
 import { scoreRoutesFromCatalogs, type ScoreCatalogModel } from "./scoreRouteCatalog";
 import {
@@ -174,6 +178,33 @@ interface ScoreRequest {
   resolve: (outcome: TestScoreOutcome) => void;
 }
 
+interface DiagramRequest {
+  id: string;
+  questionId: string;
+  options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages">;
+  messages: ReferenceDiagramMessage[];
+  resolve: (outcome: DiagramAskOutcome) => void;
+}
+
+type AskDocumentFormat = NonNullable<Parameters<MarginAi["ask"]>[0]["document"]["responseFormat"]>;
+
+export type DiagramAskOutcome =
+  | { ok: true; text: string }
+  | { ok: false; reason: "cancelled" | "error" };
+
+export interface ReferenceDiagramGenerationDeps {
+  askDiagram: (
+    options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages">,
+    messages: ReferenceDiagramMessage[],
+    signal?: AbortSignal,
+  ) => Promise<DiagramAskOutcome>;
+  readDocument: () => Promise<DocText>;
+  renderPage: (page: number, signal?: AbortSignal) => Promise<string>;
+  docName: string;
+  webMode: WebSearchMode;
+  offline: OfflineRuntimeStatus | null;
+}
+
 interface TrackedAsk {
   id: string;
   provider: string;
@@ -251,7 +282,7 @@ export function scoreAskOptions({
   docName: string;
   extracted: Pick<DocText, "truncated" | "recognized">;
   excerpt: string;
-  responseFormat: ReturnType<typeof scoreResponseFormat>;
+  responseFormat: AskDocumentFormat;
   images: readonly string[];
   localRoute: boolean;
   webMode: WebSearchMode;
@@ -279,6 +310,76 @@ export function scoreAskOptions({
     },
     webSearch: { mode: localRoute ? "off" : webMode, query: "" },
   };
+}
+
+export async function generateReferenceDiagram(
+  request: TestReferenceDiagramRequest,
+  deps: ReferenceDiagramGenerationDeps,
+): Promise<ReferenceDiagramOutcome> {
+  const { question, route, signal } = request;
+  if (signal?.aborted) return { ok: false, reason: "cancelled" };
+  if (question.kind !== "drawing") return { ok: false, reason: "unavailable" };
+  if (!referenceDiagramRoute([route]) || !isAskProvider(route.provider)) return { ok: false, reason: "unavailable" };
+  let extracted: DocText;
+  try {
+    extracted = await deps.readDocument();
+  } catch {
+    return signal?.aborted ? { ok: false, reason: "cancelled" } : { ok: false, reason: "error" };
+  }
+  if (signal?.aborted) return { ok: false, reason: "cancelled" };
+  const pageText = pageTextFromDocument(extracted.text, question.page).trim();
+  const sourceExcerpt = pageText || surroundingPageText(extracted.text, question.page).trim();
+  let sourcePage: string | undefined;
+  if (route.imageSupport === "yes") {
+    try {
+      sourcePage = await deps.renderPage(question.page, signal);
+    } catch {
+      if (signal?.aborted) return { ok: false, reason: "cancelled" };
+    }
+  }
+  if (signal?.aborted) return { ok: false, reason: "cancelled" };
+  const images = diagramImagesFor(route, sourcePage);
+  const localRoute = route.mode === "local";
+  let options: Omit<Parameters<MarginAi["ask"]>[0], "id" | "messages">;
+  try {
+    options = scoreAskOptions({
+      route, docName: deps.docName, extracted, excerpt: sourceExcerpt,
+      responseFormat: { kind: "diagram" }, images, localRoute,
+      webMode: deps.webMode, offline: deps.offline,
+    });
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+  const promptInput = { question, sourceExcerpt, hasSourceImage: images.length > 0 };
+  const labelsRequired = resolveLabelsRequired(question);
+  const model = route.label?.trim() || route.model.trim() || route.id;
+  let correction: ReferenceDiagramCorrection | undefined;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted) return { ok: false, reason: "cancelled" };
+    const messages = referenceDiagramMessages(promptInput, correction);
+    let reply: DiagramAskOutcome;
+    try {
+      reply = await deps.askDiagram(options, messages, signal);
+    } catch {
+      return signal?.aborted ? { ok: false, reason: "cancelled" } : { ok: false, reason: "error" };
+    }
+    if (signal?.aborted || (!reply.ok && reply.reason === "cancelled")) return { ok: false, reason: "cancelled" };
+    if (!reply.ok) return { ok: false, reason: "error" };
+    const validation = validateReferenceDiagram(reply.text, { labelsRequired });
+    if (validation.ok) {
+      return {
+        ok: true,
+        diagram: { status: "ready", svg: validation.svg, model, createdAt: Date.now() },
+      };
+    }
+    if (validation.reason === "insufficient") return { ok: false, reason: "insufficient" };
+    if (attempt === 0) {
+      correction = { previous: reply.text, reason: validation.detail };
+      continue;
+    }
+    return { ok: false, reason: "invalid", detail: validation.detail };
+  }
+  return { ok: false, reason: "invalid" };
 }
 
 export function scorePromptFor(request: TestScoreRequest, rubricId: RubricId, sourceExcerpt = ""): string {
@@ -354,6 +455,20 @@ export function finishScoreResponse(
     repairDetail: parsed.error.slice(0, 600),
   });
   return false;
+}
+
+export function finishDiagramResponse(
+  diagramRef: { current: DiagramRequest | null },
+  diagramStreamRef: { current: string },
+  id: string,
+): boolean {
+  const request = diagramRef.current;
+  if (!request || request.id !== id) { diagramStreamRef.current = ""; return false; }
+  const text = diagramStreamRef.current;
+  diagramStreamRef.current = "";
+  diagramRef.current = null;
+  request.resolve({ ok: true, text });
+  return true;
 }
 
 export type ModelLoader = () => Promise<{ ok?: boolean; models?: { id: string }[]; error?: string }>;
@@ -1309,6 +1424,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const examErrorRef = useRef("");
   const scoreRef = useRef<ScoreRequest | null>(null);
   const scoreStreamRef = useRef("");
+  const diagramRef = useRef<DiagramRequest | null>(null);
+  const diagramStreamRef = useRef("");
   const activeGenerationRef = useRef<ActiveExamGeneration | null>(null);
   const visionController = useRef<AbortController | null>(null);
   const visionPages = useRef(new Set<number>());
@@ -1820,6 +1937,59 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     });
   }, [ai, pdf, docId, docName, effectiveWebModeValue, offline, askScore]);
 
+  const askReferenceDiagram = useCallback((request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => {
+    if (!ai || !ready) return Promise.resolve({ ok: false, reason: "unavailable" });
+    const client = ai;
+    return generateReferenceDiagram(request, {
+      askDiagram: (options, messages, signal) => new Promise<DiagramAskOutcome>(resolve => {
+        let settled = false;
+        let id = "";
+        const settle = (outcome: DiagramAskOutcome) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          resolve(outcome);
+        };
+        const askResolve = (outcome: DiagramAskOutcome) => settle(outcome);
+        const onAbort = () => {
+          const current = diagramRef.current;
+          if (current?.resolve === askResolve && current.id === id) {
+            diagramRef.current = null;
+            diagramStreamRef.current = "";
+            void client.cancel(current.id).catch(() => {});
+          }
+          settle({ ok: false, reason: "cancelled" });
+        };
+        if (signal?.aborted) { settle({ ok: false, reason: "cancelled" }); return; }
+        id = crypto.randomUUID();
+        diagramRef.current = { id, questionId: request.question.id, options, messages, resolve: askResolve };
+        diagramStreamRef.current = "";
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          const pending = client.ask({ id, ...options, messages });
+          if (pending && typeof pending.catch === "function") void pending.catch(() => {
+            const current = diagramRef.current;
+            if (current?.resolve === askResolve && current.id === id) {
+              diagramRef.current = null;
+              diagramStreamRef.current = "";
+            }
+            settle({ ok: false, reason: "error" });
+          });
+        } catch {
+          const current = diagramRef.current;
+          if (current?.resolve === askResolve && current.id === id) {
+            diagramRef.current = null;
+            diagramStreamRef.current = "";
+          }
+          settle({ ok: false, reason: "error" });
+        }
+      }),
+      readDocument: () => documentText(pdf),
+      renderPage: (page, signal) => renderPageImage(pdf, page, 1536, signal),
+      docName, webMode: effectiveWebModeValue, offline,
+    });
+  }, [ai, ready, pdf, docName, effectiveWebModeValue, offline]);
+
   const resolveScoreRoutes = (_question: ExamQuestion): ScoreRoute[] => scoreRoutesFromCatalogs({
     mode,
     askProvider,
@@ -1883,6 +2053,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       setBusy(null);
     };
     return ai.onEvent(async (event) => {
+      const diagram = diagramRef.current;
+      if (diagram && diagram.id === event.id) {
+        if (event.type === "delta") { diagramStreamRef.current += event.text ?? ""; return; }
+        if (event.type === "done") { finishDiagramResponse(diagramRef, diagramStreamRef, event.id); return; }
+        if (event.type === "error") {
+          diagramRef.current = null;
+          diagramStreamRef.current = "";
+          diagram.resolve({ ok: false, reason: event.code === "cancelled" ? "cancelled" : "error" });
+          if (event.code === "signed_out") void ai.status().then(setStatus);
+          return;
+        }
+        if (event.type === "notice") return;
+      }
       const score = scoreRef.current;
       if (score && score.id === event.id) {
         if (event.type === "delta") { scoreStreamRef.current += event.text ?? ""; return; }
@@ -1981,6 +2164,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       void ai?.cancel(score.id).catch(() => {});
       score.resolve(localScoreFailure("cancelled"));
     }
+    if (diagramRef.current) {
+      const diagram = diagramRef.current;
+      diagramRef.current = null;
+      diagramStreamRef.current = "";
+      void ai?.cancel(diagram.id).catch(() => {});
+      diagram.resolve({ ok: false, reason: "cancelled" });
+    }
     const id = busyRef.current;
     if (!id) return;
     busyRef.current = null;
@@ -2003,6 +2193,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       scoreStreamRef.current = "";
       void ai?.cancel(score.id).catch(() => {});
       score.resolve(localScoreFailure("cancelled"));
+    }
+    if (diagramRef.current) {
+      const diagram = diagramRef.current;
+      diagramRef.current = null;
+      diagramStreamRef.current = "";
+      void ai?.cancel(diagram.id).catch(() => {});
+      diagram.resolve({ ok: false, reason: "cancelled" });
     }
   }, [docId, ai]);
   const stop = () => {
@@ -3173,7 +3370,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest}
           generationProgress={generationProgress} onGenerateTest={generateTestPaper} onCancelGeneration={cancelTestGeneration}
         onScoreItem={scoreExamItem} resolveScoreRoutes={resolveScoreRoutes}
-        imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
+        onGenerateReferenceDiagram={askReferenceDiagram}
+        imageScoringSupported={imageScoringSupportedFor(mode, askProvider)}
+        referenceDiagramReady={ready && !!ai}
+        onOpenModels={() => setModelDrawer(true)}
+        persist={studyPersist} />
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {
         setConfirmNew(false);

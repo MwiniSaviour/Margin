@@ -5,6 +5,7 @@ import {
   type CriterionScore, type ExamPaper, type ExamQuestion, type ExamType, type ScoreResult, type TestMode,
 } from "./examSchema";
 import { MAX_SCORE_REQUESTS, type ScoreFailureCode } from "./scoreRouting";
+import { normalizeReferenceDiagrams, type ReferenceDiagram } from "./referenceDiagram";
 
 export interface StudyDocument {
   id: string;
@@ -145,6 +146,7 @@ export interface TestAttempt extends QuizAttempt {
   imageScoringCount: number;
   sectionScores: Record<string, { correct: number; total: number }>;
   marking?: AttemptMarking;
+  referenceDiagrams?: Record<string, ReferenceDiagram>;
 }
 
 /** Legacy shape still accepted by `appendQuizAttempt` and by saved quiz history. */
@@ -617,7 +619,11 @@ function parseAttemptMarking(
 }
 
 export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): TestAttempt {
-  const { marking: rawMarking, ...attempt } = value as TestAttempt & { marking?: unknown };
+  const {
+    marking: rawMarking,
+    referenceDiagrams: rawReferenceDiagrams,
+    ...attempt
+  } = value as TestAttempt & { marking?: unknown; referenceDiagrams?: unknown };
   const questions = Array.isArray(attempt.questions) ? attempt.questions : [];
   const answers = Array.isArray(attempt.answers) ? attempt.answers.filter(isTestAnswerValue) : [];
   const scoreResults = Array.isArray(attempt.scoreResults) ? attempt.scoreResults.filter(isScoreResult) : [];
@@ -626,6 +632,7 @@ export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): Te
       [question.id] : []),
   );
   const marking = parseAttemptMarking(rawMarking, questionIds, new Set(scoreResults.map(result => result.questionId)));
+  const referenceDiagrams = normalizeReferenceDiagrams(rawReferenceDiagrams, questionIds);
   return {
     ...attempt,
     id: typeof attempt.id === "string" && attempt.id ? attempt.id : crypto.randomUUID(),
@@ -646,6 +653,7 @@ export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): Te
     sectionScores: attempt.sectionScores && typeof attempt.sectionScores === "object" ?
       attempt.sectionScores : {},
     ...(marking ? { marking } : {}),
+    ...(referenceDiagrams ? { referenceDiagrams } : {}),
   };
 }
 
@@ -676,8 +684,55 @@ function isExamPaperValue(value: unknown): value is ExamPaper {
       typeof question.prompt === "string" && Number.isFinite(question.page) && Number.isFinite(question.marks));
 }
 
+function attemptQuestionIds(attempt: TestAttempt): Set<string> {
+  return new Set(attempt.questions.flatMap(question =>
+    question && typeof question === "object" && typeof question.id === "string" ? [question.id] : []));
+}
+
+/** Keeps diagram entries saved against the latest stored attempt when a mark update carries a stale copy. */
+export function preserveReferenceDiagrams(updated: TestAttempt, stored: TestAttempt | undefined): TestAttempt {
+  const questionIds = attemptQuestionIds(updated);
+  const fromUpdated = normalizeReferenceDiagrams(updated.referenceDiagrams, questionIds);
+  const fromStored = stored ? normalizeReferenceDiagrams(stored.referenceDiagrams, questionIds) : undefined;
+  const merged = { ...fromUpdated, ...fromStored };
+  if (!Object.keys(merged).length) {
+    if (updated.referenceDiagrams === undefined) return updated;
+    const { referenceDiagrams: _discarded, ...rest } = updated;
+    return rest;
+  }
+  return { ...updated, referenceDiagrams: merged };
+}
+
+export function withReferenceDiagram(attempt: TestAttempt, questionId: string, diagram: ReferenceDiagram): TestAttempt {
+  if (!attemptQuestionIds(attempt).has(questionId)) return attempt;
+  const entry = normalizeReferenceDiagrams({ [questionId]: diagram }, new Set([questionId]));
+  if (!entry) return attempt;
+  const current = normalizeReferenceDiagrams(attempt.referenceDiagrams, attemptQuestionIds(attempt)) ?? {};
+  return { ...attempt, referenceDiagrams: { ...current, ...entry } };
+}
+
+/** Updates one diagram entry on the latest stored attempt, leaving every other attempt field alone. */
+export function saveReferenceDiagram(
+  study: DocumentStudy,
+  attemptId: string,
+  questionId: string,
+  diagram: ReferenceDiagram,
+): DocumentStudy {
+  let changed = false;
+  const quizHistory = study.quizHistory.map(item => {
+    if (item.id !== attemptId) return item;
+    const next = withReferenceDiagram(item, questionId, diagram);
+    if (next === item) return item;
+    changed = true;
+    return next;
+  });
+  return changed ? { ...study, quizHistory } : study;
+}
+
 export function appendQuizAttempt(study: DocumentStudy, attempt: TestAttempt | QuizAttemptRecord, limit = 20): DocumentStudy {
-  const tagged = normalizeTestAttempt(attempt);
+  const normalized = normalizeTestAttempt(attempt);
+  const existing = study.quizHistory.find(item => item.id === normalized.id);
+  const tagged = existing ? preserveReferenceDiagrams(normalized, existing) : normalized;
   const history = normalizeQuizHistory([tagged, ...study.quizHistory.filter(item => item.id !== tagged.id)], limit);
   if (tagged.marking) {
     return { ...study, quizHistory: history };

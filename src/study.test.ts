@@ -11,10 +11,13 @@ import {
   getDocumentStudy,
   normalizeCourseUrl,
   normalizeTestAttempt,
+  preserveReferenceDiagrams,
+  saveReferenceDiagram,
   studyInsights,
   updateDocumentStudy,
   type TestAttempt,
 } from "./study";
+import type { ReferenceDiagram } from "./referenceDiagram";
 
 const source = [
   "[Page 12]",
@@ -482,6 +485,97 @@ describe("test attempts", () => {
     expect(insights.examByType.standard.accuracy).toBe(70);
     expect(insights.criterionAverages["coem-content"]).toMatchObject({ average: 70, max: 10, samples: 2 });
     expect(insights.imageScoringCount).toBe(1);
+  });
+});
+
+describe("reference diagrams", () => {
+  const drawingQuestion = (id: string) => ({
+    id, kind: "drawing" as const, prompt: "Draw and label the diagram.", page: 1, marks: 5,
+    section: "theory" as const, source: "Source text", explanation: "Explanation",
+  });
+  const ready: ReferenceDiagram = {
+    status: "ready",
+    svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>',
+    model: "Test model",
+    createdAt: 100,
+  };
+  const failed: ReferenceDiagram = { status: "failed", reason: "invalid", createdAt: 200 };
+  const pendingAttempt = (): TestAttempt => ({
+    id: "attempt-diagram", mode: "exam", examType: "standard",
+    questions: [drawingQuestion("q-one"), drawingQuestion("q-two")],
+    answers: ["First drawing", "Second drawing"], correct: 0, total: 10, completedAt: 10, durationMs: 1000,
+    criterionScores: [], scoreResults: [], modelAssisted: false, imageScoringCount: 0, sectionScores: {},
+    marking: { pending: [{ questionId: "q-one", automaticRequests: 1, next: "auto" }] },
+    referenceDiagrams: { "q-one": ready },
+  });
+
+  it("normalizes diagram entries additively and drops invalid or unknown entries", () => {
+    const legacy = normalizeTestAttempt({
+      id: "legacy-no-diagrams", questions: [], answers: [], correct: 0, total: 0, completedAt: 1, durationMs: 1,
+    });
+    expect(legacy.referenceDiagrams).toBeUndefined();
+
+    const attempt = normalizeTestAttempt({
+      ...pendingAttempt(),
+      referenceDiagrams: {
+        "q-one": ready,
+        "q-two": failed,
+        "q-unknown": { ...ready, createdAt: 300 },
+        "q-bad-ready": { status: "ready", svg: " ", model: "Model", createdAt: 1 },
+        "q-bad-failed": { status: "failed", reason: "provider", createdAt: 1 },
+        "q-bad-time": { status: "failed", reason: "error", createdAt: -1 },
+      } as never,
+    });
+    expect(attempt.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(attempt.marking?.pending).toHaveLength(1);
+  });
+
+  it("round-trips diagrams and merges a new entry without changing marks or marking state", async () => {
+    const id = "doc-diagram-merge";
+    await updateDocumentStudy(id, current => appendQuizAttempt(current, pendingAttempt()));
+    const saved = await updateDocumentStudy(id, current => saveReferenceDiagram(current, "attempt-diagram", "q-two", failed));
+    const stored = saved.quizHistory[0];
+    expect(stored.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(stored.marking).toEqual(pendingAttempt().marking);
+    expect(stored.scoreResults).toEqual([]);
+    expect(stored.answers).toEqual(["First drawing", "Second drawing"]);
+    expect(stored.correct).toBe(0);
+    expect(stored.total).toBe(10);
+    expect(stored.completedAt).toBe(10);
+    expect(stored.durationMs).toBe(1000);
+
+    const loaded = (await getDocumentStudy(id)).quizHistory[0];
+    expect(loaded.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(loaded.marking).toEqual(pendingAttempt().marking);
+  });
+
+  it("ignores diagram saves for a missing attempt, foreign question, or invalid entry", () => {
+    const study = appendQuizAttempt(emptyDocumentStudy("doc-diagram-noop"), pendingAttempt());
+    expect(saveReferenceDiagram(study, "missing-attempt", "q-one", failed)).toBe(study);
+    expect(saveReferenceDiagram(study, "attempt-diagram", "q-foreign", failed)).toBe(study);
+    expect(saveReferenceDiagram(study, "attempt-diagram", "q-two", { status: "ready" } as never)).toBe(study);
+  });
+
+  it("preserves stored diagrams when a pending attempt completes with a mark", () => {
+    const storedPending = appendQuizAttempt(emptyDocumentStudy("doc-diagram-complete"), pendingAttempt());
+    const marked = normalizeTestAttempt({
+      ...pendingAttempt(),
+      correct: 4, marking: undefined,
+      referenceDiagrams: undefined,
+    });
+    const completed = appendQuizAttempt(storedPending, marked);
+    expect(completed.quizHistory[0].referenceDiagrams).toEqual({ "q-one": ready });
+    expect(completed.quizHistory[0].correct).toBe(4);
+    expect(completed.quizHistory[0].marking).toBeUndefined();
+
+    const stored = pendingAttempt();
+    const merged = preserveReferenceDiagrams({
+      ...marked,
+      referenceDiagrams: { "q-two": failed },
+    }, stored);
+    expect(merged.referenceDiagrams).toEqual({ "q-one": ready, "q-two": failed });
+    expect(merged.correct).toBe(4);
+    expect(merged.marking).toBeUndefined();
   });
 });
 

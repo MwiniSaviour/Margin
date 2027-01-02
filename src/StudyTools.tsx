@@ -51,7 +51,9 @@ import {
   getDocumentStudy,
   getStudyActivities,
   normalizeTestAttempt,
+  preserveReferenceDiagrams,
   recordStudyActivity,
+  saveReferenceDiagram,
   studyInsights,
   updateDocumentStudy,
   type ActiveTestSession,
@@ -63,7 +65,15 @@ import {
   type SummarySection,
   type TestAnswerValue,
   type TestAttempt,
+  withReferenceDiagram,
 } from "./study";
+import {
+  referenceDiagramRoute,
+  validateReferenceDiagram,
+  type ReferenceDiagram,
+  type ReferenceDiagramFailureReason,
+  type ReferenceDiagramOutcome,
+} from "./referenceDiagram";
 
 type StudyTab = "quiz" | "flashcards" | "summary";
 
@@ -84,6 +94,12 @@ export interface TestScoreRequest {
   image?: string;
   route?: ScoreRoute;
   repair?: { detail?: string };
+  signal?: AbortSignal;
+}
+
+export interface TestReferenceDiagramRequest {
+  question: ExamQuestion;
+  route: ScoreRoute;
   signal?: AbortSignal;
 }
 
@@ -179,6 +195,143 @@ function recomputeTestAttempt(attempt: TestAttempt, pending: PendingMark[] | und
   };
 }
 
+type DiagramJobState = "waiting" | "generating";
+
+interface DiagramJob {
+  key: string;
+  attemptId: string;
+  questionId: string;
+  question: ExamQuestion;
+  state: DiagramJobState;
+  controller?: AbortController;
+}
+
+function diagramKeyFor(attemptId: string, questionId: string): string {
+  return `${attemptId}:${questionId}`;
+}
+
+interface ReferenceDiagramSectionProps {
+  question: ExamQuestion;
+  job?: DiagramJob;
+  entry?: ReferenceDiagram;
+  regenerationFailure: boolean;
+  unavailable: boolean;
+  referenceDiagramReady: boolean;
+  hasRoute: boolean;
+  onGenerate: () => void;
+  onOpenModels?: () => void;
+}
+
+function ReferenceDiagramSection({
+  question, job, entry, regenerationFailure, unavailable, referenceDiagramReady, hasRoute, onGenerate, onOpenModels,
+}: ReferenceDiagramSectionProps) {
+  const validation = entry?.status === "ready"
+    ? validateReferenceDiagram(entry.svg, { labelsRequired: resolveLabelsRequired(question) })
+    : null;
+  const svg = validation?.ok ? validation.svg : "";
+  const [imageUrl, setImageUrl] = useState("");
+
+  useEffect(() => {
+    if (!svg || typeof URL.createObjectURL !== "function") {
+      setImageUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    setImageUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [svg]);
+
+  const openModels = onOpenModels ? (
+    <button type="button" className="link small" onClick={onOpenModels}>Open Models</button>
+  ) : null;
+  const actionDisabled = !referenceDiagramReady || !hasRoute || unavailable;
+  const retry = (
+    <button type="button" className="link small" disabled={actionDisabled} onClick={onGenerate}>
+      Try again
+    </button>
+  );
+  const regenerate = (
+    <button type="button" className="link small" disabled={actionDisabled} onClick={onGenerate}>
+      Regenerate
+    </button>
+  );
+  const failureText = "The explanation above still applies. This model couldn't draw a usable worked diagram.";
+
+  if (job) {
+    return (
+      <div className="study-reference-diagram" role="status">
+        <strong>Worked diagram</strong>
+        <p className="study-reference-diagram-state">
+          <span className="study-reference-diagram-progress" aria-hidden="true" />
+          {job.state === "waiting" ? "Worked diagram will start after marking finishes." : "Drawing a worked diagram..."}
+        </p>
+      </div>
+    );
+  }
+
+  if (entry?.status === "ready" && validation?.ok) {
+    const check = question.page > 0 ? `Check against page ${question.page}.` : "Check against the source material.";
+    return (
+      <figure className="study-reference-diagram" aria-label="Worked diagram">
+        {imageUrl && (
+          <img src={imageUrl} alt={`Worked diagram for: ${question.prompt}`} />
+        )}
+        <figcaption>
+          <div className="study-reference-diagram-heading">
+            <strong>Worked diagram</strong>
+            <span className="study-reference-diagram-badge">AI-generated</span>
+          </div>
+          <div className="study-reference-diagram-meta">
+            <small className="study-reference-diagram-model" title={entry.model}>{entry.model}</small>
+            <small>{check}</small>
+          </div>
+          {regenerationFailure ? (
+            <div className="study-reference-diagram-regeneration" role="status">
+              <p className="study-reference-diagram-failure">{failureText}</p>
+              {retry}
+            </div>
+          ) : (
+            <div className="study-reference-diagram-actions">{regenerate}</div>
+          )}
+        </figcaption>
+      </figure>
+    );
+  }
+
+  if (entry || regenerationFailure) {
+    return (
+      <div className="study-reference-diagram" role="status">
+        <strong>Worked diagram</strong>
+        <p className="study-reference-diagram-failure">{failureText}</p>
+        <div className="study-reference-diagram-actions">
+          {retry}
+          {openModels}
+        </div>
+      </div>
+    );
+  }
+
+  if (!referenceDiagramReady || !hasRoute || unavailable) {
+    return (
+      <div className="study-reference-diagram" role="status">
+        <strong>Worked diagram</strong>
+        <p className="study-reference-diagram-state">Download a model to generate a worked diagram for this question.</p>
+        {openModels && <div className="study-reference-diagram-actions">{openModels}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="study-reference-diagram" role="status">
+      <strong>Worked diagram</strong>
+      <p className="study-reference-diagram-state">
+        <span className="study-reference-diagram-progress" aria-hidden="true" />
+        Drawing a worked diagram...
+      </p>
+    </div>
+  );
+}
+
 interface Props {
   pdf: PDFDocumentProxy;
   docId: string;
@@ -191,8 +344,11 @@ interface Props {
   onGenerateTest?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
   onCancelGeneration?: () => void;
   onScoreItem?: (request: TestScoreRequest) => Promise<TestScoreOutcome>;
+  onGenerateReferenceDiagram?: (request: TestReferenceDiagramRequest) => Promise<ReferenceDiagramOutcome>;
   resolveScoreRoutes?: (question: ExamQuestion) => ScoreRoute[];
   imageScoringSupported?: boolean;
+  referenceDiagramReady?: boolean;
+  onOpenModels?: () => void;
   persist: boolean;
 }
 
@@ -688,8 +844,9 @@ export function paperFromAttempt(attempt: TestAttempt, docId: string): ExamPaper
   };
 }
 
-export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onCancelGeneration, onScoreItem, resolveScoreRoutes, imageScoringSupported = false, persist }: Props) {
+export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onCancelGeneration, onScoreItem, onGenerateReferenceDiagram, resolveScoreRoutes, imageScoringSupported = false, referenceDiagramReady = false, onOpenModels, persist }: Props) {
   const [study, setStudy] = useState<DocumentStudy | null>(null);
+  const studyRef = useRef<DocumentStudy | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -718,6 +875,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
+  const [, setDiagramVersion] = useState(0);
+  const [regenerationFailures, setRegenerationFailures] = useState<Record<string, true>>({});
+  const [diagramUnavailable, setDiagramUnavailable] = useState<Record<string, string>>({});
   const [inlineHelp, setInlineHelp] = useState<{ location: "feedback" | "explanation" | "review"; index: number } | null>(null);
   const [hintOpen, setHintOpen] = useState(false);
   useEffect(() => setHintOpen(false), [questionIndex]);
@@ -736,6 +896,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const questions: (StudyQuestion | ExamQuestion)[] = activePaper?.questions ?? (mode === "quiz" ? study?.quiz ?? [] : []);
   const reviewQuestions = reviewAttempt?.questions ?? [];
   const reviewAnswers = reviewAttempt?.answers ?? [];
+  const openExplainQuestion = reviewing && reviewAttempt && explainIndex !== null
+    ? reviewQuestions[explainIndex] ?? null : null;
+  const openExplainKey = openExplainQuestion && reviewAttempt
+    ? diagramKeyFor(reviewAttempt.id, openExplainQuestion.id) : null;
   const testTimer = useRef(createActiveTimer(Date.now()));
   const cardTimer = useRef(createActiveTimer(Date.now()));
   const tabRef = useRef(tab);
@@ -754,8 +918,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const scorePumpRef = useRef(false);
   const scoreTokenRef = useRef(0);
   const retryOrderRef = useRef(0);
+  const diagramJobsRef = useRef<Map<string, DiagramJob>>(new Map());
+  const diagramActiveRef = useRef<DiagramJob | null>(null);
+  const openExplainKeyRef = useRef<string | null>(openExplainKey);
   const activityRecordedRef = useRef(new Set<string>());
   const onScoreItemRef = useRef(onScoreItem);
+  const onGenerateReferenceDiagramRef = useRef(onGenerateReferenceDiagram);
   const resolveScoreRoutesRef = useRef(resolveScoreRoutes);
   const mountedRef = useRef(true);
   const runningQuestionsRef = useRef(runningQuestions);
@@ -764,8 +932,11 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const examTypeRef = useRef(examType);
   timerPausedRef.current = timerEndAt === null;
   runningTestRef.current = runningTest;
+  openExplainKeyRef.current = openExplainKey;
   onScoreItemRef.current = onScoreItem;
+  onGenerateReferenceDiagramRef.current = onGenerateReferenceDiagram;
   resolveScoreRoutesRef.current = resolveScoreRoutes;
+  studyRef.current = study;
   reviewAttemptRef.current = reviewAttempt;
   runningQuestionsRef.current = runningQuestions;
   runningPaperIdRef.current = runningPaperId;
@@ -777,7 +948,24 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (mountedRef.current) setScoreVersion(version => version + 1);
   };
 
+  const bumpDiagram = () => {
+    if (mountedRef.current) setDiagramVersion(version => version + 1);
+  };
+
+  const cancelDiagrams = () => {
+    for (const job of diagramJobsRef.current.values()) job.controller?.abort();
+    const hadJobs = diagramJobsRef.current.size > 0 || diagramActiveRef.current !== null;
+    diagramJobsRef.current.clear();
+    diagramActiveRef.current = null;
+    if (mountedRef.current) {
+      setRegenerationFailures(previous => Object.keys(previous).length ? {} : previous);
+      setDiagramUnavailable(previous => Object.keys(previous).length ? {} : previous);
+    }
+    if (hadJobs) bumpDiagram();
+  };
+
   const cancelScoring = () => {
+    cancelDiagrams();
     scoreTokenRef.current += 1;
     for (const job of scoreJobsRef.current.values()) job.controller?.abort();
     scoreJobsRef.current.clear();
@@ -905,12 +1093,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     let active = true;
     if (restoredFor.current !== null && restoredFor.current !== docId) {
       clearLocalTest();
+      studyRef.current = null;
       setStudy(null);
       setError("");
     }
     if (!persist) {
       restoredFor.current = docId;
-      setStudy(emptyDocumentStudy(docId));
+      studyRef.current = emptyDocumentStudy(docId);
+      setStudy(studyRef.current);
       setQuizLimit(8);
       setSummaryIndex(0);
       setReviewQueue([]);
@@ -926,6 +1116,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           saved = await updateDocumentStudy(docId, current => ({ ...current, summaries }));
         }
         if (active) {
+          studyRef.current = saved;
           setStudy(saved);
           setQuizLimit(saved.quizLimit || Math.min(30, Math.max(1, saved.quiz.length || 8)));
           setSummaryIndex(Math.min(Math.max(0, saved.summaryIndex), Math.max(0, saved.summaries.length - 1)));
@@ -1101,22 +1292,25 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     return run;
   };
 
-  const saveNow = async (update: (current: DocumentStudy) => DocumentStudy) => {
+  const saveNow = async (update: (current: DocumentStudy) => DocumentStudy): Promise<DocumentStudy | null> => {
     setError("");
     if (!persist) {
-      setStudy(current => update(current ?? emptyDocumentStudy(docId)));
-      return true;
+      const next = update(studyRef.current ?? emptyDocumentStudy(docId));
+      studyRef.current = next;
+      setStudy(next);
+      return next;
     }
     try {
       const saved = await updateDocumentStudy(docId, update);
+      studyRef.current = saved;
       setStudy(saved);
       const channel = new BroadcastChannel("margin:study-changed");
       channel.postMessage({ docId });
       channel.close();
-      return true;
+      return saved;
     } catch {
       setError("Couldn't save this study material. Check available storage and try again.");
-      return false;
+      return null;
     }
   };
 
@@ -1173,23 +1367,51 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   };
 
   const savePendingAttempt = async (updated: TestAttempt) => {
-    const saved = await save(current => ({
-      ...current,
-      quizHistory: current.quizHistory.map(item => item.id === updated.id ? updated : item),
+    let merged = updated;
+    const saved = await enqueueSave(() => saveNow(current => {
+      const existing = current.quizHistory.find(item => item.id === updated.id);
+      merged = existing ? preserveReferenceDiagrams(updated, existing) : updated;
+      return {
+        ...current,
+        quizHistory: current.quizHistory.map(item => item.id === updated.id ? merged : item),
+      };
     }));
     if (!saved) return false;
-    storeReviewAttempt(updated);
+    storeReviewAttempt(merged);
     return true;
   };
 
   const completePendingAttempt = async (updated: TestAttempt) => {
-    const saved = await save(current => {
+    let merged = updated;
+    const saved = await enqueueSave(() => saveNow(current => {
       const existing = current.quizHistory.find(item => item.id === updated.id);
-      return existing?.marking ? appendQuizAttempt(current, updated) : current;
-    });
+      if (!existing?.marking) return current;
+      merged = preserveReferenceDiagrams(updated, existing);
+      return appendQuizAttempt(current, merged);
+    }));
     if (!saved) return false;
-    storeReviewAttempt(updated);
-    recordAttemptActivity(updated);
+    storeReviewAttempt(merged);
+    recordAttemptActivity(merged);
+    return true;
+  };
+
+  const persistReferenceDiagram = async (
+    attemptId: string,
+    questionId: string,
+    diagram: ReferenceDiagram,
+    signal?: AbortSignal,
+  ) => {
+    if (signal?.aborted) return false;
+    const saved = await enqueueSave(async () => {
+      if (signal?.aborted) return null;
+      return saveNow(current => signal?.aborted ? current : saveReferenceDiagram(current, attemptId, questionId, diagram));
+    });
+    if (!saved || signal?.aborted) return false;
+    const current = reviewAttemptRef.current;
+    if (current?.id === attemptId) {
+      const stored = saved.quizHistory.find(item => item.id === attemptId);
+      storeReviewAttempt(stored ? withReferenceDiagram(current, questionId, stored.referenceDiagrams?.[questionId] ?? diagram) : withReferenceDiagram(current, questionId, diagram));
+    }
     return true;
   };
 
@@ -1221,14 +1443,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     && job.image === candidate.image
   );
 
-  const scoreRoutesFor = (job: ScoreJob): ScoreRoute[] => {
+  const routesForQuestion = (question: ExamQuestion): ScoreRoute[] => {
     const resolver = resolveScoreRoutesRef.current;
     if (!resolver) {
-      return [{ id: "default", mode: "online", provider: "default", model: "selected", imageSupport: "unknown" }];
+      return [{ id: "default", mode: "online", provider: "default", model: "selected", imageSupport: "unknown", selected: true }];
     }
     try {
       const unique = new Map<string, ScoreRoute>();
-      for (const route of resolver(job.question)) {
+      for (const route of resolver(question)) {
         if (route?.id && !unique.has(route.id)) unique.set(route.id, route);
       }
       return [...unique.values()];
@@ -1236,6 +1458,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       return [];
     }
   };
+
+  const scoreRoutesFor = (job: ScoreJob): ScoreRoute[] => routesForQuestion(job.question);
 
   const scoreStateFor = (job: ScoreJob): ScorePlanState => ({
     requestCount: job.automaticRequests,
@@ -1432,7 +1656,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   };
 
   const runScoreQueue = () => {
-    if (scorePumpRef.current) return;
+    if (scorePumpRef.current || diagramActiveRef.current) return;
     scorePumpRef.current = true;
     const token = ++scoreTokenRef.current;
     const pump = async () => {
@@ -1450,12 +1674,172 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         if (token === scoreTokenRef.current) {
           scorePumpRef.current = false;
           const hasQueued = [...scoreJobsRef.current.values()].some(job => job.state === "queued");
-          if (hasQueued && mountedRef.current) runScoreQueue();
+          if (mountedRef.current) {
+            if (hasQueued && !diagramActiveRef.current) runScoreQueue();
+            else if (!hasQueued) pumpDiagramQueue();
+          }
         }
       }
     };
     void pump();
   };
+
+  const markTransientDiagramFailure = (key: string) => {
+    if (mountedRef.current) setRegenerationFailures(previous => ({ ...previous, [key]: true }));
+  };
+
+  const runDiagramJob = async (job: DiagramJob) => {
+    const controller = new AbortController();
+    job.controller = controller;
+    job.state = "generating";
+    diagramActiveRef.current = job;
+    bumpDiagram();
+    const signal = controller.signal;
+    try {
+      const generator = onGenerateReferenceDiagramRef.current;
+      const attempt = reviewAttemptRef.current;
+      if (!generator || !attempt || attempt.id !== job.attemptId) return;
+      const route = referenceDiagramRoute(routesForQuestion(job.question));
+      if (!route) return;
+      const persistOutcome = async (diagram: ReferenceDiagram) => {
+        const stored = await persistReferenceDiagram(job.attemptId, job.questionId, diagram, signal);
+        if (signal.aborted) return;
+        if (!stored) markTransientDiagramFailure(job.key);
+      };
+      const persistFailure = async (reason: ReferenceDiagramFailureReason) => {
+        if (signal.aborted) return;
+        const current = reviewAttemptRef.current;
+        const existing = current?.id === job.attemptId ? current.referenceDiagrams?.[job.questionId] : undefined;
+        const validExisting = existing?.status === "ready"
+          && validateReferenceDiagram(existing.svg, { labelsRequired: resolveLabelsRequired(job.question) }).ok;
+        if (validExisting) {
+          markTransientDiagramFailure(job.key);
+          return;
+        }
+        await persistOutcome({ status: "failed", reason, createdAt: Date.now() });
+      };
+      let outcome: ReferenceDiagramOutcome;
+      try {
+        outcome = await generator({ question: job.question, route, signal });
+      } catch {
+        if (!signal.aborted) await persistFailure("error");
+        return;
+      }
+      if (signal.aborted) return;
+      if (outcome.ok) {
+        await persistOutcome(outcome.diagram);
+        return;
+      }
+      if (outcome.reason === "cancelled") {
+        markTransientDiagramFailure(job.key);
+        return;
+      }
+      if (outcome.reason === "unavailable") {
+        if (mountedRef.current) setDiagramUnavailable(previous => ({ ...previous, [job.key]: route.id }));
+        return;
+      }
+      await persistFailure(outcome.reason);
+    } finally {
+      if (diagramActiveRef.current === job) {
+        diagramActiveRef.current = null;
+        diagramJobsRef.current.delete(job.key);
+        bumpDiagram();
+        if (mountedRef.current) {
+          runScoreQueue();
+          pumpDiagramQueue();
+        }
+      }
+    }
+  };
+
+  const pumpDiagramQueue = () => {
+    if (!mountedRef.current || diagramActiveRef.current) return;
+    if ([...scoreJobsRef.current.values()].some(job => job.state === "queued" || job.state === "marking")) return;
+    while (true) {
+      const job = [...diagramJobsRef.current.values()].find(item => item.state === "waiting");
+      if (!job) return;
+      if (job.key !== openExplainKeyRef.current) {
+        diagramJobsRef.current.delete(job.key);
+        bumpDiagram();
+        continue;
+      }
+      const attempt = reviewAttemptRef.current;
+      if (!attempt || attempt.id !== job.attemptId) {
+        diagramJobsRef.current.delete(job.key);
+        bumpDiagram();
+        continue;
+      }
+      if (!onGenerateReferenceDiagramRef.current || !referenceDiagramRoute(routesForQuestion(job.question))) {
+        diagramJobsRef.current.delete(job.key);
+        bumpDiagram();
+        continue;
+      }
+      void runDiagramJob(job);
+      return;
+    }
+  };
+
+  const enqueueDiagramJob = (attemptId: string, question: ExamQuestion) => {
+    if (!reviewAttemptRef.current || reviewAttemptRef.current.id !== attemptId) return;
+    if (question.kind !== "drawing") return;
+    const key = diagramKeyFor(attemptId, question.id);
+    if (diagramJobsRef.current.has(key)) return;
+    diagramJobsRef.current.set(key, {
+      key, attemptId, questionId: question.id, question, state: "waiting",
+    });
+    if (mountedRef.current) {
+      setRegenerationFailures(previous => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+      setDiagramUnavailable(previous => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+    }
+    bumpDiagram();
+    pumpDiagramQueue();
+  };
+
+  const openDiagramQuestion = openExplainQuestion && isExamQuestion(openExplainQuestion)
+    && openExplainQuestion.kind === "drawing" ? openExplainQuestion : null;
+  const openDiagramRoute = openDiagramQuestion ? referenceDiagramRoute(routesForQuestion(openDiagramQuestion)) : null;
+  const openDiagramRouteSignature = openDiagramRoute
+    ? `${openDiagramRoute.id}\u0000${openDiagramRoute.label ?? ""}\u0000${openDiagramRoute.model}\u0000${openDiagramRoute.provider}\u0000${openDiagramRoute.imageSupport}`
+    : "";
+
+  useEffect(() => {
+    if (!referenceDiagramReady || !onGenerateReferenceDiagram || !reviewAttempt || !openDiagramQuestion || !openDiagramRoute) return;
+    const key = diagramKeyFor(reviewAttempt.id, openDiagramQuestion.id);
+    if (reviewAttempt.referenceDiagrams?.[openDiagramQuestion.id]) return;
+    if (diagramJobsRef.current.has(key)) return;
+    if (regenerationFailures[key]) return;
+    if (diagramUnavailable[key] === openDiagramRoute.id) return;
+    enqueueDiagramJob(reviewAttempt.id, openDiagramQuestion);
+  }, [
+    referenceDiagramReady, onGenerateReferenceDiagram, reviewAttempt?.id, reviewAttempt?.referenceDiagrams,
+    openDiagramQuestion?.id, openDiagramRouteSignature, regenerationFailures, diagramUnavailable,
+  ]);
+
+  useEffect(() => {
+    let changed = false;
+    for (const [key, job] of diagramJobsRef.current) {
+      if (job.state === "waiting" && key !== openExplainKeyRef.current) {
+        diagramJobsRef.current.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) bumpDiagram();
+  }, [openExplainKey]);
+
+  useEffect(() => {
+    if (referenceDiagramReady) return;
+    setDiagramUnavailable(previous => Object.keys(previous).length ? {} : previous);
+  }, [referenceDiagramReady]);
 
   const pendingJobsForAttempt = (attempt: TestAttempt) => {
     const jobs = new Map<number, ScoreJob>();
@@ -2173,10 +2557,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (!question) return null;
     const detail = explainFor(question, reviewAttempt?.scoreResults.find(result => result.questionId === question.id));
     const helpOpen = inlineHelp?.location === "explanation" && inlineHelp.index === index;
+    const diagramQuestion = reviewing && isExamQuestion(question) && question.kind === "drawing" ? question : null;
+    const diagramKey = reviewAttempt && diagramQuestion ? diagramKeyFor(reviewAttempt.id, diagramQuestion.id) : "";
+    const diagramJob = diagramKey ? diagramJobsRef.current.get(diagramKey) : undefined;
+    const diagramEntry = diagramQuestion && reviewAttempt
+      ? reviewAttempt.referenceDiagrams?.[diagramQuestion.id] : undefined;
+    const diagramRoute = diagramQuestion ? referenceDiagramRoute(routesForQuestion(diagramQuestion)) : null;
     return (
       <>
         <div className="study-explain" role="status">
-          <strong>Explain · page {detail.page}</strong>
+          <strong>Explain — page {detail.page}</strong>
           {detail.lead && <p className="study-answer-lead">{detail.lead}</p>}
           {detail.explanation && (
             <p className="study-explain-text">
@@ -2192,6 +2582,19 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </button>
           </div>
         </div>
+        {diagramQuestion && diagramKey && onGenerateReferenceDiagram && (
+          <ReferenceDiagramSection
+            question={diagramQuestion}
+            job={diagramJob}
+            entry={diagramEntry}
+            regenerationFailure={!!regenerationFailures[diagramKey]}
+            unavailable={!!diagramRoute && diagramUnavailable[diagramKey] === diagramRoute.id}
+            referenceDiagramReady={referenceDiagramReady}
+            hasRoute={!!diagramRoute}
+            onGenerate={() => enqueueDiagramJob(reviewAttempt?.id ?? "", diagramQuestion)}
+            onOpenModels={onOpenModels}
+          />
+        )}
         {helpOpen && (
           <InlineTestHelp
             key={`explanation-${question.id}-${index}`}

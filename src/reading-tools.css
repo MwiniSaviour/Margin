@@ -2625,6 +2625,65 @@
 .study-explain p { margin: 0; }
 .study-explain ul { margin: 0; padding-left: 18px; }
 .study-explain-actions, .study-feedback-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.study-reference-diagram {
+  display: grid;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+figure.study-reference-diagram { margin: 8px 0 0; }
+.study-reference-diagram > strong,
+.study-reference-diagram-heading strong { color: var(--accent-text); }
+.study-reference-diagram img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 520px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  object-fit: contain;
+}
+.study-reference-diagram figcaption { display: grid; gap: 6px; }
+.study-reference-diagram-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.study-reference-diagram-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.study-reference-diagram-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--text-2); }
+.study-reference-diagram-model { min-width: 0; overflow-wrap: anywhere; }
+.study-reference-diagram-state { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--text-2); }
+.study-reference-diagram-progress {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: study-reference-diagram-spin 0.9s linear infinite;
+}
+.study-reference-diagram-failure { margin: 0; color: var(--text-2); }
+.study-reference-diagram-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.study-reference-diagram-regeneration { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.study-reference-diagram-regeneration .study-reference-diagram-failure { flex: 1 1 180px; }
+.study-reference-diagram button:disabled { opacity: 0.55; cursor: default; }
+@keyframes study-reference-diagram-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .study-reference-diagram-progress { animation: none; }
+}
 .study-hint { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
 .study-hint-text { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
 .study-hint-page { color: var(--text-3); font-size: 11px; padding: 0; }

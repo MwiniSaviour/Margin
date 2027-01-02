@@ -8,6 +8,7 @@ import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
 import { pagesFromDocumentText } from "./documentText";
 import { achievementBand, achievementFor } from "./TestAchievementCard";
 import type { ScoreRoute } from "./scoreRouting";
+import type { ReferenceDiagramOutcome } from "./referenceDiagram";
 import { appendQuizAttempt, emptyDocumentStudy, getDocumentStudy, getStudyActivities, recordStudyActivity, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
@@ -26,6 +27,7 @@ import {
   StudyTools,
   testLabels,
   type TestGenerationRequest,
+  type TestReferenceDiagramRequest,
   type TestScoreOutcome,
   type TestScoreRequest,
 } from "./StudyTools";
@@ -73,6 +75,22 @@ const objective: ExamQuestion = {
   answer: "Mitosis",
   explanation: "The passage names mitosis.",
 };
+
+const drawing: ExamQuestion = {
+  id: "question-drawing",
+  kind: "drawing",
+  section: "practical",
+  prompt: "Draw and label the animal cell.",
+  page: 2,
+  source: "The animal cell has a nucleus, membrane and cytoplasm.",
+  marks: 20,
+  explanation: "A labelled animal cell shows the nucleus inside the membrane.",
+  rubricId: "drawing-biology",
+  labelsRequired: true,
+  imageAnswer: true,
+};
+
+const validDiagramSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><rect x="10" y="10" width="120" height="80" fill="none" stroke="black"/><text x="20" y="105">Nucleus</text></svg>';
 
 function paperFor(questions: ExamQuestion[]): ExamPaper {
   return {
@@ -434,8 +452,27 @@ interface StubAiRequest {
 let aiListeners: Set<(event: StubAiEvent) => void>;
 let aiRequests: StubAiRequest[];
 let aiCancelled: string[];
+let createdObjectUrls: { url: string; blob: Blob }[];
+let revokedObjectUrls: string[];
 
 beforeEach(() => {
+  createdObjectUrls = [];
+  revokedObjectUrls = [];
+  let objectUrlCount = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((blob: Blob) => {
+      const url = `blob:test-${++objectUrlCount}`;
+      createdObjectUrls.push({ url, blob });
+      return url;
+    }),
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((url: string) => { revokedObjectUrls.push(url); }),
+  });
   localStorage.setItem("margin:ai-mode", "online");
   localStorage.setItem("margin:ai-provider", "gemini");
   localStorage.setItem("margin:ai-gemini-mode", "api");
@@ -479,8 +516,11 @@ const mounting = async (
     docId?: string; persist?: boolean; paper?: ExamPaper; generationProgress?: number | null;
     tab?: "quiz" | "flashcards" | "summary";
     onScoreItem?: (request: TestScoreRequest) => Promise<TestScoreOutcome>;
+    onGenerateReferenceDiagram?: (request: TestReferenceDiagramRequest) => Promise<ReferenceDiagramOutcome>;
     resolveScoreRoutes?: (question: ExamQuestion) => ScoreRoute[];
     imageScoringSupported?: boolean;
+    referenceDiagramReady?: boolean;
+    onOpenModels?: () => void;
     generate?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
   } = {},
 ) => {
@@ -500,8 +540,11 @@ const mounting = async (
       onGenerateTest,
       onCancelGeneration,
       onScoreItem: options.onScoreItem ?? (async () => ({ ok: false, error: "No scorer configured." })),
+      onGenerateReferenceDiagram: options.onGenerateReferenceDiagram,
       resolveScoreRoutes: options.resolveScoreRoutes,
       imageScoringSupported: options.imageScoringSupported ?? false,
+      referenceDiagramReady: options.referenceDiagramReady ?? true,
+      onOpenModels: options.onOpenModels,
       persist: options.persist ?? false,
     }));
   });
@@ -1310,6 +1353,45 @@ describe("incremental exam scoring", () => {
     await settle();
     await click(button("Start examination"));
   };
+  const routes: ScoreRoute[] = [{
+    id: "route-selected", label: "Gemini Vision", mode: "online", provider: "gemini",
+    model: "gemini-vision", imageSupport: "yes", selected: true,
+  }];
+  const diagramResult = (model = "Gemini Vision", svg = validDiagramSvg): ReferenceDiagramOutcome => ({
+    ok: true,
+    diagram: { status: "ready", svg, model, createdAt: 100 },
+  });
+  const seedReviewedAttempt = async (docId: string, value: TestAttempt) => {
+    const questions = value.questions.filter((question): question is ExamQuestion => "kind" in question);
+    await updateDocumentStudy(docId, current => appendQuizAttempt({
+      ...current,
+      paper: examPaperFor(questions),
+    }, value));
+  };
+  const openHistoryReview = async (docId: string, options: Parameters<typeof mounting>[1] = {}) => {
+    await mounting(null, { docId, persist: true, ...options });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await settle();
+    await click(button("Review"));
+    await settle();
+  };
+  const reviewCards = () => [...container.querySelectorAll(".study-review-question")] as HTMLElement[];
+  const cardButton = (card: HTMLElement, text: string) => [...card.querySelectorAll("button")]
+    .find(node => node.textContent?.includes(text));
+  const completedDrawingAttempt = (question: ExamQuestion, overrides: Partial<TestAttempt> = {}) => attempt({
+    id: "attempt-drawing",
+    mode: "exam",
+    examType: "standard",
+    paperId: "paper-exam",
+    questions: [question],
+    answers: [{ dataUrl: "data:image/png;base64,learner", text: "" }],
+    correct: 10,
+    total: question.marks,
+    scoreResults: [scoreFor(question, 10)],
+    ...overrides,
+  });
 
   it("marks an answered written question in the background when Next is pressed without delaying the next question", async () => {
     const first = { ...essay, id: "bg-first", prompt: "Explain osmosis." };
@@ -2264,6 +2346,480 @@ describe("incremental exam scoring", () => {
     expect(afterLateResult.quizHistory).toHaveLength(0);
     expect(afterLateResult.quizAttempts).toBe(0);
     expect((await getStudyActivities()).filter(activity => activity.docId === docId)).toHaveLength(0);
+  });
+
+  it("auto-generates a worked diagram when Explain opens and saves and reuses the ready figure", async () => {
+    const docId = "doc-diagram-auto";
+    const question = { ...drawing, id: "diagram-auto", prompt: "Draw and label a plant cell." };
+    const first = deferred<ReferenceDiagramOutcome>();
+    const second = deferred<ReferenceDiagramOutcome>();
+    const requests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? first.promise : second.promise;
+    });
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    let card = reviewCards()[0];
+    await click(cardButton(card, "Explain"));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].question.id).toBe(question.id);
+    expect(requests[0].route).toMatchObject({ id: "route-selected", selected: true });
+    expect(card.textContent).toContain("Worked diagram");
+    expect(card.textContent).toContain("Drawing a worked diagram...");
+    expect(card.querySelector("figure")).toBeNull();
+    expect(cardButton(card, "Regenerate")).toBeUndefined();
+
+    await act(async () => {
+      first.resolve(diagramResult("Gemini Vision", validDiagramSvg));
+    });
+    await settle();
+    await settle();
+    card = reviewCards()[0];
+    const figure = card.querySelector("figure.study-reference-diagram");
+    const image = figure?.querySelector("img");
+    expect(figure).toBeTruthy();
+    expect(image?.getAttribute("alt")).toBe("Worked diagram for: Draw and label a plant cell.");
+    expect(image?.getAttribute("src")).toBe("blob:test-1");
+    expect(figure?.textContent).toContain("Worked diagram");
+    expect(figure?.textContent).toContain("AI-generated");
+    expect(figure?.textContent).toContain("Gemini Vision");
+    expect(figure?.textContent).toContain("Check against page 2.");
+    expect(card.querySelector(".study-explain")?.textContent).toContain("A labelled animal cell shows");
+    expect(createdObjectUrls[0].blob.type).toBe("image/svg+xml");
+    expect(await createdObjectUrls[0].blob.text()).toContain("<svg");
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({
+      status: "ready", model: "Gemini Vision",
+    });
+
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(revokedObjectUrls).toContain("blob:test-1");
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")?.getAttribute("src")).toBe("blob:test-2");
+
+    await click(button("Regenerate"));
+    await settle();
+    expect(requests).toHaveLength(2);
+    expect(reviewCards()[0].textContent).toContain("Drawing a worked diagram...");
+    const updatedSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><circle cx="60" cy="50" r="30" fill="none" stroke="black"/><text x="20" y="105">Cell membrane</text></svg>';
+    await act(async () => {
+      second.resolve(diagramResult("Updated Model", updatedSvg));
+    });
+    await settle();
+    await settle();
+    const updatedFigure = reviewCards()[0].querySelector("figure.study-reference-diagram");
+    expect(updatedFigure?.textContent).toContain("Updated Model");
+    expect(updatedFigure?.querySelector("img")?.getAttribute("src")).toBe("blob:test-3");
+    expect(revokedObjectUrls).toContain("blob:test-2");
+    const updated = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(updated?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Updated Model" });
+  });
+
+  it("waits for marking and serializes a diagram request ahead of a queued marking retry", async () => {
+    const docId = "doc-diagram-queue";
+    const firstQuestion = { ...drawing, id: "diagram-queue-first", prompt: "Draw a bacterial cell.", page: 1 };
+    const secondQuestion = { ...drawing, id: "diagram-queue-second", prompt: "Draw a plant cell.", page: 3 };
+    const firstScore = deferred<TestScoreOutcome>();
+    const secondScore = deferred<TestScoreOutcome>();
+    const scoreRequests: TestScoreRequest[] = [];
+    const onScoreItem = vi.fn((request: TestScoreRequest) => {
+      scoreRequests.push(request);
+      return request.question.id === firstQuestion.id ? firstScore.promise : secondScore.promise;
+    });
+    const diagram = deferred<ReferenceDiagramOutcome>();
+    const diagramRequests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      diagramRequests.push(request);
+      return diagram.promise;
+    });
+    await seedReviewedAttempt(docId, attempt({
+      id: "attempt-diagram-queue",
+      mode: "exam",
+      examType: "standard",
+      paperId: "paper-exam-queue",
+      questions: [firstQuestion, secondQuestion],
+      answers: ["first drawing", "second drawing"],
+      correct: 0,
+      total: 40,
+      scoreResults: [],
+      marking: {
+        pending: [
+          { questionId: firstQuestion.id, automaticRequests: 0, next: "auto" },
+          {
+            questionId: secondQuestion.id, automaticRequests: 3, next: "manual",
+            lastError: { message: "The model couldn't mark this answer. Try again.", code: "unreadable" },
+          },
+        ],
+      },
+    }));
+    await openHistoryReview(docId, {
+      onScoreItem,
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    expect(scoreRequests).toHaveLength(1);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].textContent).toContain("Worked diagram will start after marking finishes.");
+    expect(diagramRequests).toHaveLength(0);
+
+    await act(async () => {
+      firstScore.resolve({ ok: true, score: scoreFor(firstQuestion, 10) });
+    });
+    await settle();
+    await settle();
+    expect(diagramRequests).toHaveLength(1);
+    expect(scoreRequests).toHaveLength(1);
+    expect(reviewCards()[0].textContent).toContain("Drawing a worked diagram...");
+
+    await click(cardButton(reviewCards()[1], "Retry marking"));
+    await settle();
+    expect(scoreRequests).toHaveLength(1);
+
+    await act(async () => {
+      diagram.resolve(diagramResult());
+    });
+    await settle();
+    await settle();
+    expect(scoreRequests).toHaveLength(2);
+    expect(scoreRequests[1].question.id).toBe(secondQuestion.id);
+    await act(async () => {
+      secondScore.resolve({ ok: true, score: scoreFor(secondQuestion, 5) });
+    });
+    await settle();
+    await settle();
+    const saved = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-diagram-queue");
+    expect(saved?.marking).toBeUndefined();
+    expect(saved?.correct).toBe(15);
+    expect(saved?.referenceDiagrams?.[firstQuestion.id]).toMatchObject({ status: "ready", model: "Gemini Vision" });
+  });
+
+  it("prompts for a model without sending a request and starts when a model becomes ready", async () => {
+    const docId = "doc-diagram-model";
+    const question = { ...drawing, id: "diagram-model" };
+    const onDiagram = vi.fn(async (_request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => diagramResult());
+    const onOpenModels = vi.fn();
+    const options: Parameters<typeof mounting>[1] = {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+      referenceDiagramReady: false,
+      onOpenModels,
+    };
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, options);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    const card = reviewCards()[0];
+    expect(card.textContent).toContain("Download a model to generate a worked diagram for this question.");
+    expect(card.querySelector("figure")).toBeNull();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(card, "Open Models"));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+
+    await mounting(null, { docId, persist: true, ...options, referenceDiagramReady: true });
+    await settle();
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+  });
+
+  it("shows a saved failure without retrying automatically and retries only on request", async () => {
+    const docId = "doc-diagram-failed";
+    const question = { ...drawing, id: "diagram-failed" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const onDiagram = vi.fn((_request: TestReferenceDiagramRequest) => pending.promise);
+    const onOpenModels = vi.fn();
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question, {
+      referenceDiagrams: {
+        [question.id]: { status: "failed", reason: "invalid", createdAt: 10 },
+      },
+    }));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+      onOpenModels,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    let card = reviewCards()[0];
+    expect(card.textContent).toContain("The explanation above still applies. This model couldn't draw a usable worked diagram.");
+    expect(cardButton(card, "Try again")).toBeTruthy();
+    expect(cardButton(card, "Open Models")).toBeTruthy();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(card, "Open Models"));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+
+    await click(cardButton(reviewCards()[0], "Try again"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    card = reviewCards()[0];
+    expect(card.textContent).toContain("Drawing a worked diagram...");
+    await act(async () => {
+      pending.resolve(diagramResult());
+    });
+    await settle();
+    await settle();
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+    expect(reviewCards()[0].textContent).not.toContain("couldn't draw a usable worked diagram");
+  });
+
+  it("shows the no-model state without saving when a route is unavailable", async () => {
+    const docId = "doc-diagram-route-unavailable";
+    const question = { ...drawing, id: "diagram-route-unavailable" };
+    const onDiagram = vi.fn(async (_request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => ({
+      ok: false, reason: "unavailable",
+    }));
+    const onOpenModels = vi.fn();
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+      onOpenModels,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await settle();
+    const card = reviewCards()[0];
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(card.querySelector("figure.study-reference-diagram")).toBeNull();
+    expect(card.textContent).toContain("Download a model to generate a worked diagram for this question.");
+    expect(cardButton(card, "Open Models")).toBeTruthy();
+    await click(cardButton(card, "Open Models"));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams).toBeUndefined();
+  });
+
+  it("keeps a valid diagram when regeneration fails and retries from the visible failure", async () => {
+    const docId = "doc-diagram-regenerate";
+    const question = { ...drawing, id: "diagram-regenerate" };
+    const first = deferred<ReferenceDiagramOutcome>();
+    const second = deferred<ReferenceDiagramOutcome>();
+    const requests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? first.promise : second.promise;
+    });
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question, {
+      referenceDiagrams: {
+        [question.id]: { status: "ready", svg: validDiagramSvg, model: "Original Model", createdAt: 10 },
+      },
+    }));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(onDiagram).not.toHaveBeenCalled();
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram")?.textContent).toContain("Original Model");
+    await click(button("Regenerate"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(reviewCards()[0].textContent).toContain("Drawing a worked diagram...");
+    await act(async () => {
+      first.resolve({ ok: false, reason: "error" });
+    });
+    await settle();
+    let card = reviewCards()[0];
+    expect(card.querySelector("figure.study-reference-diagram img")).toBeTruthy();
+    expect(card.textContent).toContain("Original Model");
+    expect(card.textContent).toContain("The explanation above still applies. This model couldn't draw a usable worked diagram.");
+    expect(cardButton(card, "Try again")).toBeTruthy();
+    let stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Original Model" });
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+
+    await click(cardButton(card, "Try again"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      second.resolve(diagramResult("Updated Model"));
+    });
+    await settle();
+    await settle();
+    card = reviewCards()[0];
+    expect(card.querySelector("figure.study-reference-diagram")?.textContent).toContain("Updated Model");
+    expect(card.textContent).not.toContain("couldn't draw a usable worked diagram");
+    stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Updated Model" });
+  });
+
+  it("treats an invalid saved diagram as unusable without rendering it or regenerating automatically", async () => {
+    const docId = "doc-diagram-invalid-stored";
+    const question = { ...drawing, id: "diagram-invalid-stored" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const onDiagram = vi.fn((_request: TestReferenceDiagramRequest) => pending.promise);
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question, {
+      referenceDiagrams: {
+        [question.id]: {
+          status: "ready", model: "Old Model", createdAt: 10,
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><script>alert(1)</script><rect x="1" y="1" width="5" height="5"/></svg>',
+        },
+      },
+    }));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    const card = reviewCards()[0];
+    expect(card.querySelector("figure.study-reference-diagram img")).toBeNull();
+    expect(card.textContent).toContain("The explanation above still applies. This model couldn't draw a usable worked diagram.");
+    expect(cardButton(card, "Try again")).toBeTruthy();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(card, "Try again"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ ok: false, reason: "error" });
+    });
+    await settle();
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "failed", reason: "error" });
+  });
+
+  it("drops a waiting diagram request when Explain closes and queues it again on reopen", async () => {
+    const docId = "doc-diagram-waiting-drop";
+    const question = { ...drawing, id: "diagram-waiting-drop" };
+    const score = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((_request: TestScoreRequest) => score.promise);
+    const onDiagram = vi.fn(async (_request: TestReferenceDiagramRequest): Promise<ReferenceDiagramOutcome> => diagramResult());
+    await seedReviewedAttempt(docId, attempt({
+      id: "attempt-diagram-waiting-drop",
+      mode: "exam",
+      examType: "standard",
+      paperId: "paper-exam-waiting-drop",
+      questions: [question],
+      answers: ["drawing answer"],
+      correct: 0,
+      total: question.marks,
+      scoreResults: [],
+      marking: { pending: [{ questionId: question.id, automaticRequests: 0, next: "auto" }] },
+    }));
+    await openHistoryReview(docId, {
+      onScoreItem,
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].textContent).toContain("Worked diagram will start after marking finishes.");
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].textContent).not.toContain("Worked diagram");
+    await act(async () => {
+      score.resolve({ ok: true, score: scoreFor(question, 8) });
+    });
+    await settle();
+    await settle();
+    expect(onDiagram).not.toHaveBeenCalled();
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+  });
+
+  it("lets an in-flight diagram finish and save after Explain closes", async () => {
+    const docId = "doc-diagram-collapse-finish";
+    const question = { ...drawing, id: "diagram-collapse-finish" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const onDiagram = vi.fn((_request: TestReferenceDiagramRequest) => pending.promise);
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    await act(async () => {
+      pending.resolve(diagramResult());
+    });
+    await settle();
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready" });
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(reviewCards()[0].querySelector("figure.study-reference-diagram img")).toBeTruthy();
+    expect(onDiagram).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a running diagram on unmount and ignores a late result", async () => {
+    const docId = "doc-diagram-unmount";
+    const question = { ...drawing, id: "diagram-unmount" };
+    const pending = deferred<ReferenceDiagramOutcome>();
+    const requests: TestReferenceDiagramRequest[] = [];
+    const onDiagram = vi.fn((request: TestReferenceDiagramRequest) => {
+      requests.push(request);
+      return pending.promise;
+    });
+    await seedReviewedAttempt(docId, completedDrawingAttempt(question));
+    await openHistoryReview(docId, {
+      onGenerateReferenceDiagram: onDiagram,
+      resolveScoreRoutes: () => routes,
+    });
+    await click(cardButton(reviewCards()[0], "Explain"));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].signal?.aborted).toBe(false);
+    await act(async () => root.unmount());
+    expect(requests[0].signal?.aborted).toBe(true);
+    await act(async () => {
+      pending.resolve(diagramResult());
+    });
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-drawing");
+    expect(stored?.referenceDiagrams).toBeUndefined();
+  });
+
+  it("preserves a saved diagram when marking completes the pending attempt", async () => {
+    const docId = "doc-diagram-marking-save";
+    const question = { ...drawing, id: "diagram-marking-save" };
+    const written = { ...essay, id: "essay-marking-save", prompt: "Explain the cell membrane." };
+    const pending = deferred<TestScoreOutcome>();
+    const onScoreItem = vi.fn((_request: TestScoreRequest) => pending.promise);
+    await seedReviewedAttempt(docId, attempt({
+      id: "attempt-diagram-marking-save",
+      mode: "exam",
+      examType: "standard",
+      paperId: "paper-exam-marking-save",
+      questions: [question, written],
+      answers: [{ dataUrl: "data:image/png;base64,learner", text: "" }, "A lipid bilayer."],
+      correct: 0,
+      total: question.marks + written.marks,
+      scoreResults: [],
+      referenceDiagrams: {
+        [question.id]: { status: "ready", svg: validDiagramSvg, model: "Saved Model", createdAt: 10 },
+      },
+      marking: { pending: [{ questionId: written.id, automaticRequests: 0, next: "auto" }] },
+    }));
+    await openHistoryReview(docId, { onScoreItem, resolveScoreRoutes: () => routes });
+    expect(onScoreItem).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ ok: true, score: scoreFor(written, 9) });
+    });
+    await settle();
+    await settle();
+    const stored = (await getDocumentStudy(docId)).quizHistory.find(item => item.id === "attempt-diagram-marking-save");
+    expect(stored?.marking).toBeUndefined();
+    expect(stored?.referenceDiagrams?.[question.id]).toMatchObject({ status: "ready", model: "Saved Model" });
   });
 
   it("shows an explicit label instruction and effective marks for a labelled drawing", async () => {
